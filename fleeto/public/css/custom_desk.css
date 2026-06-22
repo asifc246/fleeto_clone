@@ -1,0 +1,38 @@
+/* 1. Force the Frappe global design tokens */
+:root {
+    --text-xs: 13px !important;
+    --text-sm: 14.5px !important;
+    --text-base: 16px !important; /* Forces the primary baseline text */
+    --text-md: 18px !important;
+    --text-lg: 20px !important;
+    --text-xl: 24px !important;
+}
+
+/* 2. Target raw html tags within the app workspace */
+body, html, p, span, a, div, li {
+    font-size: 16px !important;
+}
+
+/* 3. Target list views, document rows, titles, and sidebar */
+.list-row, 
+.list-row-container, 
+.page-title, 
+.standard-sidebar-item, 
+.menu-item-label,
+.form-section,
+.section-head {
+    font-size: 16px !important;
+}
+
+/* 4. Target input fields, labels, data tables, and grids */
+input, 
+select, 
+textarea, 
+.form-control, 
+.control-label, 
+.grid-body, 
+.grid-row,
+.data-row,
+.frappe-control * {
+    font-size: 14.5px !important;
+}

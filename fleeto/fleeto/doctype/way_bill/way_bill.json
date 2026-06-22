@@ -9,18 +9,18 @@
   "section_break_j8n4",
   "naming_series",
   "customer",
+  "project",
   "customer_po",
   "status",
   "section_break_fleet",
-  "vehicle",
   "driver",
+  "vehicle",
   "documents_status",
   "section_break_route",
   "loading_location",
   "delivery_location",
   "odometer_start",
   "odometer_end",
-  "total_km",
   "section_break_kpis",
   "loading_arrival_time",
   "loading_departure_time",
@@ -34,7 +34,23 @@
   "pod_attachment",
   "section_break_expenses",
   "expenses",
-  "amended_from"
+  "amended_from",
+  "section_break_klpk",
+  "route_details",
+  "section_break_zjiu",
+  "total_diesel_cost",
+  "total_trip_amount",
+  "column_break_rlvc",
+  "total_trip_km",
+  "legs",
+  "tab_2_tab",
+  "bayan",
+  "column_break_jtcp",
+  "fasah",
+  "column_break_kcer",
+  "attach_image_bnpp",
+  "column_break_elwy",
+  "attach_unmn"
  ],
  "fields": [
   {
@@ -45,6 +61,7 @@
   {
    "fieldname": "naming_series",
    "fieldtype": "Select",
+   "hidden": 1,
    "label": "Naming Series",
    "options": "WB-.YYYY.-.#####"
   },
@@ -62,13 +79,12 @@
    "label": "Customer PO / Load Plan Reference"
   },
   {
-   "default": "Draft",
+   "default": "Create",
    "fieldname": "status",
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Status",
-   "options": "Draft\nLoaded\nDelivered\nClosed",
-   "read_only": 1
+   "options": "Create\nLeave\nLoading\nArrive\nDelivered\nCancel"
   },
   {
    "fieldname": "section_break_fleet",
@@ -122,12 +138,6 @@
    "fieldname": "odometer_end",
    "fieldtype": "Int",
    "label": "Odometer End"
-  },
-  {
-   "fieldname": "total_km",
-   "fieldtype": "Int",
-   "label": "Total KM",
-   "read_only": 1
   },
   {
    "fieldname": "section_break_kpis",
@@ -205,13 +215,94 @@
    "print_hide": 1,
    "read_only": 1,
    "search_index": 1
+  },
+  {
+   "fieldname": "section_break_klpk",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "route_details",
+   "fieldtype": "Table",
+   "label": "Route Details",
+   "options": "Route Details"
+  },
+  {
+   "fieldname": "total_trip_km",
+   "fieldtype": "Int",
+   "label": "Total Trip KM",
+   "read_only": 1
+  },
+  {
+   "fieldname": "total_diesel_cost",
+   "fieldtype": "Float",
+   "label": "Total Diesel Cost"
+  },
+  {
+   "fieldname": "section_break_zjiu",
+   "fieldtype": "Section Break",
+   "label": "Totals"
+  },
+  {
+   "fieldname": "column_break_rlvc",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "total_trip_amount",
+   "fieldtype": "Currency",
+   "label": "Total Trip Amount"
+  },
+  {
+   "fieldname": "legs",
+   "fieldtype": "Float",
+   "label": "Legs"
+  },
+  {
+   "fieldname": "tab_2_tab",
+   "fieldtype": "Tab Break",
+   "label": "Document Approve"
+  },
+  {
+   "fieldname": "column_break_jtcp",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "attach_image_bnpp",
+   "fieldtype": "Attach Image"
+  },
+  {
+   "fieldname": "attach_unmn",
+   "fieldtype": "Attach"
+  },
+  {
+   "fieldname": "column_break_kcer",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "column_break_elwy",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "bayan",
+   "fieldtype": "Attach",
+   "label": "Bayan"
+  },
+  {
+   "fieldname": "fasah",
+   "fieldtype": "Attach",
+   "label": "Fasah"
+  },
+  {
+   "fieldname": "project",
+   "fieldtype": "Link",
+   "label": "Project",
+   "options": "Project"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-06-12 20:04:17.505125",
+ "modified": "2026-06-22 14:15:17.832694",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Way Bill",
@@ -236,5 +327,8 @@
  "rows_threshold_for_grid_search": 20,
  "sort_field": "modified",
  "sort_order": "DESC",
- "states": []
+ "states": [],
+ "track_changes": 1,
+ "track_seen": 1,
+ "track_views": 1
 }
