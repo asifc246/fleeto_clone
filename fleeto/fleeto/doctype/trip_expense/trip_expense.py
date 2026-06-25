@@ -1,0 +1,108 @@
+# Copyright (c) 2026, atta and contributors
+# For license information, please see license.txt
+
+import frappe
+from frappe import _
+from frappe.model.document import Document
+from frappe.utils import flt
+
+from fleeto.api.trip_expense import get_driver_accounting_details, get_mapped_expense_account
+
+
+class TripExpense(Document):
+	def validate(self):
+		self._validate_amount()
+		self._sync_from_way_bill()
+		self._validate_expense_type_mapping()
+		self._validate_driver_employee()
+		self._sync_status_from_docstatus()
+		self._validate_no_edit_after_submit()
+
+	def on_submit(self):
+		self._validate_journal_entry_exists_for_submit()
+		self.db_set("status", "Posted", update_modified=False)
+
+	def on_cancel(self):
+		self._cancel_linked_journal_entry()
+		self.db_set("status", "Cancelled", update_modified=False)
+
+	def _validate_amount(self):
+		if flt(self.amount) <= 0:
+			frappe.throw(_("Trip Expense amount must be greater than zero."))
+
+	def _sync_from_way_bill(self):
+		if not self.way_bill:
+			return
+		if not frappe.db.exists("Way Bill", self.way_bill):
+			frappe.throw(_("Way Bill {0} not found.").format(self.way_bill))
+
+		way_bill = frappe.get_doc("Way Bill", self.way_bill)
+		self.company = self.company or way_bill.company
+		self.currency = self.currency or frappe.db.get_value("Company", self.company, "default_currency")
+		self.driver = way_bill.driver
+		self.vehicle = way_bill.vehicle
+		self.project = way_bill.project
+
+	def _validate_expense_type_mapping(self):
+		if not (self.company or "").strip():
+			frappe.throw(_("Company is required."))
+		get_mapped_expense_account(self.company, self.expense_type)
+
+	def _validate_driver_employee(self):
+		if self.driver:
+			get_driver_accounting_details(self.driver)
+
+	def _sync_status_from_docstatus(self):
+		status_by_docstatus = {0: "Draft", 1: "Posted", 2: "Cancelled"}
+		self.status = status_by_docstatus.get(int(self.docstatus or 0), self.status or "Draft")
+
+	def _validate_no_edit_after_submit(self):
+		if self.is_new():
+			return
+		previous_doc = self.get_doc_before_save()
+		if not previous_doc or int(previous_doc.docstatus or 0) != 1:
+			return
+		if int(self.docstatus or 0) == 2:
+			return
+		frappe.throw(
+			_("Trip Expense cannot be edited after submission."),
+			title=_("Read Only Document"),
+		)
+
+	def _cancel_linked_journal_entry(self):
+		journal_entry_name = (self.journal_entry or "").strip()
+		if not journal_entry_name or not frappe.db.exists("Journal Entry", journal_entry_name):
+			return
+
+		journal_entry = frappe.get_doc("Journal Entry", journal_entry_name)
+		journal_entry.flags.ignore_permissions = True
+		if int(journal_entry.docstatus or 0) == 1:
+			journal_entry.cancel()
+		elif int(journal_entry.docstatus or 0) == 0:
+			journal_entry.delete()
+
+	def _validate_journal_entry_exists_for_submit(self):
+		way_bill_name = (self.way_bill or "").strip()
+		if not way_bill_name:
+			frappe.throw(_("Way Bill is required before submitting Trip Expense."))
+
+		way_bill_docstatus = int(frappe.db.get_value("Way Bill", way_bill_name, "docstatus") or 0)
+		if way_bill_docstatus != 1:
+			frappe.throw(_("Trip Expense cannot be submitted unless linked Way Bill is submitted."))
+
+		journal_entry_name = (self.journal_entry or "").strip()
+		if not journal_entry_name:
+			frappe.throw(
+				_("Trip Expense cannot be submitted unless a Journal Entry is created and submitted."),
+				title=_("Journal Entry Required"),
+			)
+		if not frappe.db.exists("Journal Entry", journal_entry_name):
+			frappe.throw(
+				_("Linked Journal Entry {0} was not found.").format(journal_entry_name),
+				title=_("Journal Entry Required"),
+			)
+		if int(frappe.db.get_value("Journal Entry", journal_entry_name, "docstatus") or 0) != 1:
+			frappe.throw(
+				_("Trip Expense cannot be submitted unless linked Journal Entry is submitted."),
+				title=_("Journal Entry Required"),
+			)

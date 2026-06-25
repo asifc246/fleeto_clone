@@ -9,6 +9,7 @@
   "section_break_j8n4",
   "naming_series",
   "customer",
+  "company",
   "project",
   "customer_po",
   "status",
@@ -33,7 +34,7 @@
   "total_billable_hours",
   "pod_attachment",
   "section_break_expenses",
-  "expenses",
+  "trip_expenses_html",
   "amended_from",
   "section_break_klpk",
   "route_details",
@@ -71,6 +72,13 @@
    "in_list_view": 1,
    "label": "Customer",
    "options": "Customer",
+   "reqd": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
    "reqd": 1
   },
   {
@@ -201,10 +209,9 @@
    "label": "Trip Expenses"
   },
   {
-   "fieldname": "expenses",
-   "fieldtype": "Table",
-   "label": "Expenses Details",
-   "options": "Waybill Expense Detail"
+   "fieldname": "trip_expenses_html",
+   "fieldtype": "HTML",
+   "label": "Trip Expenses"
   },
   {
    "fieldname": "amended_from",

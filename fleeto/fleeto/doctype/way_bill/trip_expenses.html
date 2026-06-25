@@ -1,0 +1,50 @@
+<div class="tax-break-up" style="overflow-x: auto;">
+	{% if expenses %}
+	<table class="table table-bordered table-hover">
+		<thead>
+			<tr>
+				<th class="text-left">{{ _("Trip Expense") }}</th>
+				<th class="text-left">{{ _("Expense Type") }}</th>
+				<th class="text-right">{{ _("Amount") }}</th>
+				<th class="text-left">{{ _("Status") }}</th>
+				<th class="text-left">{{ _("Journal Entry") }}</th>
+				<th class="text-left">{{ _("Remarks") }}</th>
+			</tr>
+		</thead>
+		<tbody>
+			{% for row in expenses %}
+			<tr{% if row.status == "Cancelled" %} class="text-muted"{% endif %}>
+				<td class="text-left">
+					<a href="/app/trip-expense/{{ row.name }}">{{ row.name }}</a>
+				</td>
+				<td class="text-left">{{ row.expense_type }}</td>
+				<td class="text-right">{{ frappe.utils.fmt_money(row.amount, currency=currency) }}</td>
+				<td class="text-left">
+					{% if row.status == "Posted" %}
+					<span class="indicator-pill green">{{ row.status }}</span>
+					{% elif row.status == "Cancelled" %}
+					<span class="indicator-pill red">{{ row.status }}</span>
+					{% else %}
+					<span class="indicator-pill orange">{{ row.status }}</span>
+					{% endif %}
+				</td>
+				<td class="text-left">
+					{% if row.journal_entry %}
+					<a href="/app/journal-entry/{{ row.journal_entry }}">{{ row.journal_entry }}</a>
+					{% endif %}
+				</td>
+				<td class="text-left">{{ row.remarks or "" }}</td>
+			</tr>
+			{% endfor %}
+			<tr>
+				<td class="text-left font-bold">{{ _("Total Expense Amount") }}</td>
+				<td></td>
+				<td class="text-right font-bold">{{ frappe.utils.fmt_money(total_amount, currency=currency) }}</td>
+				<td colspan="3"></td>
+			</tr>
+		</tbody>
+	</table>
+	{% else %}
+	<p class="text-muted">{{ _("No trip expenses recorded for this Way Bill.") }}</p>
+	{% endif %}
+</div>
