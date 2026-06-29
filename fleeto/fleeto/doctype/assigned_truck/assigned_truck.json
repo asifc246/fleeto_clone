@@ -1,0 +1,62 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-06-25 10:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "vehicle",
+  "truck_driver_assign",
+  "fully_assigned",
+  "temporary_assigned"
+ ],
+ "fields": [
+  {
+   "fieldname": "vehicle",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Vehicle",
+   "options": "Vehicle",
+   "read_only": 1
+  },
+  {
+   "fieldname": "truck_driver_assign",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Truck Driver Assign",
+   "options": "Truck Driver Assign",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "fully_assigned",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Fully Assigned",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "temporary_assigned",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Temporary Assigned",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-06-25 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "fleeto",
+ "name": "Assigned Truck",
+ "owner": "Administrator",
+ "permissions": [],
+ "read_only": 1,
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -14,6 +14,7 @@
   "customer_po",
   "status",
   "section_break_fleet",
+  "truck_driver_assign",
   "driver",
   "vehicle",
   "documents_status",
@@ -87,6 +88,7 @@
    "label": "Customer PO / Load Plan Reference"
   },
   {
+   "allow_on_submit": 1,
    "default": "Create",
    "fieldname": "status",
    "fieldtype": "Select",
@@ -98,6 +100,13 @@
    "fieldname": "section_break_fleet",
    "fieldtype": "Section Break",
    "label": "Fleet & Personnel"
+  },
+  {
+   "fieldname": "truck_driver_assign",
+   "fieldtype": "Link",
+   "label": "Truck Driver Assign",
+   "options": "Truck Driver Assign",
+   "read_only": 1
   },
   {
    "fieldname": "vehicle",
@@ -309,7 +318,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-06-22 14:15:17.832694",
+ "modified": "2026-06-29 03:16:19.007326",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Way Bill",

@@ -1,5 +1,6 @@
 import frappe
 from frappe import _
+from frappe.utils import flt
 
 
 def _normalize_expense_type(value: str) -> str:
@@ -281,3 +282,24 @@ def create_accounting_entry_for_trip_expense(trip_expense_name: str):
 			journal_entry.name, trip_expense.name
 		),
 	}
+
+
+@frappe.whitelist()
+def get_trip_expenses_html(way_bill_name: str):
+	way_bill_name = (way_bill_name or "").strip()
+	if not way_bill_name:
+		return ""
+
+	expenses = fetch_trip_expenses_for_way_bill(way_bill_name)
+	total_amount = sum(flt(row.amount) for row in expenses if (row.status or "").strip() == "Posted")
+	company = frappe.db.get_value("Way Bill", way_bill_name, "company")
+	currency = frappe.db.get_value("Company", company, "default_currency") if company else None
+
+	return frappe.render_template(
+		"fleeto/fleeto/doctype/way_bill/trip_expenses.html",
+		{
+			"expenses": expenses,
+			"total_amount": total_amount,
+			"currency": currency,
+		},
+	)

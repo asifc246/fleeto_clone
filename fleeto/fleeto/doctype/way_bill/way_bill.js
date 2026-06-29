@@ -8,6 +8,8 @@ frappe.ui.form.on("Way Bill", {
 	refresh(frm) {
 		calculate_trip_totals(frm);
 		setup_trip_expense_actions(frm);
+		set_fleet_queries(frm);
+		frm.toggle_display("truck_driver_assign", frm.doc.docstatus === 1);
 		render_trip_expenses_html(frm);
 	},
 
@@ -17,6 +19,10 @@ frappe.ui.form.on("Way Bill", {
 
 	route_details_remove(frm) {
 		calculate_trip_totals(frm);
+	},
+
+	driver(frm) {
+		set_vehicle_from_driver(frm);
 	},
 });
 
@@ -115,8 +121,10 @@ function render_trip_expenses_html(frm) {
 	}
 
 	frappe.call({
-		method: "get_trip_expenses_html",
-		doc: frm.doc,
+		method: "fleeto.api.trip_expense.get_trip_expenses_html",
+		args: {
+			way_bill_name: frm.doc.name,
+		},
 		callback(r) {
 			html_field.$wrapper.html(r.message || "");
 		},
@@ -231,5 +239,44 @@ function create_trip_expense_from_way_bill(frm, payload) {
 			});
 			frappe.set_route("Form", "Trip Expense", tripExpenseName);
 		},
+	});
+}
+
+function set_fleet_queries(frm) {
+	if (frm.doc.docstatus === 1) {
+		return;
+	}
+
+	frm.set_query("vehicle", () => ({
+		query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
+		filters: {
+			project: frm.doc.project || "",
+			customer: frm.doc.customer || "",
+			company: frm.doc.company || "",
+			current_vehicle: frm.doc.vehicle || "",
+		},
+	}));
+
+	frm.set_query("driver", () => ({
+		query: "fleeto.api.truck_driver_assign.driver_query_for_way_bill",
+		filters: {
+			project: frm.doc.project || "",
+			customer: frm.doc.customer || "",
+			company: frm.doc.company || "",
+			current_driver: frm.doc.driver || "",
+		},
+	}));
+}
+
+function set_vehicle_from_driver(frm) {
+	if (!frm.doc.driver) {
+		frm.set_value("vehicle", "");
+		set_fleet_queries(frm);
+		return;
+	}
+
+	frappe.db.get_value("Driver", frm.doc.driver, "custom_assigned_vehicle", (r) => {
+		frm.set_value("vehicle", r?.custom_assigned_vehicle || "");
+		set_fleet_queries(frm);
 	});
 }

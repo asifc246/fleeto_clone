@@ -43,7 +43,9 @@ app_license = "mit"
 # page_js = {"page" : "public/js/file.js"}
 
 # include js in doctype views
-# doctype_js = {"doctype" : "public/js/doctype.js"}
+doctype_js = {
+	"Project": "public/js/project.js",
+}
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
@@ -244,16 +246,6 @@ app_license = "mit"
 app_include_css = "/assets/fleeto/css/custom_desk.css"
 
 fixtures = [
-    {
-        "dt": "Custom Field",
-        "filters": [
-            ["module", "=", "fleeto"]
-        ]
-    },
-    {
-        "dt": "Property Setter",
-        "filters": [
-            ["module", "=", "fleeto"]
-        ]
-    }
+	{"dt": "Custom Field", "filters": [["module", "=", "fleeto"]]},
+	{"dt": "Property Setter", "filters": [["module", "=", "fleeto"]]},
 ]
