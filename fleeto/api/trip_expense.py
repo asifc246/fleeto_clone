@@ -1,10 +1,82 @@
 import frappe
+from erpnext import get_company_currency
 from frappe import _
 from frappe.utils import flt
 
 
 def _normalize_expense_type(value: str) -> str:
 	return (value or "").strip()
+
+
+def round_company_currency_amount(amount, company: str) -> float:
+	company = (company or "").strip()
+	precision = frappe.get_precision("Journal Entry Account", "credit_in_account_currency")
+	if precision is None and company:
+		currency = get_company_currency(company)
+		precision = frappe.db.get_value("Currency", currency, "fraction")
+	return flt(amount, precision or 2)
+
+
+def get_trip_expense_payable_amount(trip_expense) -> float:
+	if isinstance(trip_expense, dict | frappe._dict):
+		journal_entry = (trip_expense.get("journal_entry") or "").strip()
+		if journal_entry and frappe.db.exists("Journal Entry", journal_entry):
+			je_amount = flt(
+				frappe.db.get_value("Journal Entry", journal_entry, "total_credit")
+				or frappe.db.get_value("Journal Entry", journal_entry, "total_debit")
+			)
+			if je_amount:
+				return je_amount
+		return flt(trip_expense.get("amount"))
+
+	if isinstance(trip_expense, str):
+		trip_expense = frappe.get_doc("Trip Expense", trip_expense)
+
+	journal_entry = (trip_expense.journal_entry or "").strip()
+	if journal_entry and frappe.db.exists("Journal Entry", journal_entry):
+		je_amount = flt(
+			frappe.db.get_value("Journal Entry", journal_entry, "total_credit")
+			or frappe.db.get_value("Journal Entry", journal_entry, "total_debit")
+		)
+		if je_amount:
+			return je_amount
+
+	return flt(trip_expense.amount)
+
+
+def _get_trip_expense_payment_status(paid_amount: float, outstanding_amount: float) -> str:
+	if paid_amount <= 0:
+		return "Unpaid"
+	if outstanding_amount > 0:
+		return "Partially Paid"
+	return "Paid"
+
+
+def enrich_trip_expense_row_for_display(row) -> dict:
+	row = frappe._dict(row)
+	if (row.status or "").strip() != "Posted":
+		return row
+
+	payable_amount = get_trip_expense_payable_amount(row)
+	paid_amount = flt(row.paid_amount)
+	outstanding_amount = max(payable_amount - paid_amount, 0)
+	row.amount = payable_amount
+	row.paid_amount = paid_amount
+	row.outstanding_amount = outstanding_amount
+	row.payment_status = _get_trip_expense_payment_status(paid_amount, outstanding_amount)
+	return row
+
+
+def sync_trip_expense_amount_from_journal(trip_expense):
+	payable_amount = get_trip_expense_payable_amount(trip_expense)
+	if isinstance(trip_expense, str):
+		trip_expense = frappe.get_doc("Trip Expense", trip_expense)
+
+	if flt(trip_expense.amount) == payable_amount:
+		return payable_amount
+
+	trip_expense.db_set("amount", payable_amount, update_modified=False)
+	return payable_amount
 
 
 def _get_expense_account_mappings():
@@ -31,6 +103,10 @@ def fetch_trip_expenses_for_way_bill(way_bill_name: str) -> list[dict]:
 			"remarks",
 			"status",
 			"journal_entry",
+			"payment_status",
+			"paid_amount",
+			"outstanding_amount",
+			"payment_entry",
 		],
 		order_by="creation desc",
 	)
@@ -171,12 +247,35 @@ def _lock_trip_expense_row(trip_expense_name: str):
 	)
 
 
+def _get_way_bill_project(way_bill) -> str | None:
+	project = (way_bill.get("project") or "").strip()
+	if project:
+		return project
+	way_bill_name = (way_bill.get("name") or "").strip()
+	if way_bill_name:
+		return (frappe.db.get_value("Way Bill", way_bill_name, "project") or "").strip() or None
+	return None
+
+
+def _get_cost_center_for_way_bill(way_bill) -> str | None:
+	project = _get_way_bill_project(way_bill)
+	if project:
+		cost_center = frappe.db.get_value("Project", project, "cost_center")
+		if cost_center:
+			return cost_center
+	return frappe.get_cached_value("Company", way_bill.company, "cost_center")
+
+
 def _create_journal_entry(trip_expense, way_bill):
-	amount = frappe.utils.flt(trip_expense.amount)
+	amount = round_company_currency_amount(trip_expense.amount, trip_expense.company)
+	if flt(trip_expense.amount) != amount:
+		trip_expense.db_set("amount", amount, update_modified=False)
 	expense_account = get_mapped_expense_account(trip_expense.company, trip_expense.expense_type)
 	payable_account = get_driver_payable_account(trip_expense.company)
 	driver_details = get_driver_accounting_details(way_bill.driver)
 	driver_field = _get_driver_dimension_field()
+	project = _get_way_bill_project(way_bill)
+	cost_center = _get_cost_center_for_way_bill(way_bill)
 
 	je = frappe.new_doc("Journal Entry")
 	je.voucher_type = "Journal Entry"
@@ -186,16 +285,18 @@ def _create_journal_entry(trip_expense, way_bill):
 		trip_expense.name, way_bill.name, driver_details["driver_name"]
 	)
 
-	if way_bill.get("project"):
-		je.project = way_bill.project
+	if project:
+		je.project = project
 
 	debit_row = je.append("accounts", {})
 	debit_row.account = expense_account
 	debit_row.debit_in_account_currency = amount
 	debit_row.user_remark = trip_expense.remarks or trip_expense.expense_type
 	_apply_driver_dimension(debit_row, driver_details["driver"], driver_field)
-	if way_bill.get("project"):
-		debit_row.project = way_bill.project
+	if project:
+		debit_row.project = project
+	if cost_center:
+		debit_row.cost_center = cost_center
 
 	credit_row = je.append("accounts", {})
 	credit_row.account = payable_account
@@ -203,12 +304,71 @@ def _create_journal_entry(trip_expense, way_bill):
 	credit_row.user_remark = _("Payable to driver {0}").format(driver_details["driver_name"])
 	_apply_party(credit_row, driver_details["party_type"], driver_details["party"])
 	_apply_driver_dimension(credit_row, driver_details["driver"], driver_field)
-	if way_bill.get("project"):
-		credit_row.project = way_bill.project
+	if project:
+		credit_row.project = project
+	if cost_center:
+		credit_row.cost_center = cost_center
 
 	je.set_missing_values()
 	je.insert(ignore_permissions=True)
 	return je
+
+
+def post_trip_expense(trip_expense_name: str):
+	if not trip_expense_name:
+		frappe.throw(_("Trip Expense name is required."))
+	if not frappe.db.exists("Trip Expense", trip_expense_name):
+		frappe.throw(_("Trip Expense {0} not found.").format(trip_expense_name))
+
+	trip_expense = frappe.get_doc("Trip Expense", trip_expense_name)
+	if int(trip_expense.docstatus or 0) == 1:
+		return trip_expense
+
+	way_bill = _get_way_bill_or_throw(trip_expense.way_bill)
+	if int(way_bill.docstatus or 0) != 1:
+		frappe.throw(
+			_("Way Bill {0} must be submitted before posting Trip Expense.").format(way_bill.name),
+			title=_("Way Bill Not Submitted"),
+		)
+
+	if not trip_expense.journal_entry:
+		result = create_accounting_entry_for_trip_expense(trip_expense.name)
+		trip_expense.reload()
+		journal_entry = frappe.get_doc("Journal Entry", result["name"])
+		if int(journal_entry.docstatus or 0) == 0:
+			journal_entry.flags.ignore_permissions = True
+			journal_entry.submit()
+		sync_trip_expense_amount_from_journal(trip_expense)
+
+	if int(trip_expense.docstatus or 0) == 0:
+		trip_expense.flags.ignore_permissions = True
+		trip_expense.submit()
+		trip_expense.reload()
+
+	if (
+		not trip_expense.journal_entry
+		or int(frappe.db.get_value("Journal Entry", trip_expense.journal_entry, "docstatus") or 0) != 1
+	):
+		frappe.throw(
+			_("Journal Entry must be submitted before Trip Expense {0} can be posted.").format(
+				trip_expense.name
+			),
+			title=_("Journal Entry Required"),
+		)
+
+	return trip_expense
+
+
+@frappe.whitelist()
+def post_trip_expense_api(trip_expense_name: str):
+	trip_expense = post_trip_expense(trip_expense_name)
+	return {
+		"name": trip_expense.name,
+		"journal_entry": trip_expense.journal_entry,
+		"message": _("Trip Expense {0} posted with Journal Entry {1}.").format(
+			trip_expense.name, trip_expense.journal_entry
+		),
+	}
 
 
 @frappe.whitelist()
@@ -248,10 +408,14 @@ def create_trip_expense_from_way_bill(way_bill_name: str, amount=None, expense_t
 	trip_expense.remarks = remarks
 	trip_expense.status = "Draft"
 	trip_expense.insert(ignore_permissions=True)
+	posted = post_trip_expense(trip_expense.name)
 
 	return {
-		"name": trip_expense.name,
-		"message": _("Trip Expense {0} created successfully.").format(trip_expense.name),
+		"name": posted.name,
+		"journal_entry": posted.journal_entry,
+		"message": _("Trip Expense {0} posted with Journal Entry {1}.").format(
+			posted.name, posted.journal_entry
+		),
 	}
 
 
@@ -290,8 +454,35 @@ def get_trip_expenses_html(way_bill_name: str):
 	if not way_bill_name:
 		return ""
 
-	expenses = fetch_trip_expenses_for_way_bill(way_bill_name)
-	total_amount = sum(flt(row.amount) for row in expenses if (row.status or "").strip() == "Posted")
+	expenses = [
+		enrich_trip_expense_row_for_display(row) for row in fetch_trip_expenses_for_way_bill(way_bill_name)
+	]
+	posted_expenses = [row for row in expenses if (row.status or "").strip() == "Posted"]
+	total_amount = sum(flt(row.amount) for row in posted_expenses)
+	total_paid = sum(flt(row.paid_amount) for row in posted_expenses)
+	total_unpaid = sum(
+		flt(row.outstanding_amount) for row in posted_expenses if flt(row.outstanding_amount) > 0
+	)
+	unpaid_expenses = [row.name for row in posted_expenses if flt(row.outstanding_amount) > 0]
+
+	if len(unpaid_expenses) == 1:
+		unpaid_link = f"/app/trip-expense/{unpaid_expenses[0]}"
+		unpaid_route = {
+			"type": "form",
+			"doctype": "Trip Expense",
+			"name": unpaid_expenses[0],
+		}
+	elif unpaid_expenses:
+		unpaid_link = f"/app/trip-expense?way_bill={way_bill_name}"
+		unpaid_route = {
+			"type": "list",
+			"doctype": "Trip Expense",
+			"filters": {"way_bill": way_bill_name},
+		}
+	else:
+		unpaid_link = None
+		unpaid_route = None
+
 	company = frappe.db.get_value("Way Bill", way_bill_name, "company")
 	currency = frappe.db.get_value("Company", company, "default_currency") if company else None
 
@@ -300,6 +491,11 @@ def get_trip_expenses_html(way_bill_name: str):
 		{
 			"expenses": expenses,
 			"total_amount": total_amount,
+			"total_paid": total_paid,
+			"total_unpaid": total_unpaid,
+			"unpaid_link": unpaid_link,
+			"unpaid_route": unpaid_route,
+			"unpaid_expenses": unpaid_expenses,
 			"currency": currency,
 		},
 	)

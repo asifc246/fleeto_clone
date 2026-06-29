@@ -5,6 +5,7 @@
  "engine": "InnoDB",
  "field_order": [
   "driver_payable_mappings",
+  "driver_bank_mappings",
   "section_break_legacy",
   "company",
   "default_driver_payable_account"
@@ -15,6 +16,13 @@
    "fieldtype": "Table",
    "label": "Driver Payable Accounts",
    "options": "Fleeto Driver Payable Mapping",
+   "reqd": 1
+  },
+  {
+   "fieldname": "driver_bank_mappings",
+   "fieldtype": "Table",
+   "label": "Driver Payment Accounts",
+   "options": "Fleeto Driver Bank Mapping",
    "reqd": 1
   },
   {

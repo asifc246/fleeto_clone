@@ -6,6 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt
 
+from fleeto.api.driver_payment import get_payment_entry_for_trip_expense, validate_trip_expense_cap
 from fleeto.api.trip_expense import get_driver_accounting_details, get_mapped_expense_account
 
 
@@ -15,6 +16,8 @@ class TripExpense(Document):
 		self._sync_from_way_bill()
 		self._validate_expense_type_mapping()
 		self._validate_driver_employee()
+		self._validate_trip_expense_cap()
+		self._sync_payment_amounts()
 		self._sync_status_from_docstatus()
 		self._validate_no_edit_after_submit()
 
@@ -22,9 +25,19 @@ class TripExpense(Document):
 		self._validate_journal_entry_exists_for_submit()
 		self.db_set("status", "Posted", update_modified=False)
 
+	def before_cancel(self):
+		self._validate_no_submitted_payment_entry()
+
 	def on_cancel(self):
 		self._cancel_linked_journal_entry()
-		self.db_set("status", "Cancelled", update_modified=False)
+		self.db_set(
+			{
+				"status": "Cancelled",
+				"outstanding_amount": 0,
+				"payment_entry": None,
+			},
+			update_modified=False,
+		)
 
 	def _validate_amount(self):
 		if flt(self.amount) <= 0:
@@ -51,6 +64,25 @@ class TripExpense(Document):
 	def _validate_driver_employee(self):
 		if self.driver:
 			get_driver_accounting_details(self.driver)
+
+	def _validate_trip_expense_cap(self):
+		if not self.way_bill:
+			return
+		validate_trip_expense_cap(
+			self.way_bill,
+			self.amount,
+			self.expense_type,
+			exclude_name=None if self.is_new() else self.name,
+		)
+
+	def _sync_payment_amounts(self):
+		self.outstanding_amount = max(flt(self.amount) - flt(self.paid_amount), 0)
+		if flt(self.paid_amount) <= 0:
+			self.payment_status = "Unpaid"
+		elif self.outstanding_amount > 0:
+			self.payment_status = "Partially Paid"
+		else:
+			self.payment_status = "Paid"
 
 	def _sync_status_from_docstatus(self):
 		status_by_docstatus = {0: "Draft", 1: "Posted", 2: "Cancelled"}
@@ -80,6 +112,18 @@ class TripExpense(Document):
 			journal_entry.cancel()
 		elif int(journal_entry.docstatus or 0) == 0:
 			journal_entry.delete()
+
+	def _validate_no_submitted_payment_entry(self):
+		payment_entry_name = get_payment_entry_for_trip_expense(self.name)
+		if not payment_entry_name:
+			return
+		if int(frappe.db.get_value("Payment Entry", payment_entry_name, "docstatus") or 0) == 1:
+			frappe.throw(
+				_("Cancel Payment Entry {0} from this Trip Expense before cancelling the expense.").format(
+					payment_entry_name
+				),
+				title=_("Payment Entry Linked"),
+			)
 
 	def _validate_journal_entry_exists_for_submit(self):
 		way_bill_name = (self.way_bill or "").strip()

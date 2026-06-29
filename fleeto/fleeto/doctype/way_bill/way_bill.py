@@ -4,25 +4,28 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import flt
 
+from fleeto.api.driver_payment import auto_create_diesel_trip_expense_on_submit, validate_way_bill_leave
+from fleeto.api.trip_expense import round_company_currency_amount
 from fleeto.api.truck_driver_assign import (
 	assert_allocation_available,
 	find_active_assignment_for_way_bill,
-	mark_allocation_available,
-	mark_allocation_unavailable,
+	sync_trip_allocation_for_way_bill,
 )
 
 
 class WayBill(Document):
 	def validate(self):
 		self._set_default_company()
+		self._round_trip_totals()
 		if int(self.docstatus or 0) == 0:
 			self.truck_driver_assign = None
 		self._validate_truck_driver_assign()
-		self._release_allocation_on_trip_end()
+		validate_way_bill_leave(self)
 
 	def on_submit(self):
-		assert_allocation_available(self.vehicle, self.driver)
+		assert_allocation_available(self.vehicle, self.driver, exclude_way_bill=self.name)
 
 		assignment_name = find_active_assignment_for_way_bill(self)
 		if assignment_name:
@@ -41,10 +44,40 @@ class WayBill(Document):
 				)
 
 		self._validate_truck_driver_assign()
-		mark_allocation_unavailable(self.vehicle, self.driver)
+		sync_trip_allocation_for_way_bill(self)
+		auto_create_diesel_trip_expense_on_submit(self)
+
+	def on_update(self):
+		if getattr(self, "_action", None) == "submit":
+			return
+		self._schedule_trip_allocation_sync()
 
 	def on_cancel(self):
-		mark_allocation_available(self.vehicle, self.driver)
+		self._schedule_trip_allocation_sync()
+
+	def _schedule_trip_allocation_sync(self):
+		if int(self.docstatus or 0) != 1 and getattr(self, "_action", None) != "cancel":
+			return
+
+		previous = self.get_doc_before_save()
+		way_bill_name = self.name
+		previous_snapshot = None
+		if previous:
+			previous_snapshot = frappe._dict(
+				{
+					"vehicle": getattr(previous, "vehicle", None),
+					"driver": getattr(previous, "driver", None),
+					"status": getattr(previous, "status", None),
+				}
+			)
+
+		def sync_after_commit():
+			sync_trip_allocation_for_way_bill(
+				frappe.get_doc("Way Bill", way_bill_name),
+				previous_snapshot,
+			)
+
+		frappe.db.after_commit.add(sync_after_commit)
 
 	def _set_default_company(self):
 		if self.company:
@@ -52,6 +85,19 @@ class WayBill(Document):
 		default_company = frappe.defaults.get_user_default("Company")
 		if default_company:
 			self.company = default_company
+
+	def _round_trip_totals(self):
+		diesel_precision = self.meta.get_field("total_diesel_cost").precision or 2
+		self.total_diesel_cost = flt(self.total_diesel_cost, diesel_precision)
+
+		if self.company:
+			self.total_trip_amount = round_company_currency_amount(self.total_trip_amount, self.company)
+		else:
+			trip_precision = self.meta.get_field("total_trip_amount").precision or 2
+			self.total_trip_amount = flt(self.total_trip_amount, trip_precision)
+
+		for row in self.route_details or []:
+			row.diesel_amount = flt(row.diesel_amount, diesel_precision)
 
 	def _validate_truck_driver_assign(self):
 		if not self.truck_driver_assign:
@@ -64,15 +110,3 @@ class WayBill(Document):
 			frappe.throw(_("Way Bill vehicle must match Truck Driver Assign vehicle."))
 		if assignment.driver and self.driver and assignment.driver != self.driver:
 			frappe.throw(_("Way Bill driver must match Truck Driver Assign primary driver."))
-
-	def _release_allocation_on_trip_end(self):
-		if int(self.docstatus or 0) != 1:
-			return
-		if self.status not in ("Delivered", "Cancel"):
-			return
-
-		previous = self.get_doc_before_save()
-		if previous and previous.status in ("Delivered", "Cancel"):
-			return
-
-		mark_allocation_available(self.vehicle, self.driver)

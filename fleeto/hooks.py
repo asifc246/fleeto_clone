@@ -27,6 +27,10 @@ app_license = "mit"
 # include js, css files in header of desk.html
 # app_include_css = "/assets/fleeto/css/fleeto.css"
 # app_include_js = "/assets/fleeto/js/fleeto.js"
+app_include_js = [
+	"/assets/fleeto/js/trip_expense_payment.js",
+	"/assets/fleeto/js/trip_expense_cap.js",
+]
 
 # include js, css files in header of web template
 # web_include_css = "/assets/fleeto/css/fleeto.css"
@@ -46,7 +50,20 @@ app_license = "mit"
 doctype_js = {
 	"Project": "public/js/project.js",
 }
-# doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
+doctype_list_js = {
+	"Way Bill": "public/js/way_bill_list.js",
+}
+
+doc_events = {
+	"Payment Entry": {
+		"on_submit": "fleeto.api.driver_payment.on_payment_entry_submit",
+		"on_cancel": "fleeto.api.driver_payment.on_payment_entry_cancel",
+	},
+}
+
+override_doctype_class = {
+	"Payment Entry": "fleeto.overrides.payment_entry.FleetoPaymentEntry",
+}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
 
