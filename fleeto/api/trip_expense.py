@@ -1,5 +1,5 @@
 import frappe
-from erpnext import get_company_currency
+from erpnext.accounts.utils import get_currency_precision
 from frappe import _
 from frappe.utils import flt
 
@@ -9,11 +9,9 @@ def _normalize_expense_type(value: str) -> str:
 
 
 def round_company_currency_amount(amount, company: str) -> float:
-	company = (company or "").strip()
 	precision = frappe.get_precision("Journal Entry Account", "credit_in_account_currency")
-	if precision is None and company:
-		currency = get_company_currency(company)
-		precision = frappe.db.get_value("Currency", currency, "fraction")
+	if precision is None:
+		precision = get_currency_precision()
 	return flt(amount, precision or 2)
 
 
@@ -79,13 +77,81 @@ def sync_trip_expense_amount_from_journal(trip_expense):
 	return payable_amount
 
 
-def _get_expense_account_mappings():
+def _get_waybill_expense_account_mappings():
 	if not frappe.db.exists("DocType", "Waybill Expense Account Settings"):
 		return []
 	if not frappe.db.exists("Waybill Expense Account Settings", "Waybill Expense Account Settings"):
 		return []
 	settings = frappe.get_single("Waybill Expense Account Settings")
 	return settings.get("mappings") or []
+
+
+def _get_expense_accrual_mappings():
+	if not frappe.db.exists("DocType", "Fleeto Settings"):
+		return []
+	if not frappe.db.exists("Fleeto Settings", "Fleeto Settings"):
+		return []
+	settings = frappe.get_single("Fleeto Settings")
+	return settings.get("expense_accrual_mappings") or []
+
+
+def _validate_account_for_company(account: str, company: str, title: str) -> str:
+	account = (account or "").strip()
+	company = (company or "").strip()
+	if not account:
+		return ""
+
+	account_company = frappe.db.get_value("Account", account, "company")
+	if account_company != company:
+		frappe.throw(
+			_("Account {0} does not belong to company {1}.").format(account, company),
+			title=title,
+		)
+	return account
+
+
+def get_expense_accrual_accounts(company: str, expense_type: str) -> dict:
+	company = (company or "").strip()
+	expense_type = _normalize_expense_type(expense_type)
+	if not company:
+		frappe.throw(_("Company is required."))
+	if not expense_type:
+		frappe.throw(_("Expense Type is required."))
+
+	for row in _get_expense_accrual_mappings():
+		if (row.company or "").strip() != company:
+			continue
+		if _normalize_expense_type(row.expense_type).lower() != expense_type.lower():
+			continue
+
+		expense_account = _validate_account_for_company(
+			row.expense_account, company, _("Invalid Expense Account")
+		)
+		accrual_account = _validate_account_for_company(
+			row.accrual_account, company, _("Invalid Accrual Account")
+		)
+		if expense_account and accrual_account:
+			return {
+				"expense_account": expense_account,
+				"accrual_account": accrual_account,
+				"source": "fleeto_settings",
+			}
+
+	frappe.throw(
+		_(
+			"No expense accrual accounts found for Expense Type {0} in company {1}. "
+			"Please configure Fleeto Settings > Expense Accrual Mappings."
+		).format(expense_type, company),
+		title=_("Expense Accrual Accounts Missing"),
+	)
+
+
+def get_mapped_expense_account(company: str, expense_type: str) -> str:
+	return get_expense_accrual_accounts(company, expense_type)["expense_account"]
+
+
+def _get_expense_account_mappings():
+	return _get_waybill_expense_account_mappings()
 
 
 def fetch_trip_expenses_for_way_bill(way_bill_name: str) -> list[dict]:
@@ -112,75 +178,13 @@ def fetch_trip_expenses_for_way_bill(way_bill_name: str) -> list[dict]:
 	)
 
 
-def get_mapped_expense_account(company: str, expense_type: str) -> str:
-	normalized_type = _normalize_expense_type(expense_type)
-	if not normalized_type:
-		frappe.throw(_("Expense Type is required."))
-
-	for row in _get_expense_account_mappings():
-		if (row.company or "").strip() != (company or "").strip():
-			continue
-		if _normalize_expense_type(row.expense_type).lower() != normalized_type.lower():
-			continue
-		if row.expense_account:
-			return row.expense_account
-
+def get_driver_payable_account(company: str) -> str:
 	frappe.throw(
 		_(
-			"No expense account mapping found for Expense Type {0} in company {1}. "
-			"Please configure it in Waybill Expense Account Settings."
-		).format(expense_type, company),
-		title=_("Expense Account Mapping Missing"),
-	)
-
-
-def _validate_payable_account_for_company(account: str, company: str) -> str:
-	account = (account or "").strip()
-	company = (company or "").strip()
-	if not account:
-		return ""
-
-	account_company = frappe.db.get_value("Account", account, "company")
-	if account_company != company:
-		frappe.throw(
-			_("Account {0} does not belong to company {1}.").format(account, company),
-			title=_("Invalid Driver Payable Account"),
-		)
-	return account
-
-
-def get_driver_payable_account(company: str) -> str:
-	company = (company or "").strip()
-	if not company:
-		frappe.throw(_("Company is required."))
-
-	if not frappe.db.exists("Fleeto Settings", "Fleeto Settings"):
-		frappe.throw(
-			_("Default Driver Payable Account is not configured in Fleeto Settings for company {0}.").format(
-				company
-			),
-			title=_("Driver Payable Account Missing"),
-		)
-
-	settings = frappe.get_single("Fleeto Settings")
-
-	for row in settings.get("driver_payable_mappings") or []:
-		if (row.company or "").strip() != company:
-			continue
-		if row.driver_payable_account:
-			return _validate_payable_account_for_company(row.driver_payable_account, company)
-
-	# Legacy fallback for sites configured before per-company mappings.
-	settings_company = (getattr(settings, "company", None) or "").strip()
-	legacy_account = (getattr(settings, "default_driver_payable_account", None) or "").strip()
-	if legacy_account and (not settings_company or settings_company == company):
-		return _validate_payable_account_for_company(legacy_account, company)
-
-	frappe.throw(
-		_("Default Driver Payable Account is not configured in Fleeto Settings for company {0}.").format(
-			company
+			"Driver payment accounts are no longer configured in Fleeto Settings. "
+			"Trip expenses are posted as accruals only."
 		),
-		title=_("Driver Payable Account Missing"),
+		title=_("Driver Payment Disabled"),
 	)
 
 
@@ -190,6 +194,24 @@ def _get_driver_dimension_field() -> str | None:
 		{"document_type": "Driver", "disabled": 0},
 		"fieldname",
 	)
+
+
+def _get_vehicle_dimension_field() -> str | None:
+	return frappe.db.get_value(
+		"Accounting Dimension",
+		{"document_type": "Vehicle", "disabled": 0},
+		"fieldname",
+	)
+
+
+def _apply_driver_dimension(row, driver: str, driver_field: str | None):
+	if driver_field and driver:
+		row.set(driver_field, driver)
+
+
+def _apply_vehicle_dimension(row, vehicle: str, vehicle_field: str | None):
+	if vehicle_field and vehicle:
+		row.set(vehicle_field, vehicle)
 
 
 def get_driver_accounting_details(driver: str) -> dict:
@@ -215,11 +237,6 @@ def get_driver_accounting_details(driver: str) -> dict:
 		"party_type": "Employee",
 		"party": employee,
 	}
-
-
-def _apply_driver_dimension(row, driver: str, driver_field: str | None):
-	if driver_field and driver:
-		row.set(driver_field, driver)
 
 
 def _apply_party(row, party_type: str, party: str):
@@ -266,48 +283,129 @@ def _get_cost_center_for_way_bill(way_bill) -> str | None:
 	return frappe.get_cached_value("Company", way_bill.company, "cost_center")
 
 
+DIESEL_EXPENSE_TYPE = "Diesel"
+
+
+def _is_diesel_expense(expense_type: str) -> bool:
+	return _normalize_expense_type(expense_type).lower() == DIESEL_EXPENSE_TYPE.lower()
+
+
+def _append_journal_row(
+	je,
+	*,
+	account: str,
+	amount: float,
+	is_debit: bool,
+	user_remark: str,
+	project: str | None,
+	cost_center: str | None,
+	driver: str | None = None,
+	driver_field: str | None = None,
+	vehicle: str | None = None,
+	vehicle_field: str | None = None,
+	party_type: str | None = None,
+	party: str | None = None,
+):
+	row = je.append("accounts", {})
+	row.account = account
+	if is_debit:
+		row.debit_in_account_currency = amount
+	else:
+		row.credit_in_account_currency = amount
+	row.user_remark = user_remark
+	if party_type and party:
+		_apply_party(row, party_type, party)
+	_apply_driver_dimension(row, driver, driver_field)
+	_apply_vehicle_dimension(row, vehicle, vehicle_field)
+	if project:
+		row.project = project
+	if cost_center:
+		row.cost_center = cost_center
+	return row
+
+
 def _create_journal_entry(trip_expense, way_bill):
 	amount = round_company_currency_amount(trip_expense.amount, trip_expense.company)
 	if flt(trip_expense.amount) != amount:
 		trip_expense.db_set("amount", amount, update_modified=False)
-	expense_account = get_mapped_expense_account(trip_expense.company, trip_expense.expense_type)
-	payable_account = get_driver_payable_account(trip_expense.company)
-	driver_details = get_driver_accounting_details(way_bill.driver)
-	driver_field = _get_driver_dimension_field()
+
+	accrual_accounts = get_expense_accrual_accounts(trip_expense.company, trip_expense.expense_type)
+	expense_account = accrual_accounts["expense_account"]
+	accrual_account = accrual_accounts["accrual_account"]
 	project = _get_way_bill_project(way_bill)
 	cost_center = _get_cost_center_for_way_bill(way_bill)
+	expense_type = trip_expense.expense_type
 
 	je = frappe.new_doc("Journal Entry")
 	je.voucher_type = "Journal Entry"
 	je.company = trip_expense.company
 	je.posting_date = trip_expense.posting_date or frappe.utils.today()
-	je.user_remark = _("Trip Expense {0} / Way Bill {1} / Driver: {2}").format(
-		trip_expense.name, way_bill.name, driver_details["driver_name"]
-	)
-
 	if project:
 		je.project = project
 
-	debit_row = je.append("accounts", {})
-	debit_row.account = expense_account
-	debit_row.debit_in_account_currency = amount
-	debit_row.user_remark = trip_expense.remarks or trip_expense.expense_type
-	_apply_driver_dimension(debit_row, driver_details["driver"], driver_field)
-	if project:
-		debit_row.project = project
-	if cost_center:
-		debit_row.cost_center = cost_center
+	row_remark = trip_expense.remarks or expense_type
+	common = {
+		"amount": amount,
+		"project": project,
+		"cost_center": cost_center,
+	}
 
-	credit_row = je.append("accounts", {})
-	credit_row.account = payable_account
-	credit_row.credit_in_account_currency = amount
-	credit_row.user_remark = _("Payable to driver {0}").format(driver_details["driver_name"])
-	_apply_party(credit_row, driver_details["party_type"], driver_details["party"])
-	_apply_driver_dimension(credit_row, driver_details["driver"], driver_field)
-	if project:
-		credit_row.project = project
-	if cost_center:
-		credit_row.cost_center = cost_center
+	if _is_diesel_expense(expense_type):
+		vehicle = (way_bill.vehicle or "").strip()
+		if not vehicle:
+			frappe.throw(
+				_("Vehicle is required before posting diesel expense accrual journal entries."),
+				title=_("Vehicle Required"),
+			)
+		vehicle_field = _get_vehicle_dimension_field()
+		je.user_remark = _("Expense accrual {0} / Way Bill {1} / Vehicle: {2}").format(
+			expense_type, way_bill.name, vehicle
+		)
+		_append_journal_row(
+			je,
+			account=expense_account,
+			is_debit=True,
+			user_remark=row_remark,
+			vehicle=vehicle,
+			vehicle_field=vehicle_field,
+			**common,
+		)
+		_append_journal_row(
+			je,
+			account=accrual_account,
+			is_debit=False,
+			user_remark=_("Expense accrual for {0}").format(expense_type),
+			vehicle=vehicle,
+			vehicle_field=vehicle_field,
+			**common,
+		)
+	else:
+		driver = (way_bill.driver or "").strip()
+		driver_details = get_driver_accounting_details(driver)
+		driver_field = _get_driver_dimension_field()
+		je.user_remark = _("Trip expense {0} / Way Bill {1} / Driver: {2}").format(
+			expense_type, way_bill.name, driver_details["driver_name"]
+		)
+		_append_journal_row(
+			je,
+			account=expense_account,
+			is_debit=True,
+			user_remark=row_remark,
+			driver=driver,
+			driver_field=driver_field,
+			**common,
+		)
+		_append_journal_row(
+			je,
+			account=accrual_account,
+			is_debit=False,
+			user_remark=_("Driver payable for {0}").format(expense_type),
+			driver=driver,
+			driver_field=driver_field,
+			party_type=driver_details["party_type"],
+			party=driver_details["party"],
+			**common,
+		)
 
 	je.set_missing_values()
 	je.insert(ignore_permissions=True)
@@ -375,7 +473,13 @@ def post_trip_expense_api(trip_expense_name: str):
 def get_trip_expense_type_options(company: str | None = None):
 	company = (company or "").strip()
 	options = []
-	for row in _get_expense_account_mappings():
+	for row in _get_expense_accrual_mappings():
+		if company and (row.company or "").strip() != company:
+			continue
+		expense_type = _normalize_expense_type(row.expense_type)
+		if expense_type:
+			options.append(expense_type)
+	for row in _get_waybill_expense_account_mappings():
 		if company and (row.company or "").strip() != company:
 			continue
 		expense_type = _normalize_expense_type(row.expense_type)

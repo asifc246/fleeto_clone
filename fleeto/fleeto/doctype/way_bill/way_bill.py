@@ -11,6 +11,7 @@ from fleeto.api.trip_expense import round_company_currency_amount
 from fleeto.api.truck_driver_assign import (
 	assert_allocation_available,
 	find_active_assignment_for_way_bill,
+	get_driver_ids_from_assignment,
 	sync_trip_allocation_for_way_bill,
 )
 
@@ -50,17 +51,16 @@ class WayBill(Document):
 	def on_update(self):
 		if getattr(self, "_action", None) == "submit":
 			return
-		self._schedule_trip_allocation_sync()
+		self._sync_trip_allocation_if_needed()
 
 	def on_cancel(self):
-		self._schedule_trip_allocation_sync()
+		self._sync_trip_allocation_if_needed()
 
-	def _schedule_trip_allocation_sync(self):
+	def _sync_trip_allocation_if_needed(self):
 		if int(self.docstatus or 0) != 1 and getattr(self, "_action", None) != "cancel":
 			return
 
 		previous = self.get_doc_before_save()
-		way_bill_name = self.name
 		previous_snapshot = None
 		if previous:
 			previous_snapshot = frappe._dict(
@@ -71,13 +71,7 @@ class WayBill(Document):
 				}
 			)
 
-		def sync_after_commit():
-			sync_trip_allocation_for_way_bill(
-				frappe.get_doc("Way Bill", way_bill_name),
-				previous_snapshot,
-			)
-
-		frappe.db.after_commit.add(sync_after_commit)
+		sync_trip_allocation_for_way_bill(self, previous_snapshot)
 
 	def _set_default_company(self):
 		if self.company:
@@ -108,5 +102,10 @@ class WayBill(Document):
 		assignment = frappe.get_doc("Truck Driver Assign", self.truck_driver_assign)
 		if assignment.vehicle and self.vehicle and assignment.vehicle != self.vehicle:
 			frappe.throw(_("Way Bill vehicle must match Truck Driver Assign vehicle."))
-		if assignment.driver and self.driver and assignment.driver != self.driver:
-			frappe.throw(_("Way Bill driver must match Truck Driver Assign primary driver."))
+		if self.driver and assignment.status == "Active":
+			assigned_drivers = get_driver_ids_from_assignment(assignment)
+			if assigned_drivers and self.driver not in assigned_drivers:
+				frappe.throw(
+					_("Way Bill driver must be one of the drivers assigned to this truck."),
+					title=_("Driver Not Assigned"),
+				)

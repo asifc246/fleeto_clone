@@ -7,7 +7,7 @@ from frappe.model.document import Document
 from frappe.utils import flt
 
 from fleeto.api.driver_payment import get_payment_entry_for_trip_expense, validate_trip_expense_cap
-from fleeto.api.trip_expense import get_driver_accounting_details, get_mapped_expense_account
+from fleeto.api.trip_expense import get_expense_accrual_accounts
 
 
 class TripExpense(Document):
@@ -15,7 +15,6 @@ class TripExpense(Document):
 		self._validate_amount()
 		self._sync_from_way_bill()
 		self._validate_expense_type_mapping()
-		self._validate_driver_employee()
 		self._validate_trip_expense_cap()
 		self._sync_payment_amounts()
 		self._sync_status_from_docstatus()
@@ -59,11 +58,7 @@ class TripExpense(Document):
 	def _validate_expense_type_mapping(self):
 		if not (self.company or "").strip():
 			frappe.throw(_("Company is required."))
-		get_mapped_expense_account(self.company, self.expense_type)
-
-	def _validate_driver_employee(self):
-		if self.driver:
-			get_driver_accounting_details(self.driver)
+		get_expense_accrual_accounts(self.company, self.expense_type)
 
 	def _validate_trip_expense_cap(self):
 		if not self.way_bill:

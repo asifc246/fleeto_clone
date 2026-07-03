@@ -4,47 +4,22 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
-  "driver_payable_mappings",
-  "driver_bank_mappings",
-  "section_break_legacy",
-  "company",
-  "default_driver_payable_account"
+  "section_break_expense_accrual",
+  "expense_accrual_mappings"
  ],
  "fields": [
   {
-   "fieldname": "driver_payable_mappings",
-   "fieldtype": "Table",
-   "label": "Driver Payable Accounts",
-   "options": "Fleeto Driver Payable Mapping",
-   "reqd": 1
-  },
-  {
-   "fieldname": "driver_bank_mappings",
-   "fieldtype": "Table",
-   "label": "Driver Payment Accounts",
-   "options": "Fleeto Driver Bank Mapping",
-   "reqd": 1
-  },
-  {
-   "collapsible": 1,
-   "fieldname": "section_break_legacy",
+   "fieldname": "section_break_expense_accrual",
    "fieldtype": "Section Break",
-   "label": "Legacy Settings"
+   "label": "Expense Accrual Accounts"
   },
   {
-   "fieldname": "company",
-   "fieldtype": "Link",
-   "hidden": 1,
-   "label": "Default Company",
-   "options": "Company"
-  },
-  {
-   "description": "Deprecated. Use Driver Payable Accounts table above.",
-   "fieldname": "default_driver_payable_account",
-   "fieldtype": "Link",
-   "hidden": 1,
-   "label": "Default Driver Payable Account",
-   "options": "Account"
+   "description": "Accounts used when posting Trip Expense Journal Entries (expense accrual), including diesel on Way Bill submit.",
+   "fieldname": "expense_accrual_mappings",
+   "fieldtype": "Table",
+   "label": "Expense Accrual Mappings",
+   "options": "Fleeto Expense Accrual Mapping",
+   "reqd": 1
   }
  ],
  "index_web_pages_for_search": 1,

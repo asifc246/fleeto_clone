@@ -24,13 +24,6 @@ frappe.ui.form.on("Trip Expense", {
 		frm.remove_custom_button(__("Post Trip Expense"));
 		frm.remove_custom_button(__("View Journal Entry"), __("View"));
 		frm.remove_custom_button(__("View Journal Entry"));
-		frm.remove_custom_button(__("Pay Driver"), __("Actions"));
-		frm.remove_custom_button(__("Pay Driver (Diesel)"), __("Actions"));
-		frm.remove_custom_button(__("Pay Driver (Diesel)"));
-		frm.remove_custom_button(__("View Payment Entry"), __("View"));
-		frm.remove_custom_button(__("View Payment Entry"));
-		frm.remove_custom_button(__("Cancel Payment"), __("Actions"));
-		frm.remove_custom_button(__("Cancel Payment"));
 
 		if (!frm.doc.journal_entry && frm.doc.docstatus < 2) {
 			frm.add_custom_button(
@@ -94,89 +87,5 @@ frappe.ui.form.on("Trip Expense", {
 				__("View")
 			);
 		}
-
-		if (
-			frm.doc.docstatus === 1 &&
-			frm.doc.journal_entry &&
-			flt(frm.doc.outstanding_amount) > 0
-		) {
-			frm.add_custom_button(
-				__("Pay Driver"),
-				() => {
-					fleeto.trip_expense_payment.prompt_single({
-						trip_expense_name: frm.doc.name,
-						expense_type: frm.doc.expense_type,
-						outstanding_amount: frm.doc.outstanding_amount,
-						currency: frm.doc.currency,
-						on_success() {
-							frm.reload_doc();
-						},
-					});
-				},
-				__("Actions")
-			);
-		}
-
-		if (frm.doc.payment_entry) {
-			frm.add_custom_button(
-				__("View Payment Entry"),
-				() => {
-					frappe.set_route("Form", "Payment Entry", frm.doc.payment_entry);
-				},
-				__("View")
-			);
-		}
-
-		if (frm.doc.docstatus === 1 && (frm.doc.payment_entry || flt(frm.doc.paid_amount) > 0)) {
-			setup_cancel_payment_button(frm);
-		}
 	},
 });
-
-function setup_cancel_payment_button(frm) {
-	frappe.call({
-		method: "fleeto.api.driver_payment.get_payment_entry_for_trip_expense",
-		args: { trip_expense_name: frm.doc.name },
-		callback(r) {
-			const paymentEntry = r.message;
-			if (!paymentEntry) {
-				return;
-			}
-
-			frappe.db.get_value("Payment Entry", paymentEntry, "docstatus").then((res) => {
-				if (cint(res.message?.docstatus) !== 1) {
-					return;
-				}
-
-				frm.add_custom_button(
-					__("Cancel Payment"),
-					() => {
-						frappe.confirm(
-							__(
-								"Cancel Payment Entry {0}? You can cancel this Trip Expense afterwards.",
-								[paymentEntry]
-							),
-							() => {
-								frappe.call({
-									method: "fleeto.api.driver_payment.cancel_driver_payment_for_trip_expense",
-									args: { trip_expense_name: frm.doc.name },
-									freeze: true,
-									callback(res) {
-										frappe.show_alert({
-											message:
-												res.message?.message ||
-												__("Payment Entry cancelled."),
-											indicator: "green",
-										});
-										frm.reload_doc();
-									},
-								});
-							}
-						);
-					},
-					__("Actions")
-				);
-			});
-		},
-	});
-}

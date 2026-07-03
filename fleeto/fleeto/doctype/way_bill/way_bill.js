@@ -3,7 +3,9 @@ frappe.ui.form.on("Way Bill", {
 		if (!frm.doc.company) {
 			frm.set_value("company", frappe.defaults.get_user_default("Company"));
 		}
-		if (frm.doc.driver && !frm.doc.vehicle) {
+		if (frm.doc.vehicle && !frm.doc.driver) {
+			set_driver_from_vehicle(frm);
+		} else if (frm.doc.driver && !frm.doc.vehicle) {
 			set_vehicle_from_driver(frm);
 		}
 	},
@@ -14,8 +16,6 @@ frappe.ui.form.on("Way Bill", {
 			calculate_trip_totals(frm);
 		}
 		setup_trip_expense_actions(frm);
-		setup_driver_payment_actions(frm);
-		setup_trip_expense_payment_actions(frm);
 		set_fleet_queries(frm);
 		frm.toggle_display("truck_driver_assign", frm.doc.docstatus === 1);
 		render_trip_expenses_html(frm);
@@ -24,7 +24,7 @@ frappe.ui.form.on("Way Bill", {
 	status(frm) {
 		const new_status = (frm.doc.status || "").trim();
 		if (new_status === "Leave") {
-			check_diesel_payment_before_leave(frm, frm._fleeto_previous_status);
+			check_diesel_accrual_before_leave(frm, frm._fleeto_previous_status);
 		} else {
 			frm._fleeto_previous_status = new_status;
 		}
@@ -43,25 +43,41 @@ frappe.ui.form.on("Way Bill", {
 	},
 
 	driver(frm) {
+		if (frm._fleeto_syncing_fleet) {
+			return;
+		}
 		set_vehicle_from_driver(frm);
 	},
 
+	vehicle(frm) {
+		if (frm._fleeto_syncing_fleet) {
+			return;
+		}
+		set_driver_from_vehicle(frm);
+	},
+
 	project(frm) {
-		if (frm.doc.driver) {
+		if (frm.doc.vehicle) {
+			set_driver_from_vehicle(frm);
+		} else if (frm.doc.driver) {
 			set_vehicle_from_driver(frm);
 		}
 		set_fleet_queries(frm);
 	},
 
 	customer(frm) {
-		if (frm.doc.driver) {
+		if (frm.doc.vehicle) {
+			set_driver_from_vehicle(frm);
+		} else if (frm.doc.driver) {
 			set_vehicle_from_driver(frm);
 		}
 		set_fleet_queries(frm);
 	},
 
 	company(frm) {
-		if (frm.doc.driver) {
+		if (frm.doc.vehicle) {
+			set_driver_from_vehicle(frm);
+		} else if (frm.doc.driver) {
 			set_vehicle_from_driver(frm);
 		}
 		set_fleet_queries(frm);
@@ -209,6 +225,81 @@ function _load_trip_expenses_html(frm, html_field) {
 	});
 }
 
+function get_suggested_trip_expense_amount(frm, expense_type) {
+	const type = (expense_type || "").trim();
+	if (type === "Diesel") {
+		return flt(frm.doc.total_diesel_cost);
+	}
+	if (type === "Trip Money") {
+		return flt(frm.doc.total_trip_amount);
+	}
+	return 0;
+}
+
+function prompt_create_trip_expense(frm, expenseTypes) {
+	const defaultExpenseType = expenseTypes[0];
+	const dialog = new frappe.ui.Dialog({
+		title: __("Create Trip Expense"),
+		fields: [
+			{
+				fieldname: "amount",
+				label: __("Amount"),
+				fieldtype: "Currency",
+				reqd: 1,
+				default: get_suggested_trip_expense_amount(frm, defaultExpenseType),
+			},
+			{
+				fieldname: "expense_type",
+				label: __("Expense Type"),
+				fieldtype: "Select",
+				options: expenseTypes.join("\n"),
+				default: defaultExpenseType,
+				reqd: 1,
+				onchange() {
+					const suggested = get_suggested_trip_expense_amount(
+						frm,
+						dialog.get_value("expense_type")
+					);
+					if (suggested > 0) {
+						dialog.set_value("amount", suggested);
+					}
+				},
+			},
+			{
+				fieldname: "remarks",
+				label: __("Remarks"),
+				fieldtype: "Small Text",
+			},
+		],
+		primary_action_label: __("Create"),
+		primary_action(values) {
+			const amount = flt(values.amount);
+			if (amount <= 0) {
+				frappe.msgprint(__("Amount must be greater than zero."));
+				return;
+			}
+
+			fleeto.trip_expense_cap.check_and_confirm(
+				{
+					way_bill_name: frm.doc.name,
+					amount,
+					expense_type: values.expense_type,
+				},
+				() => {
+					create_trip_expense_from_way_bill(frm, {
+						amount,
+						expense_type: values.expense_type,
+						remarks: values.remarks,
+					});
+					dialog.hide();
+				}
+			);
+		},
+	});
+
+	dialog.show();
+}
+
 function setup_trip_expense_actions(frm) {
 	if (frm.is_new() || frm.doc.docstatus === 2) {
 		return;
@@ -245,59 +336,13 @@ function setup_trip_expense_actions(frm) {
 					if (!expenseTypes.length) {
 						frappe.msgprint(
 							__(
-								"No expense type mapping found. Please configure Waybill Expense Account Settings first."
+								"No expense type mapping found. Please configure Fleeto Settings > Expense Accrual Mappings first."
 							)
 						);
 						return;
 					}
 
-					frappe.prompt(
-						[
-							{
-								fieldname: "amount",
-								label: __("Amount"),
-								fieldtype: "Currency",
-								reqd: 1,
-							},
-							{
-								fieldname: "expense_type",
-								label: __("Expense Type"),
-								fieldtype: "Select",
-								options: `\n${expenseTypes.join("\n")}`,
-								default: expenseTypes[0],
-								reqd: 1,
-							},
-							{
-								fieldname: "remarks",
-								label: __("Remarks"),
-								fieldtype: "Small Text",
-							},
-						],
-						(values) => {
-							const amount = flt(values.amount);
-							if (amount <= 0) {
-								frappe.msgprint(__("Amount must be greater than zero."));
-								return;
-							}
-
-							fleeto.trip_expense_cap.check_and_confirm(
-								{
-									way_bill_name: frm.doc.name,
-									amount,
-									expense_type: values.expense_type,
-								},
-								() => {
-									create_trip_expense_from_way_bill(frm, {
-										amount,
-										expense_type: values.expense_type,
-										remarks: values.remarks,
-									});
-								}
-							);
-						},
-						__("Create Trip Expense"),
-						__("Create")
-					);
+					prompt_create_trip_expense(frm, expenseTypes);
 				},
 			});
 		},
@@ -305,100 +350,7 @@ function setup_trip_expense_actions(frm) {
 	);
 }
 
-function setup_trip_expense_payment_actions(frm) {
-	const payLabel = __("Pay Expenses");
-	frm.remove_custom_button(payLabel, __("Actions"));
-	frm.remove_custom_button(payLabel);
-
-	if (frm.is_new() || frm.doc.docstatus !== 1) {
-		return;
-	}
-
-	frappe.call({
-		method: "fleeto.api.driver_payment.get_payable_trip_expenses_for_way_bill",
-		args: { way_bill_name: frm.doc.name },
-		callback(r) {
-			const expenses = r.message?.expenses || [];
-			if (!expenses.length) {
-				return;
-			}
-
-			frm.add_custom_button(
-				payLabel,
-				() => {
-					fleeto.trip_expense_payment.prompt_way_bill(frm, () => {
-						frm.reload_doc();
-						render_trip_expenses_html(frm);
-					});
-				},
-				__("Actions")
-			);
-		},
-		error() {
-			// Ignore transient failures while loading the form.
-		},
-	});
-}
-
-function setup_driver_payment_actions(frm) {
-	const payLabel = __("Pay Driver (Diesel)");
-	frm.remove_custom_button(payLabel, __("Actions"));
-	frm.remove_custom_button(payLabel);
-
-	if (frm.is_new() || frm.doc.docstatus !== 1 || flt(frm.doc.total_diesel_cost) <= 0) {
-		return;
-	}
-
-	frappe.call({
-		method: "fleeto.api.driver_payment.get_diesel_payment_status",
-		args: { way_bill_name: frm.doc.name },
-		callback(r) {
-			const status = r.message || {};
-			if (!status.can_pay_diesel) {
-				return;
-			}
-
-			const confirmMessage = status.trip_expense
-				? __("Submit Payment Entry for outstanding diesel on this Way Bill?")
-				: __(
-						"No active diesel Trip Expense found. Create a new one, post Journal Entry, and submit Payment Entry?"
-				  );
-
-			frm.add_custom_button(
-				payLabel,
-				() => {
-					frappe.confirm(confirmMessage, () => {
-						frappe.call({
-							method: "fleeto.api.driver_payment.create_driver_payment_entry",
-							args: { way_bill_names: [frm.doc.name] },
-							freeze: true,
-							callback(res) {
-								if (!res.message?.payment_entry) {
-									return;
-								}
-								frappe.show_alert({
-									message:
-										res.message.message || __("Driver payment submitted."),
-									indicator: "green",
-								});
-								frm.reload_doc();
-							},
-							error() {
-								frm.reload_doc();
-							},
-						});
-					});
-				},
-				__("Actions")
-			);
-		},
-		error() {
-			// Ignore transient failures while loading the form.
-		},
-	});
-}
-
-function check_diesel_payment_before_leave(frm, previous_status) {
+function check_diesel_accrual_before_leave(frm, previous_status) {
 	if (flt(frm.doc.total_diesel_cost) <= 0) {
 		return;
 	}
@@ -413,8 +365,9 @@ function check_diesel_payment_before_leave(frm, previous_status) {
 				return;
 			}
 			frappe.msgprint({
-				title: __("Diesel Payment Required"),
-				message: status.message || __("Diesel expense must be fully paid before leaving."),
+				title: __("Diesel Accrual Required"),
+				message:
+					status.message || __("Diesel expense accrual must be posted before leaving."),
 				indicator: "red",
 			});
 			frm.set_value("status", previous_status || "On Road");
@@ -476,6 +429,38 @@ function set_fleet_queries(frm) {
 	}));
 }
 
+function apply_fleet_sync_result(frm, data, source_field) {
+	if (data.belongs_to_scope === false) {
+		frm._fleeto_syncing_fleet = true;
+		if (source_field === "driver" || data.rejected_driver) {
+			frm.set_value("driver", "");
+		}
+		if (source_field === "vehicle" || data.rejected_vehicle) {
+			frm.set_value("vehicle", "");
+		}
+		frm._fleeto_syncing_fleet = false;
+		set_fleet_queries(frm);
+		frappe.msgprint({
+			title: __("Not Assigned to Project"),
+			message:
+				data.scope_message ||
+				__("The selected driver or vehicle is not assigned to this project."),
+			indicator: "orange",
+		});
+		return;
+	}
+
+	frm._fleeto_syncing_fleet = true;
+	if (source_field === "driver") {
+		frm.set_value("vehicle", data.vehicle || "");
+	} else if (source_field === "vehicle") {
+		frm.set_value("driver", data.driver || "");
+	}
+	frm._fleeto_syncing_fleet = false;
+	set_fleet_queries(frm);
+	show_dispatch_availability_warning(data);
+}
+
 function set_vehicle_from_driver(frm) {
 	if (!frm.doc.driver) {
 		frm.set_value("vehicle", "");
@@ -490,11 +475,43 @@ function set_vehicle_from_driver(frm) {
 			project: frm.doc.project || "",
 			customer: frm.doc.customer || "",
 			company: frm.doc.company || "",
+			way_bill_name: frm.is_new() ? "" : frm.doc.name,
 		},
 		callback(r) {
-			const data = r.message || {};
-			frm.set_value("vehicle", data.vehicle || "");
-			set_fleet_queries(frm);
+			apply_fleet_sync_result(frm, r.message || {}, "driver");
+		},
+	});
+}
+
+function show_dispatch_availability_warning(data) {
+	if (!data || data.available_for_dispatch !== false) {
+		return;
+	}
+
+	frappe.msgprint({
+		title: __("Not Available for Dispatch"),
+		message: data.dispatch_message || __("Selected fleet is not available for dispatch."),
+		indicator: "orange",
+	});
+}
+
+function set_driver_from_vehicle(frm) {
+	if (!frm.doc.vehicle) {
+		set_fleet_queries(frm);
+		return;
+	}
+
+	frappe.call({
+		method: "fleeto.api.truck_driver_assign.get_fleet_details_for_vehicle",
+		args: {
+			vehicle: frm.doc.vehicle,
+			project: frm.doc.project || "",
+			customer: frm.doc.customer || "",
+			company: frm.doc.company || "",
+			way_bill_name: frm.is_new() ? "" : frm.doc.name,
+		},
+		callback(r) {
+			apply_fleet_sync_result(frm, r.message || {}, "vehicle");
 		},
 	});
 }

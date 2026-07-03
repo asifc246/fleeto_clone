@@ -8,9 +8,9 @@ from frappe.model.document import Document
 from fleeto.api.truck_driver_assign import (
 	assert_vehicle_and_drivers_available,
 	get_driver_ids_from_assignment,
-	mark_fleet_available,
-	mark_fleet_unavailable,
+	mark_drivers_fleet_available,
 	release_assignment,
+	sync_assignment_fleet_locked,
 	sync_primary_driver_fields,
 	sync_project_assigned_trucks,
 )
@@ -22,21 +22,16 @@ class TruckDriverAssign(Document):
 		self._validate_based_on_fields()
 		self._validate_driver_list()
 		sync_primary_driver_fields(self)
-		self._sync_status_from_docstatus()
-		self._validate_no_edit_after_submit()
+		self._validate_active_assignment_constraints()
 
-	def on_submit(self):
-		driver_ids = get_driver_ids_from_assignment(self)
-		assert_vehicle_and_drivers_available(self.vehicle, driver_ids, exclude_assignment=self.name)
-		mark_fleet_unavailable(self.vehicle, driver_ids, self.project, self.customer)
-		self.db_set("status", "Active", update_modified=False)
-		sync_project_assigned_trucks(self)
+	def on_update(self):
+		previous = self.get_doc_before_save()
+		if self.status == "Active" and (not previous or previous.status != "Active"):
+			self._apply_active_assignment()
+			return
 
-	def on_cancel(self):
-		driver_ids = get_driver_ids_from_assignment(self)
-		mark_fleet_available(self.vehicle, driver_ids)
-		self.db_set("status", "Cancelled", update_modified=False)
-		sync_project_assigned_trucks(self)
+		if self.status == "Active" and previous and previous.status == "Active":
+			self._sync_active_driver_changes(previous)
 
 	def _sync_from_project(self):
 		if self.based_on != "Project" or not self.project:
@@ -75,29 +70,74 @@ class TruckDriverAssign(Document):
 		if len(driver_ids) != len(self.driver_list):
 			frappe.throw(_("Each driver row must have a driver selected."))
 
-		if int(self.docstatus or 0) == 0:
+		if len(set(driver_ids)) != len(driver_ids):
+			frappe.throw(_("Each driver can only appear once in the driver list."))
+
+		if self.status == "Draft":
 			assert_vehicle_and_drivers_available(self.vehicle, driver_ids, exclude_assignment=self.name)
 
-	def _sync_status_from_docstatus(self):
-		if self.status == "Released":
+	def _validate_active_assignment_constraints(self):
+		if self.status != "Active" or self.is_new():
 			return
-		status_by_docstatus = {0: "Draft", 1: "Active", 2: "Cancelled"}
-		if int(self.docstatus or 0) in status_by_docstatus:
-			if int(self.docstatus or 0) != 1 or self.status in ("Draft", "Active"):
-				self.status = status_by_docstatus[int(self.docstatus or 0)]
 
-	def _validate_no_edit_after_submit(self):
-		if self.is_new():
+		previous = self.get_doc_before_save()
+		if not previous or previous.status != "Active":
 			return
-		previous_doc = self.get_doc_before_save()
-		if not previous_doc or int(previous_doc.docstatus or 0) != 1:
-			return
-		if int(self.docstatus or 0) == 2:
-			return
+
+		if (previous.vehicle or "").strip() != (self.vehicle or "").strip():
+			frappe.throw(
+				_("Vehicle cannot be changed on an active assignment."),
+				title=_("Active Assignment"),
+			)
+
+	def _apply_active_assignment(self):
+		driver_ids = get_driver_ids_from_assignment(self)
+		assert_vehicle_and_drivers_available(self.vehicle, driver_ids, exclude_assignment=self.name)
+		sync_assignment_fleet_locked(self)
+		sync_project_assigned_trucks(self)
+
+	def _sync_active_driver_changes(self, previous):
+		previous_driver_ids = set(get_driver_ids_from_assignment(previous))
+		current_driver_ids = set(get_driver_ids_from_assignment(self))
+
+		added_drivers = sorted(current_driver_ids - previous_driver_ids)
+		removed_drivers = sorted(previous_driver_ids - current_driver_ids)
+
+		if added_drivers:
+			assert_vehicle_and_drivers_available(self.vehicle, added_drivers, exclude_assignment=self.name)
+
+		if removed_drivers:
+			mark_drivers_fleet_available(removed_drivers)
+
+		if added_drivers or removed_drivers or previous.driver != self.driver:
+			sync_assignment_fleet_locked(self)
+			sync_project_assigned_trucks(self)
+
+
+@frappe.whitelist()
+def activate_truck_driver_assign(assignment_name: str):
+	assignment_name = (assignment_name or "").strip()
+	if not assignment_name:
+		frappe.throw(_("Truck Driver Assign name is required."))
+	if not frappe.db.exists("Truck Driver Assign", assignment_name):
+		frappe.throw(_("Truck Driver Assign {0} not found.").format(assignment_name))
+
+	doc = frappe.get_doc("Truck Driver Assign", assignment_name)
+	if doc.status == "Active":
+		frappe.throw(_("Truck Driver Assign {0} is already active.").format(assignment_name))
+	if doc.status in ("Released", "Cancelled"):
 		frappe.throw(
-			_("Truck Driver Assign cannot be edited after submission."),
-			title=_("Read Only Document"),
+			_("Released or cancelled Truck Driver Assign records cannot be activated."),
+			title=_("Invalid Status"),
 		)
+
+	doc.status = "Active"
+	doc.save()
+
+	return {
+		"name": doc.name,
+		"message": _("Truck Driver Assign {0} activated.").format(assignment_name),
+	}
 
 
 @frappe.whitelist()

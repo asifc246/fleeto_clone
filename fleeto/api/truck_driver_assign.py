@@ -106,18 +106,18 @@ def sync_trip_allocation_for_way_bill(way_bill, previous=None):
 		getattr(way_bill, "driver", None),
 		pending_way_bill=pending_way_bill,
 	)
-	if not previous:
-		return
+	if previous:
+		previous_vehicle = (getattr(previous, "vehicle", None) or "").strip()
+		previous_driver = (getattr(previous, "driver", None) or "").strip()
+		current_vehicle = (getattr(way_bill, "vehicle", None) or "").strip()
+		current_driver = (getattr(way_bill, "driver", None) or "").strip()
 
-	previous_vehicle = (getattr(previous, "vehicle", None) or "").strip()
-	previous_driver = (getattr(previous, "driver", None) or "").strip()
-	current_vehicle = (getattr(way_bill, "vehicle", None) or "").strip()
-	current_driver = (getattr(way_bill, "driver", None) or "").strip()
+		if previous_vehicle and previous_vehicle != current_vehicle:
+			sync_trip_allocation(vehicle=previous_vehicle, pending_way_bill=pending_way_bill)
+		if previous_driver and previous_driver != current_driver:
+			sync_trip_allocation(driver=previous_driver, pending_way_bill=pending_way_bill)
 
-	if previous_vehicle and previous_vehicle != current_vehicle:
-		sync_trip_allocation(vehicle=previous_vehicle, pending_way_bill=pending_way_bill)
-	if previous_driver and previous_driver != current_driver:
-		sync_trip_allocation(driver=previous_driver, pending_way_bill=pending_way_bill)
+	sync_live_project_for_way_bill(way_bill, pending_way_bill=pending_way_bill)
 
 
 def sync_all_trip_allocations():
@@ -127,6 +127,106 @@ def sync_all_trip_allocations():
 		sync_trip_allocation(vehicle=vehicle)
 	for driver in drivers:
 		sync_trip_allocation(driver=driver)
+
+
+def sync_all_active_assignment_fleet():
+	for assignment_name in frappe.get_all("Truck Driver Assign", filters={"status": "Active"}, pluck="name"):
+		sync_assignment_fleet_locked(frappe.get_doc("Truck Driver Assign", assignment_name))
+
+
+@frappe.whitelist()
+def repair_all_fleet_live_project_data():
+	"""Rebuild custom_live_project and related fleet fields from active assignments and open trips."""
+	touched_vehicles: set[str] = set()
+	touched_drivers: set[str] = set()
+	active_assignments = 0
+	open_way_bills = 0
+	cleared_vehicles = 0
+	cleared_drivers = 0
+
+	for assignment_name in frappe.get_all("Truck Driver Assign", filters={"status": "Active"}, pluck="name"):
+		assignment = frappe.get_doc("Truck Driver Assign", assignment_name)
+		sync_assignment_fleet_locked(assignment)
+		active_assignments += 1
+		if assignment.vehicle:
+			touched_vehicles.add((assignment.vehicle or "").strip())
+		touched_drivers.update(get_driver_ids_from_assignment(assignment))
+
+	for row in frappe.get_all(
+		"Way Bill",
+		filters={"docstatus": 1, "status": ["not in", list(TERMINAL_WAY_BILL_STATUSES)]},
+		fields=["name"],
+	):
+		way_bill = frappe.get_doc("Way Bill", row.name)
+		sync_live_project_for_way_bill(way_bill)
+		sync_trip_allocation(
+			getattr(way_bill, "vehicle", None),
+			getattr(way_bill, "driver", None),
+			pending_way_bill=(way_bill.name, way_bill.status),
+		)
+		open_way_bills += 1
+		vehicle = (getattr(way_bill, "vehicle", None) or "").strip()
+		driver = (getattr(way_bill, "driver", None) or "").strip()
+		if vehicle:
+			touched_vehicles.add(vehicle)
+		if driver:
+			touched_drivers.add(driver)
+
+	for vehicle in frappe.get_all("Vehicle", pluck="name"):
+		vehicle = (vehicle or "").strip()
+		if not vehicle or vehicle in touched_vehicles:
+			continue
+
+		fleet_status = frappe.db.get_value("Vehicle", vehicle, "custom_fleet_status") or "Available"
+		live_project = frappe.db.get_value("Vehicle", vehicle, "custom_live_project")
+		if fleet_status == "Available" and not live_project:
+			continue
+
+		frappe.db.set_value(
+			"Vehicle",
+			vehicle,
+			{
+				"custom_fleet_status": "Available",
+				"custom_live_project": None,
+			},
+		)
+		sync_trip_allocation(vehicle=vehicle)
+		cleared_vehicles += 1
+
+	for driver in frappe.get_all("Driver", pluck="name"):
+		driver = (driver or "").strip()
+		if not driver or driver in touched_drivers:
+			continue
+
+		fleet_status = frappe.db.get_value("Driver", driver, "custom_fleet_availability") or "Available"
+		live_project = frappe.db.get_value("Driver", driver, "custom_live_project")
+		assigned_vehicle = frappe.db.get_value("Driver", driver, "custom_assigned_vehicle")
+		if fleet_status == "Available" and not live_project and not assigned_vehicle:
+			continue
+
+		frappe.db.set_value(
+			"Driver",
+			driver,
+			{
+				"custom_fleet_availability": "Available",
+				"custom_assigned_vehicle": None,
+				"custom_live_project": None,
+			},
+		)
+		sync_trip_allocation(driver=driver)
+		cleared_drivers += 1
+
+	frappe.db.commit()
+
+	return {
+		"active_assignments": active_assignments,
+		"open_way_bills": open_way_bills,
+		"cleared_vehicles": cleared_vehicles,
+		"cleared_drivers": cleared_drivers,
+		"message": _(
+			"Repaired fleet live project data. Active assignments: {0}, open Way Bills: {1}, cleared vehicles: {2}, cleared drivers: {3}."
+		).format(active_assignments, open_way_bills, cleared_vehicles, cleared_drivers),
+	}
 
 
 def get_driver_ids_from_assignment(assignment_doc) -> list[str]:
@@ -183,19 +283,22 @@ def assert_vehicle_and_drivers_available(
 				)
 
 
+def _active_assignment_filters(extra: dict | None = None) -> dict:
+	filters = {"status": "Active"}
+	if extra:
+		filters.update(extra)
+	return filters
+
+
 def _get_active_assignment_for_vehicle(vehicle: str, exclude_assignment: str | None = None) -> str | None:
-	filters = {"vehicle": vehicle, "status": "Active", "docstatus": 1}
+	filters = _active_assignment_filters({"vehicle": vehicle})
 	if exclude_assignment:
 		filters["name"] = ["!=", exclude_assignment]
 	return frappe.db.get_value("Truck Driver Assign", filters, "name")
 
 
 def _get_active_assignment_for_driver(driver: str, exclude_assignment: str | None = None) -> str | None:
-	assignments = frappe.get_all(
-		"Truck Driver Assign",
-		filters={"status": "Active", "docstatus": 1},
-		pluck="name",
-	)
+	assignments = frappe.get_all("Truck Driver Assign", filters=_active_assignment_filters(), pluck="name")
 	for assignment_name in assignments:
 		if exclude_assignment and assignment_name == exclude_assignment:
 			continue
@@ -213,16 +316,67 @@ def _get_allocation_status(doctype: str, name: str) -> str:
 	return frappe.db.get_value(doctype, name, "custom_allocation_status") or "Available"
 
 
+def _get_fleet_availability_status(doctype: str, name: str) -> str:
+	if not name or not frappe.db.exists(doctype, name):
+		return "Available"
+	if doctype == "Driver":
+		return frappe.db.get_value("Driver", name, "custom_fleet_availability") or "Available"
+	return frappe.db.get_value("Vehicle", name, "custom_fleet_status") or "Available"
+
+
+def _is_on_active_assignment(doctype: str, name: str, truck_driver_assign: str | None) -> bool:
+	truck_driver_assign = (truck_driver_assign or "").strip()
+	if not truck_driver_assign:
+		return False
+
+	if doctype == "Vehicle":
+		return (
+			frappe.db.get_value("Truck Driver Assign", truck_driver_assign, "vehicle") or ""
+		).strip() == name
+
+	return frappe.db.exists(
+		"Truck Driver Assignment Item",
+		{"parent": truck_driver_assign, "parenttype": "Truck Driver Assign", "driver": name},
+	)
+
+
+def _is_on_fleet_and_working(doctype: str, name: str, truck_driver_assign: str | None = None) -> bool:
+	name = (name or "").strip()
+	if not name:
+		return True
+
+	if _get_fleet_availability_status(doctype, name) == "Available":
+		return True
+
+	return _is_on_active_assignment(doctype, name, truck_driver_assign)
+
+
+def _is_available_for_dispatch(doctype: str, name: str, exclude_way_bill: str | None = None) -> bool:
+	name = (name or "").strip()
+	if not name:
+		return True
+
+	if _get_allocation_status(doctype, name) == "Available":
+		return True
+
+	if exclude_way_bill:
+		if doctype == "Vehicle":
+			return not _vehicle_has_open_trip(name, exclude_way_bill=exclude_way_bill)
+		return not _driver_has_open_trip(name, exclude_way_bill=exclude_way_bill)
+
+	return False
+
+
 def assert_allocation_available(vehicle: str, driver: str | None = None, exclude_way_bill: str | None = None):
 	vehicle = (vehicle or "").strip()
-	if vehicle and _vehicle_has_open_trip(vehicle, exclude_way_bill=exclude_way_bill):
+	if vehicle and not _is_available_for_dispatch("Vehicle", vehicle, exclude_way_bill=exclude_way_bill):
 		frappe.throw(
 			_("Vehicle {0} is not available for dispatch.").format(vehicle),
 			title=_("Vehicle Not Ready"),
 		)
 
 	driver = (driver or "").strip()
-	if driver and _driver_has_open_trip(driver, exclude_way_bill=exclude_way_bill):
+	if driver and not _is_available_for_dispatch("Driver", driver, exclude_way_bill=exclude_way_bill):
 		frappe.throw(
 			_("Driver {0} is not available for dispatch.").format(driver),
 			title=_("Driver Not Ready"),
@@ -237,49 +391,132 @@ def mark_allocation_available(vehicle: str, driver: str | None = None):
 	sync_trip_allocation(vehicle, driver)
 
 
+def _resolve_live_project(project: str | None = None, customer: str | None = None) -> str | None:
+	project = (project or "").strip()
+	if project and frappe.db.exists("Project", project):
+		return project
+	return None
+
+
+def _resolve_live_project_from_way_bill(way_bill) -> str | None:
+	way_bill_project = (getattr(way_bill, "project", None) or "").strip()
+	if way_bill_project:
+		return _resolve_live_project(way_bill_project)
+
+	assignment_name = find_active_assignment_for_way_bill(way_bill)
+	if not assignment_name:
+		return None
+
+	assignment_project = frappe.db.get_value("Truck Driver Assign", assignment_name, "project")
+	return _resolve_live_project(assignment_project)
+
+
+def _set_live_project_on_fleet(
+	*,
+	vehicle: str | None = None,
+	driver: str | None = None,
+	driver_ids: list[str] | None = None,
+	live_project: str | None,
+):
+	live_project = live_project or None
+	vehicle = (vehicle or "").strip()
+	driver = (driver or "").strip()
+	target_driver_ids = list(driver_ids or [])
+	if driver and driver not in target_driver_ids:
+		target_driver_ids.append(driver)
+
+	if vehicle and frappe.db.exists("Vehicle", vehicle):
+		frappe.db.set_value("Vehicle", vehicle, "custom_live_project", live_project)
+
+	for driver_id in target_driver_ids:
+		driver_id = (driver_id or "").strip()
+		if driver_id and frappe.db.exists("Driver", driver_id):
+			frappe.db.set_value("Driver", driver_id, "custom_live_project", live_project)
+
+
+def sync_live_project_for_way_bill(way_bill, pending_way_bill: tuple[str, str] | None = None):
+	if int(getattr(way_bill, "docstatus", 0) or 0) != 1:
+		return
+
+	if pending_way_bill is None and getattr(way_bill, "name", None):
+		pending_way_bill = (way_bill.name, way_bill.status)
+
+	if is_terminal_way_bill_status(getattr(way_bill, "status", None)):
+		restore_live_project_after_trip(way_bill, pending_way_bill=pending_way_bill)
+		return
+
+	live_project = _resolve_live_project_from_way_bill(way_bill)
+	if not live_project:
+		return
+
+	_set_live_project_on_fleet(
+		vehicle=getattr(way_bill, "vehicle", None),
+		driver=getattr(way_bill, "driver", None),
+		live_project=live_project,
+	)
+
+
+def restore_live_project_after_trip(way_bill, pending_way_bill: tuple[str, str] | None = None):
+	assignment_name = find_active_assignment_for_way_bill(way_bill)
+	if assignment_name:
+		assignment = frappe.get_doc("Truck Driver Assign", assignment_name)
+		if assignment.status == "Active":
+			live_project = _resolve_live_project(assignment.project, assignment.customer)
+			sync_assignment_fleet_locked(
+				assignment,
+				live_project=live_project,
+				pending_way_bill=pending_way_bill,
+			)
+			return
+
+	vehicle = (getattr(way_bill, "vehicle", None) or "").strip()
+	driver = (getattr(way_bill, "driver", None) or "").strip()
+
+	if vehicle and not _get_active_assignment_for_vehicle(vehicle):
+		frappe.db.set_value("Vehicle", vehicle, "custom_live_project", None)
+	if driver and not _get_active_assignment_for_driver(driver):
+		frappe.db.set_value("Driver", driver, "custom_live_project", None)
+
+
 def mark_fleet_unavailable(
 	vehicle: str, driver_ids: list[str], project: str | None = None, customer: str | None = None
 ):
+	live_project = _resolve_live_project(project, customer)
+	vehicle = (vehicle or "").strip()
+
 	if vehicle and frappe.db.exists("Vehicle", vehicle):
 		frappe.db.set_value(
 			"Vehicle",
 			vehicle,
 			{
 				"custom_fleet_status": "Not Available",
-				"custom_live_project": project or None,
+				"custom_live_project": live_project,
 				"custom_allocation_status": "Available",
 			},
 		)
 
 	for driver_id in driver_ids:
-		if not frappe.db.exists("Driver", driver_id):
+		driver_id = (driver_id or "").strip()
+		if not driver_id or not frappe.db.exists("Driver", driver_id):
 			continue
 		frappe.db.set_value(
 			"Driver",
 			driver_id,
 			{
 				"custom_fleet_availability": "Not Available",
-				"custom_assigned_vehicle": vehicle,
-				"custom_live_project": project or None,
+				"custom_assigned_vehicle": vehicle or None,
+				"custom_live_project": live_project,
 				"custom_allocation_status": "Available",
 			},
 		)
 
 
-def mark_fleet_available(vehicle: str, driver_ids: list[str]):
-	if vehicle and frappe.db.exists("Vehicle", vehicle):
-		frappe.db.set_value(
-			"Vehicle",
-			vehicle,
-			{
-				"custom_fleet_status": "Available",
-				"custom_live_project": None,
-				"custom_allocation_status": "Available",
-			},
-		)
-
+def mark_drivers_fleet_available(driver_ids: list[str]):
 	for driver_id in driver_ids:
-		if not frappe.db.exists("Driver", driver_id):
+		driver_id = (driver_id or "").strip()
+		if not driver_id or not frappe.db.exists("Driver", driver_id):
+			continue
+		if _get_active_assignment_for_driver(driver_id):
 			continue
 		frappe.db.set_value(
 			"Driver",
@@ -291,6 +528,68 @@ def mark_fleet_available(vehicle: str, driver_ids: list[str]):
 				"custom_allocation_status": "Available",
 			},
 		)
+
+
+def mark_vehicle_fleet_available(vehicle: str):
+	vehicle = (vehicle or "").strip()
+	if not vehicle or not frappe.db.exists("Vehicle", vehicle):
+		return
+	if _get_active_assignment_for_vehicle(vehicle):
+		return
+	frappe.db.set_value(
+		"Vehicle",
+		vehicle,
+		{
+			"custom_fleet_status": "Available",
+			"custom_live_project": None,
+			"custom_allocation_status": "Available",
+		},
+	)
+
+
+def mark_fleet_available(vehicle: str, driver_ids: list[str]):
+	mark_drivers_fleet_available(driver_ids)
+	mark_vehicle_fleet_available(vehicle)
+
+
+def sync_assignment_fleet_locked(
+	assignment_doc,
+	live_project: str | None = None,
+	pending_way_bill: tuple[str, str] | None = None,
+):
+	live_project = (
+		live_project
+		if live_project is not None
+		else _resolve_live_project(assignment_doc.project, assignment_doc.customer)
+	)
+	vehicle = (assignment_doc.vehicle or "").strip()
+	driver_ids = get_driver_ids_from_assignment(assignment_doc)
+
+	if vehicle and frappe.db.exists("Vehicle", vehicle):
+		frappe.db.set_value(
+			"Vehicle",
+			vehicle,
+			{
+				"custom_fleet_status": "Not Available",
+				"custom_live_project": live_project,
+			},
+		)
+		sync_trip_allocation(vehicle=vehicle, pending_way_bill=pending_way_bill)
+
+	for driver_id in driver_ids:
+		driver_id = (driver_id or "").strip()
+		if not driver_id or not frappe.db.exists("Driver", driver_id):
+			continue
+		frappe.db.set_value(
+			"Driver",
+			driver_id,
+			{
+				"custom_fleet_availability": "Not Available",
+				"custom_assigned_vehicle": vehicle or None,
+				"custom_live_project": live_project,
+			},
+		)
+		sync_trip_allocation(driver=driver_id, pending_way_bill=pending_way_bill)
 
 
 def sync_project_assigned_trucks(assignment_doc):
@@ -308,7 +607,7 @@ def sync_project_assigned_trucks(assignment_doc):
 		None,
 	)
 
-	if assignment_doc.status == "Active" and int(assignment_doc.docstatus or 0) == 1:
+	if assignment_doc.status == "Active":
 		row_data = {
 			"vehicle": assignment_doc.vehicle,
 			"truck_driver_assign": assignment_doc.name,
@@ -374,7 +673,7 @@ def find_active_assignment_for_way_bill(way_bill) -> str | None:
 	if vehicle:
 		assignment_name = frappe.db.get_value(
 			"Truck Driver Assign",
-			{"vehicle": vehicle, "status": "Active", "docstatus": 1},
+			_active_assignment_filters({"vehicle": vehicle}),
 			"name",
 		)
 		if assignment_name:
@@ -416,11 +715,103 @@ def _get_fleet_details_from_assignment(assignment_name: str | None) -> dict:
 	if not assignment_name:
 		return {}
 
-	vehicle = frappe.db.get_value("Truck Driver Assign", assignment_name, "vehicle")
+	details = frappe.db.get_value(
+		"Truck Driver Assign",
+		assignment_name,
+		["vehicle", "driver", "driver_name"],
+		as_dict=True,
+	)
+	if not details:
+		return {}
+
 	return {
-		"vehicle": vehicle or "",
+		"vehicle": details.vehicle or "",
+		"driver": details.driver or "",
+		"driver_name": details.driver_name or "",
 		"truck_driver_assign": assignment_name,
 	}
+
+
+def get_dispatch_availability_status(
+	vehicle: str | None = None,
+	driver: str | None = None,
+	exclude_way_bill: str | None = None,
+	truck_driver_assign: str | None = None,
+) -> dict:
+	vehicle = (vehicle or "").strip()
+	driver = (driver or "").strip()
+	exclude_way_bill = (exclude_way_bill or "").strip() or None
+	truck_driver_assign = (truck_driver_assign or "").strip() or None
+
+	vehicle_on_fleet = not vehicle or _is_on_fleet_and_working("Vehicle", vehicle, truck_driver_assign)
+	driver_on_fleet = not driver or _is_on_fleet_and_working("Driver", driver, truck_driver_assign)
+
+	vehicle_available = not vehicle or _is_available_for_dispatch(
+		"Vehicle", vehicle, exclude_way_bill=exclude_way_bill
+	)
+	driver_available = not driver or _is_available_for_dispatch(
+		"Driver", driver, exclude_way_bill=exclude_way_bill
+	)
+
+	messages = []
+	if vehicle and not vehicle_on_fleet:
+		messages.append(_("Vehicle {0} is not available on the fleet.").format(vehicle))
+	if driver and not driver_on_fleet:
+		driver_label = frappe.db.get_value("Driver", driver, "full_name") or driver
+		messages.append(_("Driver {0} is not available on the fleet.").format(driver_label))
+	if vehicle and vehicle_on_fleet and not vehicle_available:
+		messages.append(_("Vehicle {0} is not available for dispatch.").format(vehicle))
+	if driver and driver_on_fleet and not driver_available:
+		driver_label = frappe.db.get_value("Driver", driver, "full_name") or driver
+		messages.append(
+			_("Driver {0} is not available for dispatch (on an active trip).").format(driver_label)
+		)
+
+	return {
+		"vehicle_on_fleet": vehicle_on_fleet,
+		"driver_on_fleet": driver_on_fleet,
+		"vehicle_available": vehicle_available,
+		"driver_available": driver_available,
+		"available_for_dispatch": (
+			vehicle_on_fleet and driver_on_fleet and vehicle_available and driver_available
+		),
+		"dispatch_message": " ".join(messages),
+	}
+
+
+def _enrich_fleet_details_with_dispatch_status(details: dict, exclude_way_bill: str | None = None) -> dict:
+	if not details:
+		return details
+	details.update(
+		get_dispatch_availability_status(
+			vehicle=details.get("vehicle"),
+			driver=details.get("driver"),
+			exclude_way_bill=exclude_way_bill,
+			truck_driver_assign=details.get("truck_driver_assign"),
+		)
+	)
+	return details
+
+
+def _find_active_assignment_for_vehicle_scoped(
+	vehicle: str,
+	project: str | None = None,
+	customer: str | None = None,
+	company: str | None = None,
+) -> str | None:
+	vehicle = (vehicle or "").strip()
+	if not vehicle:
+		return None
+
+	filters = _active_assignment_filters({"vehicle": vehicle})
+	if company:
+		filters["company"] = company
+	if project:
+		filters["project"] = project
+	elif customer:
+		filters["customer"] = customer
+
+	return frappe.db.get_value("Truck Driver Assign", filters, "name")
 
 
 def _find_active_assignment_for_driver_scoped(
@@ -429,7 +820,7 @@ def _find_active_assignment_for_driver_scoped(
 	customer: str | None = None,
 	company: str | None = None,
 ) -> str | None:
-	filters = {"status": "Active", "docstatus": 1}
+	filters = _active_assignment_filters()
 	if company:
 		filters["company"] = company
 	if project:
@@ -446,12 +837,91 @@ def _find_active_assignment_for_driver_scoped(
 	return None
 
 
+def _get_way_bill_scope_label(project: str | None = None, customer: str | None = None) -> str:
+	project = (project or "").strip()
+	customer = (customer or "").strip()
+	if project:
+		return project
+	if customer:
+		return frappe.db.get_value("Customer", customer, "customer_name") or customer
+	return ""
+
+
+def _way_bill_has_fleet_scope(project: str | None = None, customer: str | None = None) -> bool:
+	return bool((project or "").strip() or (customer or "").strip())
+
+
+def _is_driver_valid_for_way_bill_scope(
+	driver: str,
+	project: str | None = None,
+	customer: str | None = None,
+	company: str | None = None,
+) -> tuple[bool, str]:
+	driver = (driver or "").strip()
+	if not driver or not _way_bill_has_fleet_scope(project, customer):
+		return True, ""
+
+	assigned_drivers = _get_assigned_driver_ids(project, customer, company)
+	if driver in assigned_drivers:
+		return True, ""
+
+	driver_label = frappe.db.get_value("Driver", driver, "full_name") or driver
+	scope_label = _get_way_bill_scope_label(project, customer)
+	if not assigned_drivers:
+		return False, _("No drivers are assigned to {0} yet.").format(scope_label)
+	return False, _("Driver {0} is not assigned to {1}.").format(driver_label, scope_label)
+
+
+def _is_vehicle_valid_for_way_bill_scope(
+	vehicle: str,
+	project: str | None = None,
+	customer: str | None = None,
+	company: str | None = None,
+) -> tuple[bool, str]:
+	vehicle = (vehicle or "").strip()
+	if not vehicle or not _way_bill_has_fleet_scope(project, customer):
+		return True, ""
+
+	assigned_vehicles = _get_assigned_vehicle_names(project, customer, company)
+	if vehicle in assigned_vehicles:
+		return True, ""
+
+	scope_label = _get_way_bill_scope_label(project, customer)
+	if not assigned_vehicles:
+		return False, _("No vehicles are assigned to {0} yet.").format(scope_label)
+	return False, _("Vehicle {0} is not assigned to {1}.").format(vehicle, scope_label)
+
+
+def _fleet_scope_rejection(
+	*,
+	project: str | None = None,
+	customer: str | None = None,
+	company: str | None = None,
+	way_bill_name: str | None = None,
+	driver: str | None = None,
+	vehicle: str | None = None,
+	scope_message: str,
+) -> dict:
+	details = {
+		"driver": "",
+		"vehicle": "",
+		"belongs_to_scope": False,
+		"scope_message": scope_message,
+	}
+	if driver:
+		details["rejected_driver"] = driver
+	if vehicle:
+		details["rejected_vehicle"] = vehicle
+	return _enrich_fleet_details_with_dispatch_status(details, exclude_way_bill=way_bill_name)
+
+
 @frappe.whitelist()
 def get_fleet_details_for_driver(
 	driver: str | None = None,
 	project: str | None = None,
 	customer: str | None = None,
 	company: str | None = None,
+	way_bill_name: str | None = None,
 ):
 	driver = (driver or "").strip()
 	if not driver:
@@ -460,23 +930,129 @@ def get_fleet_details_for_driver(
 	project = (project or "").strip()
 	customer = (customer or "").strip()
 	company = (company or "").strip()
+	way_bill_name = (way_bill_name or "").strip() or None
+	scoped = _way_bill_has_fleet_scope(project, customer)
+
+	valid, scope_message = _is_driver_valid_for_way_bill_scope(driver, project, customer, company)
+	if not valid:
+		return _fleet_scope_rejection(
+			project=project,
+			customer=customer,
+			company=company,
+			way_bill_name=way_bill_name,
+			driver=driver,
+			scope_message=scope_message,
+		)
 
 	assignment_name = _find_active_assignment_for_driver_scoped(driver, project, customer, company)
 	if assignment_name:
-		return _get_fleet_details_from_assignment(assignment_name)
+		details = _get_fleet_details_from_assignment(assignment_name)
+		details["belongs_to_scope"] = True
+		return _enrich_fleet_details_with_dispatch_status(
+			details,
+			exclude_way_bill=way_bill_name,
+		)
 
-	assignment_name = _get_active_assignment_for_driver(driver)
-	if assignment_name:
-		return _get_fleet_details_from_assignment(assignment_name)
+	if scoped:
+		scope_label = _get_way_bill_scope_label(project, customer)
+		driver_label = frappe.db.get_value("Driver", driver, "full_name") or driver
+		return _fleet_scope_rejection(
+			project=project,
+			customer=customer,
+			company=company,
+			way_bill_name=way_bill_name,
+			driver=driver,
+			scope_message=_("Driver {0} has no active assignment for {1}.").format(driver_label, scope_label),
+		)
+
+	if not scoped:
+		assignment_name = _get_active_assignment_for_driver(driver)
+		if assignment_name:
+			details = _get_fleet_details_from_assignment(assignment_name)
+			details["belongs_to_scope"] = True
+			return _enrich_fleet_details_with_dispatch_status(
+				details,
+				exclude_way_bill=way_bill_name,
+			)
 
 	vehicle = frappe.db.get_value("Driver", driver, "custom_assigned_vehicle")
-	return {"vehicle": vehicle or ""}
+	vehicle = (vehicle or "").strip()
+	details = {"vehicle": vehicle, "driver": driver, "belongs_to_scope": True}
+	return _enrich_fleet_details_with_dispatch_status(
+		details,
+		exclude_way_bill=way_bill_name,
+	)
+
+
+@frappe.whitelist()
+def get_fleet_details_for_vehicle(
+	vehicle: str | None = None,
+	project: str | None = None,
+	customer: str | None = None,
+	company: str | None = None,
+	way_bill_name: str | None = None,
+):
+	vehicle = (vehicle or "").strip()
+	if not vehicle:
+		return {}
+
+	project = (project or "").strip()
+	customer = (customer or "").strip()
+	company = (company or "").strip()
+	way_bill_name = (way_bill_name or "").strip() or None
+	scoped = _way_bill_has_fleet_scope(project, customer)
+
+	valid, scope_message = _is_vehicle_valid_for_way_bill_scope(vehicle, project, customer, company)
+	if not valid:
+		return _fleet_scope_rejection(
+			project=project,
+			customer=customer,
+			company=company,
+			way_bill_name=way_bill_name,
+			vehicle=vehicle,
+			scope_message=scope_message,
+		)
+
+	assignment_name = _find_active_assignment_for_vehicle_scoped(vehicle, project, customer, company)
+	if assignment_name:
+		details = _get_fleet_details_from_assignment(assignment_name)
+		details["belongs_to_scope"] = True
+		return _enrich_fleet_details_with_dispatch_status(
+			details,
+			exclude_way_bill=way_bill_name,
+		)
+
+	if scoped:
+		scope_label = _get_way_bill_scope_label(project, customer)
+		return _fleet_scope_rejection(
+			project=project,
+			customer=customer,
+			company=company,
+			way_bill_name=way_bill_name,
+			vehicle=vehicle,
+			scope_message=_("Vehicle {0} has no active assignment for {1}.").format(vehicle, scope_label),
+		)
+
+	if not scoped:
+		assignment_name = _get_active_assignment_for_vehicle(vehicle)
+		if assignment_name:
+			details = _get_fleet_details_from_assignment(assignment_name)
+			details["belongs_to_scope"] = True
+			return _enrich_fleet_details_with_dispatch_status(
+				details,
+				exclude_way_bill=way_bill_name,
+			)
+
+	return _enrich_fleet_details_with_dispatch_status(
+		{"vehicle": vehicle, "belongs_to_scope": True},
+		exclude_way_bill=way_bill_name,
+	)
 
 
 def _get_active_assignment_names(
 	project: str | None = None, customer: str | None = None, company: str | None = None
 ) -> list[str]:
-	filters = {"status": "Active", "docstatus": 1}
+	filters = _active_assignment_filters()
 	if company:
 		filters["company"] = company
 	if project:
@@ -507,7 +1083,7 @@ def _get_assigned_driver_ids(
 def _get_assigned_vehicle_names(
 	project: str | None = None, customer: str | None = None, company: str | None = None
 ) -> list[str]:
-	filters = {"status": "Active", "docstatus": 1}
+	filters = _active_assignment_filters()
 	if company:
 		filters["company"] = company
 	if project:
@@ -520,6 +1096,45 @@ def _get_assigned_vehicle_names(
 	return frappe.get_all("Truck Driver Assign", filters=filters, pluck="vehicle", distinct=True)
 
 
+def _way_bill_fleet_link_conditions(
+	assigned_names: list[str],
+	current_value: str,
+	*,
+	scoped: bool,
+	pool_condition: str,
+	allocation_field: str = "custom_allocation_status",
+) -> tuple[str, dict]:
+	current_value = (current_value or "").strip()
+	assigned_names = [name for name in (assigned_names or []) if (name or "").strip()]
+
+	if scoped:
+		if assigned_names:
+			return (
+				f"""(
+					name in %(assigned_names)s
+					AND ({allocation_field} in ('Available', '') OR {allocation_field} IS NULL)
+				)""",
+				{"assigned_names": tuple(assigned_names)},
+			)
+		if current_value:
+			return "name = %(current_value)s", {"current_value": current_value}
+		return "1=0", {}
+
+	if assigned_names:
+		return (
+			f"""(
+				{pool_condition}
+				OR (
+					name in %(assigned_names)s
+					AND ({allocation_field} in ('Available', '') OR {allocation_field} IS NULL)
+				)
+			)""",
+			{"assigned_names": tuple(assigned_names)},
+		)
+
+	return pool_condition, {}
+
+
 @frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
 def driver_query_for_way_bill(doctype, txt, searchfield, start, page_len, filters):
@@ -528,34 +1143,31 @@ def driver_query_for_way_bill(doctype, txt, searchfield, start, page_len, filter
 	customer = (filters.get("customer") or "").strip()
 	company = (filters.get("company") or "").strip()
 	current_driver = (filters.get("current_driver") or "").strip()
+	scoped = _way_bill_has_fleet_scope(project, customer)
 
 	assigned_drivers = _get_assigned_driver_ids(project, customer, company)
-	if current_driver and current_driver not in assigned_drivers:
-		assigned_drivers.append(current_driver)
-
 	pool_condition = """(
 		(custom_fleet_availability in ('Available', '') OR custom_fleet_availability IS NULL)
 		AND (custom_allocation_status in ('Available', '') OR custom_allocation_status IS NULL)
 	)"""
-	params = {"txt": f"%{txt}%", "start": start, "page_len": page_len}
-
-	if assigned_drivers:
-		conditions = [
-			pool_condition,
-			"""(
-				name in %(assigned_drivers)s
-				AND (custom_allocation_status in ('Available', '') OR custom_allocation_status IS NULL)
-			)""",
-		]
-		params["assigned_drivers"] = tuple(assigned_drivers)
-	else:
-		conditions = [pool_condition]
+	conditions, extra_params = _way_bill_fleet_link_conditions(
+		assigned_drivers,
+		current_driver,
+		scoped=scoped,
+		pool_condition=pool_condition,
+	)
+	params = {
+		"txt": f"%{txt}%",
+		"start": start,
+		"page_len": page_len,
+		**extra_params,
+	}
 
 	return frappe.db.sql(
 		f"""
 		SELECT name, full_name
 		FROM `tabDriver`
-		WHERE ({' OR '.join(conditions)})
+		WHERE ({conditions})
 			AND (name LIKE %(txt)s OR full_name LIKE %(txt)s)
 		ORDER BY name
 		LIMIT %(start)s, %(page_len)s
@@ -572,34 +1184,31 @@ def vehicle_query_for_way_bill(doctype, txt, searchfield, start, page_len, filte
 	customer = (filters.get("customer") or "").strip()
 	company = (filters.get("company") or "").strip()
 	current_vehicle = (filters.get("current_vehicle") or "").strip()
+	scoped = _way_bill_has_fleet_scope(project, customer)
 
 	assigned_vehicles = _get_assigned_vehicle_names(project, customer, company)
-	if current_vehicle and current_vehicle not in assigned_vehicles:
-		assigned_vehicles.append(current_vehicle)
-
 	pool_condition = """(
 		(custom_fleet_status in ('Available', '') OR custom_fleet_status IS NULL)
 		AND (custom_allocation_status in ('Available', '') OR custom_allocation_status IS NULL)
 	)"""
-	params = {"txt": f"%{txt}%", "start": start, "page_len": page_len}
-
-	if assigned_vehicles:
-		conditions = [
-			pool_condition,
-			"""(
-				name in %(assigned_vehicles)s
-				AND (custom_allocation_status in ('Available', '') OR custom_allocation_status IS NULL)
-			)""",
-		]
-		params["assigned_vehicles"] = tuple(assigned_vehicles)
-	else:
-		conditions = [pool_condition]
+	conditions, extra_params = _way_bill_fleet_link_conditions(
+		assigned_vehicles,
+		current_vehicle,
+		scoped=scoped,
+		pool_condition=pool_condition,
+	)
+	params = {
+		"txt": f"%{txt}%",
+		"start": start,
+		"page_len": page_len,
+		**extra_params,
+	}
 
 	return frappe.db.sql(
 		f"""
 		SELECT name, license_plate
 		FROM `tabVehicle`
-		WHERE ({' OR '.join(conditions)})
+		WHERE ({conditions})
 			AND (name LIKE %(txt)s OR license_plate LIKE %(txt)s)
 		ORDER BY name
 		LIMIT %(start)s, %(page_len)s

@@ -8,13 +8,41 @@ frappe.ui.form.on("Truck Driver Assign", {
 
 	refresh(frm) {
 		set_fleet_queries(frm);
+		frm.set_intro("");
 
-		if (!frm.is_new() && frm.doc.docstatus === 1 && frm.doc.status === "Active") {
+		if (frm.is_new()) {
+			return;
+		}
+
+		if (frm.doc.status === "Draft") {
+			frm.set_intro(__("Save the assignment, then activate it when ready."), "blue");
+			frm.add_custom_button(__("Activate Assignment"), () => {
+				frappe.confirm(__("Activate this truck and driver assignment?"), () => {
+					frappe.call({
+						method: "fleeto.fleeto.doctype.truck_driver_assign.truck_driver_assign.activate_truck_driver_assign",
+						args: { assignment_name: frm.doc.name },
+						freeze: true,
+						callback() {
+							frm.reload_doc();
+						},
+					});
+				});
+			});
+		}
+
+		if (frm.doc.status === "Active") {
+			frm.set_intro(
+				__(
+					"Active assignment. You can add drivers or change the primary driver while this record stays active."
+				),
+				"green"
+			);
 			frm.add_custom_button(__("Release Assignment"), () => {
 				frappe.confirm(__("Release this truck and driver assignment?"), () => {
 					frappe.call({
 						method: "fleeto.fleeto.doctype.truck_driver_assign.truck_driver_assign.release_truck_driver_assign",
 						args: { assignment_name: frm.doc.name },
+						freeze: true,
 						callback() {
 							frm.reload_doc();
 						},
@@ -70,15 +98,21 @@ frappe.ui.form.on("Truck Driver Assignment Item", {
 });
 
 function set_fleet_queries(frm) {
+	const is_active = frm.doc.status === "Active";
+
 	frm.set_query("vehicle", () => ({
-		filters: {
-			custom_fleet_status: ["in", ["Available", ""]],
-		},
+		filters: is_active
+			? { name: frm.doc.vehicle || "" }
+			: {
+					custom_fleet_status: ["in", ["Available", ""]],
+					custom_allocation_status: ["in", ["Available", ""]],
+			  },
 	}));
 
 	frm.set_query("driver", "driver_list", () => ({
 		filters: {
 			custom_fleet_availability: ["in", ["Available", ""]],
+			custom_allocation_status: ["in", ["Available", ""]],
 		},
 	}));
 }

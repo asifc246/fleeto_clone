@@ -8,20 +8,19 @@ from frappe.model.document import Document
 
 class FleetoSettings(Document):
 	def validate(self):
-		self._validate_driver_payment_accounts()
+		self._validate_expense_accrual_mappings()
 
-	def _validate_driver_payment_accounts(self):
+	def _validate_expense_accrual_mappings(self):
 		seen = set()
-		for row in self.get("driver_bank_mappings") or []:
+		for row in self.get("expense_accrual_mappings") or []:
 			company = (row.company or "").strip()
-			project = (row.project or "").strip()
-			if not company:
+			expense_type = (row.expense_type or "").strip()
+			if not company or not expense_type:
 				continue
-			key = (company, project)
+			key = (company, expense_type.lower())
 			if key in seen:
-				label = f"{company} / {project}" if project else company
 				frappe.throw(
-					_("Duplicate Driver Payment Account mapping for {0}.").format(label),
+					_("Duplicate Expense Accrual mapping for {0} / {1}.").format(company, expense_type),
 					title=_("Duplicate Mapping"),
 				)
 			seen.add(key)

@@ -152,45 +152,12 @@ def _validate_payment_account_for_company(account: str, company: str) -> str:
 
 
 def get_default_bank_account(company: str, project: str | None = None) -> str:
-	company = (company or "").strip()
-	project = (project or "").strip()
-	if not company:
-		frappe.throw(_("Company is required."))
-
-	if not frappe.db.exists("Fleeto Settings", "Fleeto Settings"):
-		frappe.throw(
-			_("Driver payment account is not configured in Fleeto Settings for company {0}.").format(company),
-			title=_("Payment Account Missing"),
-		)
-
-	settings = frappe.get_single("Fleeto Settings")
-	rows = settings.get("driver_bank_mappings") or []
-
-	def _match_row(row, row_project: str) -> bool:
-		if (row.company or "").strip() != company or not row.bank_account:
-			return False
-		return (row.project or "").strip() == row_project
-
-	for row in rows:
-		if _match_row(row, project):
-			return _validate_payment_account_for_company(row.bank_account, company)
-
-	if project:
-		for row in rows:
-			if _match_row(row, ""):
-				return _validate_payment_account_for_company(row.bank_account, company)
-
-	if project:
-		frappe.throw(
-			_(
-				"Driver payment account is not configured in Fleeto Settings for company {0} and project {1}."
-			).format(company, project),
-			title=_("Payment Account Missing"),
-		)
-
 	frappe.throw(
-		_("Driver payment account is not configured in Fleeto Settings for company {0}.").format(company),
-		title=_("Payment Account Missing"),
+		_(
+			"Driver payment accounts are no longer configured in Fleeto Settings. "
+			"Trip expenses are posted as accruals only."
+		),
+		title=_("Driver Payment Disabled"),
 	)
 
 
@@ -854,7 +821,7 @@ def get_diesel_payment_status(way_bill_name: str):
 
 	if not trip_expense:
 		status["can_leave"] = False
-		status["message"] = _("No active diesel Trip Expense. Use Pay Driver (Diesel) to create and pay.")
+		status["message"] = _("Diesel expense accrual is not posted yet.")
 		return status
 
 	if int(trip_expense.docstatus or 0) != 1:
@@ -867,16 +834,11 @@ def get_diesel_payment_status(way_bill_name: str):
 		or int(frappe.db.get_value("Journal Entry", trip_expense.journal_entry, "docstatus") or 0) != 1
 	):
 		status["can_leave"] = False
-		status["message"] = _("Diesel Journal Entry must be submitted.")
-		return status
-
-	if trip_expense.payment_status != "Paid" or outstanding > 0:
-		status["can_leave"] = False
-		status["message"] = _("Diesel expense must be fully paid before leaving.")
+		status["message"] = _("Diesel expense accrual Journal Entry must be submitted.")
 		return status
 
 	status["can_pay_diesel"] = False
-	status["message"] = _("Diesel expense is fully paid.")
+	status["message"] = _("Diesel expense accrual is posted.")
 	return status
 
 
@@ -897,7 +859,7 @@ def validate_way_bill_leave(way_bill):
 	ensure_diesel_trip_expense(way_bill)
 	status = get_diesel_payment_status(way_bill.name)
 	if not status.get("can_leave"):
-		frappe.throw(status.get("message") or _("Diesel expense must be fully paid before leaving."))
+		frappe.throw(status.get("message") or _("Diesel expense accrual must be posted before leaving."))
 
 
 def _build_payment_entry(
@@ -1058,6 +1020,37 @@ def get_payable_trip_expenses_for_way_bill(way_bill_name: str):
 
 	company = frappe.db.get_value("Way Bill", way_bill_name, "company")
 	currency = frappe.db.get_value("Company", company, "default_currency") if company else None
+	rows = _fetch_payable_trip_expenses_for_way_bill(way_bill_name)
+
+	return {"expenses": rows, "currency": currency}
+
+
+@frappe.whitelist()
+def get_payable_trip_expenses_for_way_bills(way_bill_names):
+	way_bill_names = _parse_way_bill_names(way_bill_names)
+	way_bills = _validate_way_bill_batch(way_bill_names)
+
+	company = (way_bills[0].company or "").strip()
+	currency = frappe.db.get_value("Company", company, "default_currency") if company else None
+
+	rows = []
+	for way_bill in way_bills:
+		for row in _fetch_payable_trip_expenses_for_way_bill(way_bill.name):
+			row.way_bill = way_bill.name
+			rows.append(row)
+
+	return {
+		"expenses": rows,
+		"currency": currency,
+		"way_bills": [way_bill.name for way_bill in way_bills],
+		"driver": (way_bills[0].driver or "").strip(),
+	}
+
+
+def _fetch_payable_trip_expenses_for_way_bill(way_bill_name: str) -> list:
+	way_bill_name = (way_bill_name or "").strip()
+	if not way_bill_name:
+		return []
 
 	expenses = frappe.get_all(
 		"Trip Expense",
@@ -1067,6 +1060,7 @@ def get_payable_trip_expenses_for_way_bill(way_bill_name: str):
 		},
 		fields=[
 			"name",
+			"way_bill",
 			"expense_type",
 			"amount",
 			"paid_amount",
@@ -1089,7 +1083,7 @@ def get_payable_trip_expenses_for_way_bill(way_bill_name: str):
 			continue
 		rows.append(enriched)
 
-	return {"expenses": rows, "currency": currency}
+	return rows
 
 
 @frappe.whitelist()

@@ -27,10 +27,7 @@ app_license = "mit"
 # include js, css files in header of desk.html
 # app_include_css = "/assets/fleeto/css/fleeto.css"
 # app_include_js = "/assets/fleeto/js/fleeto.js"
-app_include_js = [
-	"/assets/fleeto/js/trip_expense_payment.js",
-	"/assets/fleeto/js/trip_expense_cap.js",
-]
+# app_include_js = "/assets/fleeto/js/fleeto.js"
 
 # include js, css files in header of web template
 # web_include_css = "/assets/fleeto/css/fleeto.css"
@@ -49,10 +46,10 @@ app_include_js = [
 # include js in doctype views
 doctype_js = {
 	"Project": "public/js/project.js",
+	"Way Bill": "public/js/trip_expense_cap.js",
+	"Trip Expense": "public/js/trip_expense_cap.js",
 }
-doctype_list_js = {
-	"Way Bill": "public/js/way_bill_list.js",
-}
+doctype_list_js = {}
 
 doc_events = {
 	"Payment Entry": {

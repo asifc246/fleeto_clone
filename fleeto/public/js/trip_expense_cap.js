@@ -1,4 +1,5 @@
-frappe.provide("fleeto.trip_expense_cap");
+window.fleeto = window.fleeto || {};
+fleeto.trip_expense_cap = fleeto.trip_expense_cap || {};
 
 fleeto.trip_expense_cap.check_and_confirm = function (args, on_proceed) {
 	if (!args?.way_bill_name || !args?.expense_type || flt(args.amount) <= 0) {
