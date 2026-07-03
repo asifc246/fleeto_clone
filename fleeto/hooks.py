@@ -47,7 +47,7 @@ app_license = "mit"
 doctype_js = {
 	"Project": "public/js/project.js",
 	"Way Bill": "public/js/trip_expense_cap.js",
-	"Trip Expense": "public/js/trip_expense_cap.js",
+	"Fleet Trip Expense": "public/js/trip_expense_cap.js",
 }
 doctype_list_js = {}
 

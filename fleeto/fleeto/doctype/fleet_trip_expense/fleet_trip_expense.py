@@ -10,7 +10,7 @@ from fleeto.api.driver_payment import get_payment_entry_for_trip_expense, valida
 from fleeto.api.trip_expense import get_expense_accrual_accounts
 
 
-class TripExpense(Document):
+class FleetTripExpense(Document):
 	def validate(self):
 		self._validate_amount()
 		self._sync_from_way_bill()

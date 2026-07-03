@@ -217,7 +217,7 @@ function build_payment_table_fields(currency, show_way_bill) {
 		{
 			fieldname: "trip_expense",
 			fieldtype: "Link",
-			options: "Trip Expense",
+			options: "Fleet Trip Expense",
 			label: __("Trip Expense"),
 			in_list_view: 1,
 			read_only: 1,

@@ -316,7 +316,7 @@ function setup_trip_expense_actions(frm) {
 	frm.add_custom_button(
 		viewLabel,
 		() => {
-			frappe.set_route("List", "Trip Expense", { way_bill: frm.doc.name });
+			frappe.set_route("List", "Fleet Trip Expense", { way_bill: frm.doc.name });
 		},
 		__("View")
 	);
@@ -398,7 +398,7 @@ function create_trip_expense_from_way_bill(frm, payload) {
 				indicator: "green",
 			});
 			render_trip_expenses_html(frm);
-			frappe.set_route("Form", "Trip Expense", tripExpenseName);
+			frappe.set_route("Form", "Fleet Trip Expense", tripExpenseName);
 		},
 	});
 }

@@ -5,5 +5,5 @@
 from frappe.tests.utils import FrappeTestCase
 
 
-class TestTripExpense(FrappeTestCase):
+class TestFleetTripExpense(FrappeTestCase):
 	pass

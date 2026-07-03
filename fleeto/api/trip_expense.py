@@ -28,7 +28,7 @@ def get_trip_expense_payable_amount(trip_expense) -> float:
 		return flt(trip_expense.get("amount"))
 
 	if isinstance(trip_expense, str):
-		trip_expense = frappe.get_doc("Trip Expense", trip_expense)
+		trip_expense = frappe.get_doc("Fleet Trip Expense", trip_expense)
 
 	journal_entry = (trip_expense.journal_entry or "").strip()
 	if journal_entry and frappe.db.exists("Journal Entry", journal_entry):
@@ -68,7 +68,7 @@ def enrich_trip_expense_row_for_display(row) -> dict:
 def sync_trip_expense_amount_from_journal(trip_expense):
 	payable_amount = get_trip_expense_payable_amount(trip_expense)
 	if isinstance(trip_expense, str):
-		trip_expense = frappe.get_doc("Trip Expense", trip_expense)
+		trip_expense = frappe.get_doc("Fleet Trip Expense", trip_expense)
 
 	if flt(trip_expense.amount) == payable_amount:
 		return payable_amount
@@ -159,7 +159,7 @@ def fetch_trip_expenses_for_way_bill(way_bill_name: str) -> list[dict]:
 		return []
 
 	return frappe.get_all(
-		"Trip Expense",
+		"Fleet Trip Expense",
 		filters={"way_bill": way_bill_name},
 		fields=[
 			"name",
@@ -256,7 +256,7 @@ def _lock_trip_expense_row(trip_expense_name: str):
 	frappe.db.sql(
 		"""
 		SELECT name
-		FROM `tabTrip Expense`
+		FROM `tabFleet Trip Expense`
 		WHERE name = %s
 		FOR UPDATE
 		""",
@@ -415,10 +415,10 @@ def _create_journal_entry(trip_expense, way_bill):
 def post_trip_expense(trip_expense_name: str):
 	if not trip_expense_name:
 		frappe.throw(_("Trip Expense name is required."))
-	if not frappe.db.exists("Trip Expense", trip_expense_name):
+	if not frappe.db.exists("Fleet Trip Expense", trip_expense_name):
 		frappe.throw(_("Trip Expense {0} not found.").format(trip_expense_name))
 
-	trip_expense = frappe.get_doc("Trip Expense", trip_expense_name)
+	trip_expense = frappe.get_doc("Fleet Trip Expense", trip_expense_name)
 	if int(trip_expense.docstatus or 0) == 1:
 		return trip_expense
 
@@ -502,7 +502,7 @@ def create_trip_expense_from_way_bill(way_bill_name: str, amount=None, expense_t
 	if not expense_type:
 		frappe.throw(_("Expense Type is required."))
 
-	trip_expense = frappe.new_doc("Trip Expense")
+	trip_expense = frappe.new_doc("Fleet Trip Expense")
 	trip_expense.way_bill = way_bill.name
 	trip_expense.company = way_bill.company
 	trip_expense.currency = frappe.db.get_value("Company", way_bill.company, "default_currency")
@@ -527,11 +527,11 @@ def create_trip_expense_from_way_bill(way_bill_name: str, amount=None, expense_t
 def create_accounting_entry_for_trip_expense(trip_expense_name: str):
 	if not trip_expense_name:
 		frappe.throw(_("Trip Expense name is required."))
-	if not frappe.db.exists("Trip Expense", trip_expense_name):
+	if not frappe.db.exists("Fleet Trip Expense", trip_expense_name):
 		frappe.throw(_("Trip Expense {0} not found.").format(trip_expense_name))
 
 	_lock_trip_expense_row(trip_expense_name)
-	trip_expense = frappe.get_doc("Trip Expense", trip_expense_name)
+	trip_expense = frappe.get_doc("Fleet Trip Expense", trip_expense_name)
 	if not trip_expense.has_permission("write"):
 		frappe.throw(_("You do not have permission to post this Trip Expense."))
 	if trip_expense.journal_entry:
@@ -570,17 +570,17 @@ def get_trip_expenses_html(way_bill_name: str):
 	unpaid_expenses = [row.name for row in posted_expenses if flt(row.outstanding_amount) > 0]
 
 	if len(unpaid_expenses) == 1:
-		unpaid_link = f"/app/trip-expense/{unpaid_expenses[0]}"
+		unpaid_link = f"/app/fleet-trip-expense/{unpaid_expenses[0]}"
 		unpaid_route = {
 			"type": "form",
-			"doctype": "Trip Expense",
+			"doctype": "Fleet Trip Expense",
 			"name": unpaid_expenses[0],
 		}
 	elif unpaid_expenses:
-		unpaid_link = f"/app/trip-expense?way_bill={way_bill_name}"
+		unpaid_link = f"/app/fleet-trip-expense?way_bill={way_bill_name}"
 		unpaid_route = {
 			"type": "list",
-			"doctype": "Trip Expense",
+			"doctype": "Fleet Trip Expense",
 			"filters": {"way_bill": way_bill_name},
 		}
 	else:

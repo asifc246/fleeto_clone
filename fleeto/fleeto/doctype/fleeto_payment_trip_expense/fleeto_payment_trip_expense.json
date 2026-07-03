@@ -15,8 +15,8 @@
    "fieldname": "trip_expense",
    "fieldtype": "Link",
    "in_list_view": 1,
-   "label": "Trip Expense",
-   "options": "Trip Expense",
+   "label": "Fleet Trip Expense",
+   "options": "Fleet Trip Expense",
    "reqd": 1
   },
   {
