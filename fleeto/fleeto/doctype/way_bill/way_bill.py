@@ -14,6 +14,7 @@ from fleeto.api.truck_driver_assign import (
 	get_driver_ids_from_assignment,
 	sync_trip_allocation_for_way_bill,
 )
+from fleeto.api.way_bill import validate_way_bill_status_transition
 
 
 class WayBill(Document):
@@ -23,6 +24,7 @@ class WayBill(Document):
 		if int(self.docstatus or 0) == 0:
 			self.truck_driver_assign = None
 		self._validate_truck_driver_assign()
+		validate_way_bill_status_transition(self)
 		validate_way_bill_leave(self)
 
 	def on_submit(self):
@@ -54,6 +56,8 @@ class WayBill(Document):
 		self._sync_trip_allocation_if_needed()
 
 	def on_cancel(self):
+		self.status = "Canceled"
+		self.db_set("status", "Canceled", update_modified=False)
 		self._sync_trip_allocation_if_needed()
 
 	def _sync_trip_allocation_if_needed(self):

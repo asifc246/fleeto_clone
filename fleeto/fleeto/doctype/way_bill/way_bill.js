@@ -11,23 +11,17 @@ frappe.ui.form.on("Way Bill", {
 	},
 
 	refresh(frm) {
-		frm._fleeto_previous_status = frm.doc.status;
+		if (frm.doc.docstatus === 0 && (frm.doc.status || "").trim() !== "Create") {
+			frm.set_value("status", "Create");
+		}
 		if (frm.doc.docstatus === 0) {
 			calculate_trip_totals(frm);
 		}
 		setup_trip_expense_actions(frm);
 		set_fleet_queries(frm);
+		setup_way_bill_status_ui(frm);
 		frm.toggle_display("truck_driver_assign", frm.doc.docstatus === 1);
 		render_trip_expenses_html(frm);
-	},
-
-	status(frm) {
-		const new_status = (frm.doc.status || "").trim();
-		if (new_status === "Leave") {
-			check_diesel_accrual_before_leave(frm, frm._fleeto_previous_status);
-		} else {
-			frm._fleeto_previous_status = new_status;
-		}
 	},
 
 	route_details_add(frm) {
@@ -350,18 +344,78 @@ function setup_trip_expense_actions(frm) {
 	);
 }
 
-function check_diesel_accrual_before_leave(frm, previous_status) {
-	if (flt(frm.doc.total_diesel_cost) <= 0) {
+const WAY_BILL_STATUS_ORDER = ["Create", "Leave", "Loading", "Arrive", "Delivered"];
+const WAY_BILL_TERMINAL_STATUSES = new Set(["Delivered", "Canceled", "Completed", "Cancel"]);
+const WAY_BILL_STATUS_BUTTON_GROUP = __("Status");
+
+function get_next_way_bill_status(current_status) {
+	let current = (current_status || "Create").trim();
+	if (current === "Cancel") {
+		current = "Canceled";
+	}
+	if (WAY_BILL_TERMINAL_STATUSES.has(current)) {
+		return null;
+	}
+
+	const current_index = WAY_BILL_STATUS_ORDER.indexOf(current);
+	if (current_index < 0 || current_index + 1 >= WAY_BILL_STATUS_ORDER.length) {
+		return null;
+	}
+
+	return WAY_BILL_STATUS_ORDER[current_index + 1];
+}
+
+function clear_way_bill_status_buttons(frm) {
+	WAY_BILL_STATUS_ORDER.slice(1).forEach((status) => {
+		frm.remove_custom_button(__(status), WAY_BILL_STATUS_BUTTON_GROUP);
+	});
+}
+
+function setup_way_bill_status_ui(frm) {
+	frm.set_df_property("status", "read_only", 1);
+	clear_way_bill_status_buttons(frm);
+
+	if (frm.is_new() || frm.doc.docstatus !== 1) {
+		if ((frm.doc.status || "").trim() !== "Create" && frm.doc.docstatus === 0) {
+			frm.set_value("status", "Create");
+		}
 		return;
 	}
 
+	const next_status = get_next_way_bill_status(frm.doc.status);
+	if (!next_status) {
+		return;
+	}
+
+	frm.add_custom_button(
+		__(next_status),
+		() => prompt_advance_way_bill_status(frm, next_status),
+		WAY_BILL_STATUS_BUTTON_GROUP
+	);
+}
+
+function prompt_advance_way_bill_status(frm, next_status) {
+	const current_status = (frm.doc.status || "Create").trim();
+	frappe.confirm(
+		__("Change Way Bill status from {0} to {1}?", [current_status, next_status]),
+		() => {
+			if (next_status === "Leave" && flt(frm.doc.total_diesel_cost) > 0) {
+				check_diesel_accrual_before_advance(frm, next_status);
+				return;
+			}
+			advance_way_bill_status(frm, next_status);
+		}
+	);
+}
+
+function check_diesel_accrual_before_advance(frm, next_status) {
 	frappe.call({
 		method: "fleeto.api.driver_payment.get_diesel_payment_status",
 		args: { way_bill_name: frm.doc.name },
 		callback(r) {
 			const status = r.message || {};
 			if (status.can_leave) {
-				frm._fleeto_previous_status = frm.doc.status;
+				advance_way_bill_status(frm, next_status);
 				return;
 			}
 			frappe.msgprint({
@@ -370,10 +424,24 @@ function check_diesel_accrual_before_leave(frm, previous_status) {
 					status.message || __("Diesel expense accrual must be posted before leaving."),
 				indicator: "red",
 			});
-			frm.set_value("status", previous_status || "On Road");
 		},
-		error() {
-			frm.set_value("status", previous_status || "On Road");
+	});
+}
+
+function advance_way_bill_status(frm, next_status) {
+	frappe.call({
+		method: "fleeto.api.way_bill.advance_way_bill_status",
+		args: {
+			way_bill_name: frm.doc.name,
+			new_status: next_status,
+		},
+		freeze: true,
+		callback() {
+			frappe.show_alert({
+				message: __("Way Bill status updated to {0}", [next_status]),
+				indicator: "green",
+			});
+			frm.reload_doc();
 		},
 	});
 }

@@ -1,0 +1,117 @@
+import frappe
+from frappe import _
+
+WAY_BILL_STATUS_ORDER = ("Create", "Leave", "Loading", "Arrive", "Delivered")
+WAY_BILL_CANCELED_STATUS = "Canceled"
+WAY_BILL_TERMINAL_STATUSES = frozenset({"Delivered", WAY_BILL_CANCELED_STATUS, "Completed"})
+LEGACY_CANCELED_STATUS = "Cancel"
+
+
+def _normalize_way_bill_status(status: str | None) -> str:
+	normalized = (status or "").strip() or "Create"
+	if normalized == LEGACY_CANCELED_STATUS:
+		return WAY_BILL_CANCELED_STATUS
+	return normalized
+
+
+def is_terminal_way_bill_status(status: str | None) -> bool:
+	return _normalize_way_bill_status(status) in WAY_BILL_TERMINAL_STATUSES
+
+
+def get_terminal_way_bill_status_filter_values() -> list[str]:
+	return sorted(WAY_BILL_TERMINAL_STATUSES | {LEGACY_CANCELED_STATUS})
+
+
+def _status_index(status: str) -> int | None:
+	try:
+		return WAY_BILL_STATUS_ORDER.index(status)
+	except ValueError:
+		return None
+
+
+def get_next_way_bill_status(current_status: str | None) -> str | None:
+	current = _normalize_way_bill_status(current_status)
+	if current in WAY_BILL_TERMINAL_STATUSES:
+		return None
+
+	status_index = _status_index(current)
+	if status_index is None or status_index + 1 >= len(WAY_BILL_STATUS_ORDER):
+		return None
+
+	return WAY_BILL_STATUS_ORDER[status_index + 1]
+
+
+def get_allowed_way_bill_statuses(current_status: str | None) -> list[str]:
+	current = _normalize_way_bill_status(current_status)
+	next_status = get_next_way_bill_status(current)
+	if next_status:
+		return [current, next_status]
+	return [current]
+
+
+def validate_way_bill_status_transition(way_bill) -> None:
+	docstatus = int(getattr(way_bill, "docstatus", 0) or 0)
+
+	if docstatus == 0:
+		way_bill.status = "Create"
+		return
+
+	if docstatus == 2:
+		way_bill.status = WAY_BILL_CANCELED_STATUS
+		return
+
+	if way_bill.is_new():
+		return
+
+	previous = way_bill.get_doc_before_save()
+	if not previous:
+		return
+
+	previous_status = _normalize_way_bill_status(previous.status)
+	new_status = _normalize_way_bill_status(way_bill.status)
+	if previous_status == new_status:
+		return
+
+	next_status = get_next_way_bill_status(previous_status)
+	if new_status != next_status:
+		if previous_status in WAY_BILL_TERMINAL_STATUSES:
+			message = _("Status cannot be changed after Way Bill is {0}.").format(previous_status)
+		elif next_status:
+			message = _("Invalid status transition from {0} to {1}. Next status must be {2}.").format(
+				previous_status,
+				new_status,
+				next_status,
+			)
+		else:
+			message = _("Way Bill status cannot be changed from {0}.").format(previous_status)
+		frappe.throw(message, title=_("Invalid Status Transition"))
+
+
+@frappe.whitelist()
+def advance_way_bill_status(way_bill_name: str, new_status: str | None = None):
+	if not way_bill_name:
+		frappe.throw(_("Way Bill name is required."))
+
+	way_bill = frappe.get_doc("Way Bill", way_bill_name)
+	way_bill.check_permission("write")
+
+	if int(way_bill.docstatus or 0) != 1:
+		frappe.throw(_("Way Bill must be submitted before status can be advanced."))
+
+	current_status = _normalize_way_bill_status(way_bill.status)
+	expected_next = get_next_way_bill_status(current_status)
+	requested_status = _normalize_way_bill_status(new_status)
+
+	if not expected_next:
+		frappe.throw(_("Way Bill status cannot be advanced from {0}.").format(current_status))
+
+	if requested_status != expected_next:
+		frappe.throw(_("Next status must be {0}.").format(expected_next))
+
+	way_bill.status = requested_status
+	way_bill.save()
+
+	return {
+		"status": way_bill.status,
+		"next_status": get_next_way_bill_status(way_bill.status),
+	}

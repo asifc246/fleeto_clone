@@ -2,15 +2,10 @@ import frappe
 from frappe import _
 from frappe.model.mapper import get_mapped_doc
 
-TERMINAL_WAY_BILL_STATUSES = ("Delivered", "Cancel", "Completed")
-
-
-def _normalize_way_bill_status(status: str | None) -> str:
-	return (status or "").strip()
-
-
-def is_terminal_way_bill_status(status: str | None) -> bool:
-	return _normalize_way_bill_status(status) in TERMINAL_WAY_BILL_STATUSES
+from fleeto.api.way_bill import (
+	get_terminal_way_bill_status_filter_values,
+	is_terminal_way_bill_status,
+)
 
 
 def _vehicle_has_open_trip(
@@ -154,7 +149,7 @@ def repair_all_fleet_live_project_data():
 
 	for row in frappe.get_all(
 		"Way Bill",
-		filters={"docstatus": 1, "status": ["not in", list(TERMINAL_WAY_BILL_STATUSES)]},
+		filters={"docstatus": 1, "status": ["not in", get_terminal_way_bill_status_filter_values()]},
 		fields=["name"],
 	):
 		way_bill = frappe.get_doc("Way Bill", row.name)
@@ -632,7 +627,7 @@ def sync_project_assigned_trucks(assignment_doc):
 def _assert_no_open_way_bills_for_assignment(assignment_doc):
 	filters = {
 		"docstatus": 1,
-		"status": ["not in", list(TERMINAL_WAY_BILL_STATUSES)],
+		"status": ["not in", get_terminal_way_bill_status_filter_values()],
 	}
 	if assignment_doc.project:
 		filters["project"] = assignment_doc.project

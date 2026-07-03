@@ -5,3 +5,4 @@ fleeto.patches.rename_trip_expense_to_fleet_trip_expense
 
 [post_model_sync]
 # Patches added in this section will be executed after doctypes are migrated
+fleeto.patches.rename_way_bill_cancel_status
