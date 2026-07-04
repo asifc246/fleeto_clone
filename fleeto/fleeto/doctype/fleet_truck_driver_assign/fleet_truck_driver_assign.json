@@ -2,7 +2,7 @@
  "actions": [],
  "allow_rename": 1,
  "autoname": "naming_series:",
- "creation": "2026-06-25 10:00:00.000000",
+ "creation": "2026-06-25 10:00:00",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -32,19 +32,22 @@
    "reqd": 1
   },
   {
+   "default": "Project",
    "fieldname": "based_on",
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Based On",
    "options": "\nProject\nCustomer",
-   "reqd": 1
+   "reqd": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "company",
    "fieldtype": "Link",
    "label": "Company",
    "options": "Company",
-   "reqd": 1
+   "reqd": 1,
+   "set_only_once": 1
   },
   {
    "depends_on": "eval:doc.based_on === \"Project\"",
@@ -54,7 +57,8 @@
    "in_standard_filter": 1,
    "label": "Project",
    "mandatory_depends_on": "eval:doc.based_on === \"Project\"",
-   "options": "Project"
+   "options": "Project",
+   "set_only_once": 1
   },
   {
    "depends_on": "eval:doc.based_on === \"Customer\" || doc.based_on === \"Project\"",
@@ -63,7 +67,8 @@
    "in_list_view": 1,
    "label": "Customer",
    "mandatory_depends_on": "eval:doc.based_on === \"Customer\"",
-   "options": "Customer"
+   "options": "Customer",
+   "set_only_once": 1
   },
   {
    "fetch_from": "customer.customer_name",
@@ -92,7 +97,8 @@
    "in_list_view": 1,
    "label": "Vehicle",
    "options": "Vehicle",
-   "reqd": 1
+   "reqd": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "driver",
@@ -146,9 +152,8 @@
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
- "is_submittable": 0,
  "links": [],
- "modified": "2026-06-25 10:00:00.000000",
+ "modified": "2026-07-04 13:50:23.281219",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleet Truck Driver Assign",

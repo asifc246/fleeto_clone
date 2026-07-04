@@ -1,7 +1,7 @@
 import frappe
 from frappe import _
 
-WAY_BILL_STATUS_ORDER = ("Create", "Leave", "Loading", "Arrive", "Delivered")
+WAY_BILL_STATUS_ORDER = ("Create", "Loading", "Leave", "Arrive", "Delivered")
 WAY_BILL_CANCELED_STATUS = "Canceled"
 WAY_BILL_TERMINAL_STATUSES = frozenset({"Delivered", WAY_BILL_CANCELED_STATUS, "Completed"})
 LEGACY_CANCELED_STATUS = "Cancel"

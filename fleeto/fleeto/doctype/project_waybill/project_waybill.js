@@ -345,7 +345,7 @@ function setup_trip_expense_actions(frm) {
 	);
 }
 
-const WAY_BILL_STATUS_ORDER = ["Create", "Leave", "Loading", "Arrive", "Delivered"];
+const WAY_BILL_STATUS_ORDER = ["Create", "Loading", "Leave", "Arrive", "Delivered"];
 const WAY_BILL_TERMINAL_STATUSES = new Set(["Delivered", "Canceled", "Completed", "Cancel"]);
 const WAY_BILL_STATUS_BUTTON_GROUP = __("Status");
 
@@ -408,8 +408,8 @@ function handle_status_expense_prompts(frm, next_status) {
 		prompt_diesel_before_leave(frm, next_status);
 		return;
 	}
-	if (next_status === "Loading" && flt(frm.doc.total_trip_amount) > 0) {
-		prompt_trip_money_before_loading(frm, next_status);
+	if (next_status === "Arrive" && flt(frm.doc.total_trip_amount) > 0) {
+		prompt_trip_money_before_arrive(frm, next_status);
 		return;
 	}
 	advance_way_bill_status(frm, next_status);
@@ -460,7 +460,7 @@ function prompt_diesel_before_leave(frm, next_status) {
 	});
 }
 
-function prompt_trip_money_before_loading(frm, next_status) {
+function prompt_trip_money_before_arrive(frm, next_status) {
 	frappe.call({
 		method: "fleeto.api.trip_expense.get_trip_money_expense_status",
 		args: { way_bill_name: frm.doc.name },

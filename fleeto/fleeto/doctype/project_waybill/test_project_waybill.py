@@ -15,9 +15,10 @@ from fleeto.api.project_waybill import (
 
 class TestWayBill(FrappeTestCase):
 	def test_next_status_from_create(self):
-		self.assertEqual(get_next_way_bill_status("Create"), "Leave")
+		self.assertEqual(get_next_way_bill_status("Create"), "Loading")
 
-	def test_next_status_from_arrive(self):
+	def test_next_status_from_leave(self):
+		self.assertEqual(get_next_way_bill_status("Leave"), "Arrive")
 		self.assertEqual(get_next_way_bill_status("Arrive"), "Delivered")
 
 	def test_terminal_status_has_no_next(self):
@@ -25,7 +26,7 @@ class TestWayBill(FrappeTestCase):
 		self.assertIsNone(get_next_way_bill_status("Canceled"))
 
 	def test_allowed_statuses_from_create(self):
-		self.assertEqual(get_allowed_way_bill_statuses("Create"), ["Create", "Leave"])
+		self.assertEqual(get_allowed_way_bill_statuses("Create"), ["Create", "Loading"])
 
 	def test_allowed_statuses_from_delivered(self):
 		self.assertEqual(get_allowed_way_bill_statuses("Delivered"), ["Delivered"])
@@ -41,7 +42,7 @@ class TestWayBill(FrappeTestCase):
 		self.assertEqual(way_bill.status, WAY_BILL_CANCELED_STATUS)
 
 	def test_blocks_skip_forward_transition(self):
-		way_bill = frappe._dict({"is_new": lambda: False, "status": "Loading", "docstatus": 1})
+		way_bill = frappe._dict({"is_new": lambda: False, "status": "Leave", "docstatus": 1})
 		previous = frappe._dict({"status": "Create"})
 		way_bill.get_doc_before_save = lambda: previous
 
@@ -49,7 +50,7 @@ class TestWayBill(FrappeTestCase):
 			validate_way_bill_status_transition(way_bill)
 
 	def test_allows_forward_transition(self):
-		way_bill = frappe._dict({"is_new": lambda: False, "status": "Leave", "docstatus": 1})
+		way_bill = frappe._dict({"is_new": lambda: False, "status": "Loading", "docstatus": 1})
 		previous = frappe._dict({"status": "Create"})
 		way_bill.get_doc_before_save = lambda: previous
 
@@ -57,7 +58,7 @@ class TestWayBill(FrappeTestCase):
 
 	def test_blocks_backward_transition(self):
 		way_bill = frappe._dict({"is_new": lambda: False, "status": "Create", "docstatus": 1})
-		previous = frappe._dict({"status": "Leave"})
+		previous = frappe._dict({"status": "Loading"})
 		way_bill.get_doc_before_save = lambda: previous
 
 		with self.assertRaises(frappe.ValidationError):

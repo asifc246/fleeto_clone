@@ -97,7 +97,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Status",
-   "options": "Create\nLeave\nLoading\nArrive\nDelivered\nCanceled",
+   "options": "Create\nLoading\nLeave\nArrive\nDelivered\nCanceled",
    "read_only": 1
   },
   {
@@ -373,12 +373,12 @@
    "title": "Create"
   },
   {
-   "color": "Orange",
-   "title": "Leave"
-  },
-  {
    "color": "Yellow",
    "title": "Loading"
+  },
+  {
+   "color": "Orange",
+   "title": "Leave"
   },
   {
    "color": "Purple",
