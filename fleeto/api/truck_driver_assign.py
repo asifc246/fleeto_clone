@@ -58,14 +58,6 @@ def _driver_has_open_trip(
 	return False
 
 
-def _has_open_way_bill_for_vehicle(vehicle: str) -> bool:
-	return _vehicle_has_open_trip(vehicle)
-
-
-def _has_open_way_bill_for_driver(driver: str) -> bool:
-	return _driver_has_open_trip(driver)
-
-
 def sync_trip_allocation(
 	vehicle: str | None = None,
 	driver: str | None = None,
@@ -321,12 +313,6 @@ def _get_active_assignment_for_driver(driver: str, exclude_assignment: str | Non
 	return None
 
 
-def _get_allocation_status(doctype: str, name: str) -> str:
-	if not name or not frappe.db.exists(doctype, name):
-		return "Available"
-	return frappe.db.get_value(doctype, name, "custom_allocation_status") or "Available"
-
-
 def _get_fleet_availability_status(doctype: str, name: str) -> str:
 	if not name or not frappe.db.exists(doctype, name):
 		return "Available"
@@ -386,14 +372,6 @@ def assert_allocation_available(vehicle: str, driver: str | None = None, exclude
 			_("Driver {0} is not available for dispatch.").format(driver),
 			title=_("Driver Not Ready"),
 		)
-
-
-def mark_allocation_unavailable(vehicle: str, driver: str | None = None):
-	sync_trip_allocation(vehicle, driver)
-
-
-def mark_allocation_available(vehicle: str, driver: str | None = None):
-	sync_trip_allocation(vehicle, driver)
 
 
 def _resolve_live_project(project: str | None = None, customer: str | None = None) -> str | None:
