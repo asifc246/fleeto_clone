@@ -580,36 +580,50 @@ def sync_project_assigned_trucks(assignment_doc):
 	if not project or not frappe.db.exists("Project", project):
 		return
 
-	project_doc = frappe.get_doc("Project", project)
-	project_doc.custom_assigned_trucks = [
-		row for row in (project_doc.custom_assigned_trucks or []) if (row.truck_driver_assign or "").strip()
-	]
+	assignment_name = (assignment_doc.name or "").strip()
+	if not assignment_name:
+		return
 
-	existing_row = next(
-		(row for row in project_doc.custom_assigned_trucks if row.truck_driver_assign == assignment_doc.name),
-		None,
-	)
+	parent_filters = {
+		"parent": project,
+		"parenttype": "Project",
+		"parentfield": "custom_assigned_trucks",
+	}
+
+	for row_name in frappe.get_all(
+		"Assigned Truck",
+		filters={**parent_filters, "truck_driver_assign": ["in", ["", None]]},
+		pluck="name",
+	):
+		frappe.delete_doc("Assigned Truck", row_name, force=1, ignore_permissions=True)
 
 	if assignment_doc.status == "Active":
 		row_data = {
 			"vehicle": assignment_doc.vehicle,
-			"truck_driver_assign": assignment_doc.name,
-			"fully_assigned": assignment_doc.fully_assign,
-			"temporary_assigned": assignment_doc.temporary_assign,
+			"truck_driver_assign": assignment_name,
+			"fully_assigned": int(assignment_doc.fully_assign or 0),
+			"temporary_assigned": int(assignment_doc.temporary_assign or 0),
 		}
-		if existing_row:
-			existing_row.update(row_data)
-		else:
-			project_doc.append("custom_assigned_trucks", row_data)
-	else:
-		project_doc.custom_assigned_trucks = [
-			row
-			for row in project_doc.custom_assigned_trucks
-			if row.truck_driver_assign != assignment_doc.name
-		]
+		existing_name = frappe.db.get_value(
+			"Assigned Truck",
+			{**parent_filters, "truck_driver_assign": assignment_name},
+		)
+		if existing_name:
+			frappe.db.set_value("Assigned Truck", existing_name, row_data)
+			return
 
-	project_doc.flags.ignore_validate_update_after_submit = True
-	project_doc.save(ignore_permissions=True)
+		child = frappe.new_doc("Assigned Truck")
+		child.update(parent_filters)
+		child.update(row_data)
+		child.insert(ignore_permissions=True)
+		return
+
+	for row_name in frappe.get_all(
+		"Assigned Truck",
+		filters={**parent_filters, "truck_driver_assign": assignment_name},
+		pluck="name",
+	):
+		frappe.delete_doc("Assigned Truck", row_name, force=1, ignore_permissions=True)
 
 
 def _assert_no_open_way_bills_for_assignment(assignment_doc):
