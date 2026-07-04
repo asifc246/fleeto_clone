@@ -14,7 +14,7 @@
    "label": "Expense Accrual Accounts"
   },
   {
-   "description": "Accounts used when posting Trip Expense Journal Entries (expense accrual), including diesel on Way Bill submit.",
+   "description": "Accounts used when posting Trip Expense Journal Entries (expense accrual), including diesel on Project Waybill submit.",
    "fieldname": "expense_accrual_mappings",
    "fieldtype": "Table",
    "label": "Expense Accrual Mappings",

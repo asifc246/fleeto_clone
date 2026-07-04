@@ -228,8 +228,8 @@ function build_payment_table_fields(currency, show_way_bill) {
 		fields.push({
 			fieldname: "way_bill",
 			fieldtype: "Link",
-			options: "Way Bill",
-			label: __("Way Bill"),
+			options: "Project Waybill",
+			label: __("Project Waybill"),
 			in_list_view: 1,
 			read_only: 1,
 		});
@@ -375,7 +375,7 @@ fleeto.trip_expense_payment.prompt_way_bill = function (frm, on_success) {
 
 			if (!expenses.length) {
 				frappe.msgprint(
-					__("No posted Trip Expenses with outstanding amount on this Way Bill.")
+					__("No posted Trip Expenses with outstanding amount on this Project Waybill.")
 				);
 				return;
 			}
@@ -402,7 +402,7 @@ fleeto.trip_expense_payment.prompt_way_bills = function (way_bill_names, on_succ
 			if (!expenses.length) {
 				frappe.msgprint(
 					__(
-						"No posted Trip Expenses with outstanding amount on the selected Way Bill(s)."
+						"No posted Trip Expenses with outstanding amount on the selected Project Waybill(s)."
 					)
 				);
 				return;
@@ -412,7 +412,7 @@ fleeto.trip_expense_payment.prompt_way_bills = function (way_bill_names, on_succ
 				expenses,
 				currency,
 				show_way_bill: way_bills.length > 1,
-				title: __("Pay Expenses ({0} Way Bill(s))", [way_bills.length]),
+				title: __("Pay Expenses ({0} Project Waybill(s))", [way_bills.length]),
 				on_success,
 			});
 		},

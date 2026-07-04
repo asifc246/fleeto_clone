@@ -1,7 +1,7 @@
 // Copyright (c) 2026, atta and contributors
 // For license information, please see license.txt
 
-frappe.ui.form.on("Truck Driver Assign", {
+frappe.ui.form.on("Fleet Truck Driver Assign", {
 	onload(frm) {
 		set_fleet_queries(frm);
 	},
@@ -19,7 +19,7 @@ frappe.ui.form.on("Truck Driver Assign", {
 			frm.add_custom_button(__("Activate Assignment"), () => {
 				frappe.confirm(__("Activate this truck and driver assignment?"), () => {
 					frappe.call({
-						method: "fleeto.fleeto.doctype.truck_driver_assign.truck_driver_assign.activate_truck_driver_assign",
+						method: "fleeto.fleeto.doctype.fleet_truck_driver_assign.fleet_truck_driver_assign.activate_truck_driver_assign",
 						args: { assignment_name: frm.doc.name },
 						freeze: true,
 						callback() {
@@ -40,7 +40,7 @@ frappe.ui.form.on("Truck Driver Assign", {
 			frm.add_custom_button(__("Release Assignment"), () => {
 				frappe.confirm(__("Release this truck and driver assignment?"), () => {
 					frappe.call({
-						method: "fleeto.fleeto.doctype.truck_driver_assign.truck_driver_assign.release_truck_driver_assign",
+						method: "fleeto.fleeto.doctype.fleet_truck_driver_assign.fleet_truck_driver_assign.release_truck_driver_assign",
 						args: { assignment_name: frm.doc.name },
 						freeze: true,
 						callback() {
@@ -76,7 +76,7 @@ frappe.ui.form.on("Truck Driver Assign", {
 	},
 });
 
-frappe.ui.form.on("Truck Driver Assignment Item", {
+frappe.ui.form.on("Fleet Truck Driver Assignment Item", {
 	driver_list_add(frm) {
 		if ((frm.doc.driver_list || []).length === 1) {
 			frm.doc.driver_list[0].primary_driver = 1;

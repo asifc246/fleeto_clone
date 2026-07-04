@@ -24,8 +24,8 @@
    "fieldname": "truck_driver_assign",
    "fieldtype": "Link",
    "in_list_view": 1,
-   "label": "Truck Driver Assign",
-   "options": "Truck Driver Assign",
+   "label": "Fleet Truck Driver Assign",
+   "options": "Fleet Truck Driver Assign",
    "read_only": 1
   },
   {

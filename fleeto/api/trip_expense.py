@@ -246,10 +246,10 @@ def _apply_party(row, party_type: str, party: str):
 
 def _get_way_bill_or_throw(way_bill_name: str):
 	if not way_bill_name:
-		frappe.throw(_("Way Bill name is required."))
-	if not frappe.db.exists("Way Bill", way_bill_name):
-		frappe.throw(_("Way Bill {0} not found.").format(way_bill_name))
-	return frappe.get_doc("Way Bill", way_bill_name)
+		frappe.throw(_("Project Waybill name is required."))
+	if not frappe.db.exists("Project Waybill", way_bill_name):
+		frappe.throw(_("Project Waybill {0} not found.").format(way_bill_name))
+	return frappe.get_doc("Project Waybill", way_bill_name)
 
 
 def _lock_trip_expense_row(trip_expense_name: str):
@@ -270,7 +270,7 @@ def _get_way_bill_project(way_bill) -> str | None:
 		return project
 	way_bill_name = (way_bill.get("name") or "").strip()
 	if way_bill_name:
-		return (frappe.db.get_value("Way Bill", way_bill_name, "project") or "").strip() or None
+		return (frappe.db.get_value("Project Waybill", way_bill_name, "project") or "").strip() or None
 	return None
 
 
@@ -392,7 +392,7 @@ def _create_journal_entry(trip_expense, way_bill):
 				title=_("Vehicle Required"),
 			)
 		vehicle_field = _get_vehicle_dimension_field()
-		je.user_remark = _("Expense accrual {0} / Way Bill {1} / Vehicle: {2}").format(
+		je.user_remark = _("Expense accrual {0} / Project Waybill {1} / Vehicle: {2}").format(
 			expense_type, way_bill.name, vehicle
 		)
 		_append_journal_row(
@@ -417,7 +417,7 @@ def _create_journal_entry(trip_expense, way_bill):
 		driver = (way_bill.driver or "").strip()
 		driver_details = get_driver_accounting_details(driver)
 		driver_field = _get_driver_dimension_field()
-		je.user_remark = _("Trip expense {0} / Way Bill {1} / Driver: {2}").format(
+		je.user_remark = _("Trip expense {0} / Project Waybill {1} / Driver: {2}").format(
 			expense_type, way_bill.name, driver_details["driver_name"]
 		)
 		_append_journal_row(
@@ -459,8 +459,8 @@ def post_trip_expense(trip_expense_name: str):
 	way_bill = _get_way_bill_or_throw(trip_expense.way_bill)
 	if int(way_bill.docstatus or 0) != 1:
 		frappe.throw(
-			_("Way Bill {0} must be submitted before posting Trip Expense.").format(way_bill.name),
-			title=_("Way Bill Not Submitted"),
+			_("Project Waybill {0} must be submitted before posting Trip Expense.").format(way_bill.name),
+			title=_("Project Waybill Not Submitted"),
 		)
 
 	if not trip_expense.journal_entry:
@@ -526,7 +526,7 @@ def get_trip_expense_type_options(company: str | None = None):
 def create_trip_expense_from_way_bill(way_bill_name: str, amount=None, expense_type=None, remarks=None):
 	way_bill = _get_way_bill_or_throw(way_bill_name)
 	if not way_bill.has_permission("read"):
-		frappe.throw(_("You do not have permission to access this Way Bill."))
+		frappe.throw(_("You do not have permission to access this Project Waybill."))
 
 	amount_value = frappe.utils.flt(amount)
 	if amount_value <= 0:
@@ -621,11 +621,11 @@ def get_trip_expenses_html(way_bill_name: str):
 		unpaid_link = None
 		unpaid_route = None
 
-	company = frappe.db.get_value("Way Bill", way_bill_name, "company")
+	company = frappe.db.get_value("Project Waybill", way_bill_name, "company")
 	currency = frappe.db.get_value("Company", company, "default_currency") if company else None
 
 	return frappe.render_template(
-		"fleeto/fleeto/doctype/way_bill/trip_expenses.html",
+		"fleeto/fleeto/doctype/project_waybill/trip_expenses.html",
 		{
 			"expenses": expenses,
 			"total_amount": total_amount,

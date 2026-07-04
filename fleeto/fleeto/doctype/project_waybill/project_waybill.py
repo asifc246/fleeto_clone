@@ -6,6 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt
 
+from fleeto.api.project_waybill import validate_way_bill_status_transition
 from fleeto.api.trip_expense import round_company_currency_amount
 from fleeto.api.truck_driver_assign import (
 	assert_allocation_available,
@@ -13,10 +14,9 @@ from fleeto.api.truck_driver_assign import (
 	get_driver_ids_from_assignment,
 	sync_trip_allocation_for_way_bill,
 )
-from fleeto.api.way_bill import validate_way_bill_status_transition
 
 
-class WayBill(Document):
+class ProjectWaybill(Document):
 	def validate(self):
 		self._set_default_company()
 		self._round_trip_totals()
@@ -38,9 +38,9 @@ class WayBill(Document):
 			)
 			if driver_status != "Available":
 				frappe.throw(
-					_("Driver {0} is not available. Use a driver from an active Truck Driver Assign.").format(
-						self.driver
-					),
+					_(
+						"Driver {0} is not available. Use a driver from an active Fleet Truck Driver Assign."
+					).format(self.driver),
 					title=_("Driver Not Available"),
 				)
 
@@ -100,16 +100,16 @@ class WayBill(Document):
 	def _validate_truck_driver_assign(self):
 		if not self.truck_driver_assign:
 			return
-		if not frappe.db.exists("Truck Driver Assign", self.truck_driver_assign):
-			frappe.throw(_("Truck Driver Assign {0} was not found.").format(self.truck_driver_assign))
+		if not frappe.db.exists("Fleet Truck Driver Assign", self.truck_driver_assign):
+			frappe.throw(_("Fleet Truck Driver Assign {0} was not found.").format(self.truck_driver_assign))
 
-		assignment = frappe.get_doc("Truck Driver Assign", self.truck_driver_assign)
+		assignment = frappe.get_doc("Fleet Truck Driver Assign", self.truck_driver_assign)
 		if assignment.vehicle and self.vehicle and assignment.vehicle != self.vehicle:
-			frappe.throw(_("Way Bill vehicle must match Truck Driver Assign vehicle."))
+			frappe.throw(_("Project Waybill vehicle must match Fleet Truck Driver Assign vehicle."))
 		if self.driver and assignment.status == "Active":
 			assigned_drivers = get_driver_ids_from_assignment(assignment)
 			if assigned_drivers and self.driver not in assigned_drivers:
 				frappe.throw(
-					_("Way Bill driver must be one of the drivers assigned to this truck."),
+					_("Project Waybill driver must be one of the drivers assigned to this truck."),
 					title=_("Driver Not Assigned"),
 				)

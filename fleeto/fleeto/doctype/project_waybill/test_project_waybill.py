@@ -4,7 +4,7 @@
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from fleeto.api.way_bill import (
+from fleeto.api.project_waybill import (
 	WAY_BILL_CANCELED_STATUS,
 	get_allowed_way_bill_statuses,
 	get_next_way_bill_status,

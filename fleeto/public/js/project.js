@@ -9,8 +9,8 @@ frappe.ui.form.on("Project", {
 			return;
 		}
 
-		const viewLabel = __("View Truck Driver Assignments");
-		const createLabel = __("Truck Driver Assign");
+		const viewLabel = __("View Fleet Truck Driver Assignments");
+		const createLabel = __("Fleet Truck Driver Assign");
 
 		frm.remove_custom_button(viewLabel, __("View"));
 		frm.remove_custom_button(createLabel, __("Create"));
@@ -18,7 +18,7 @@ frappe.ui.form.on("Project", {
 		frm.add_custom_button(
 			viewLabel,
 			() => {
-				frappe.set_route("List", "Truck Driver Assign", { project: frm.doc.name });
+				frappe.set_route("List", "Fleet Truck Driver Assign", { project: frm.doc.name });
 			},
 			__("View")
 		);

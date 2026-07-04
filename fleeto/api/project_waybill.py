@@ -75,7 +75,7 @@ def validate_way_bill_status_transition(way_bill) -> None:
 	next_status = get_next_way_bill_status(previous_status)
 	if new_status != next_status:
 		if previous_status in WAY_BILL_TERMINAL_STATUSES:
-			message = _("Status cannot be changed after Way Bill is {0}.").format(previous_status)
+			message = _("Status cannot be changed after Project Waybill is {0}.").format(previous_status)
 		elif next_status:
 			message = _("Invalid status transition from {0} to {1}. Next status must be {2}.").format(
 				previous_status,
@@ -83,26 +83,26 @@ def validate_way_bill_status_transition(way_bill) -> None:
 				next_status,
 			)
 		else:
-			message = _("Way Bill status cannot be changed from {0}.").format(previous_status)
+			message = _("Project Waybill status cannot be changed from {0}.").format(previous_status)
 		frappe.throw(message, title=_("Invalid Status Transition"))
 
 
 @frappe.whitelist()
 def advance_way_bill_status(way_bill_name: str, new_status: str | None = None):
 	if not way_bill_name:
-		frappe.throw(_("Way Bill name is required."))
+		frappe.throw(_("Project Waybill name is required."))
 
-	way_bill = frappe.get_doc("Way Bill", way_bill_name)
+	way_bill = frappe.get_doc("Project Waybill", way_bill_name)
 	way_bill.check_permission("write")
 
 	if int(way_bill.docstatus or 0) != 1:
-		frappe.throw(_("Way Bill must be submitted before status can be advanced."))
+		frappe.throw(_("Project Waybill must be submitted before status can be advanced."))
 
 	current_status = _normalize_way_bill_status(way_bill.status)
 	expected_next = get_next_way_bill_status(current_status)
 
 	if not expected_next:
-		frappe.throw(_("Way Bill status cannot be advanced from {0}.").format(current_status))
+		frappe.throw(_("Project Waybill status cannot be advanced from {0}.").format(current_status))
 
 	if new_status is None or not (new_status or "").strip():
 		requested_status = expected_next

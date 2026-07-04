@@ -10,7 +10,7 @@ const WAY_BILL_STATUS_COLORS = {
 	Cancel: "red",
 };
 
-// Matches fleeto.api.way_bill.validate_way_bill_status_transition defaults.
+// Matches fleeto.api.project_waybill.validate_way_bill_status_transition defaults.
 fleeto.way_bill.get_default_status = function (doc) {
 	if (doc.docstatus === 2) {
 		return "Canceled";
@@ -44,7 +44,7 @@ fleeto.way_bill.set_form_indicator = function (frm) {
 	}
 };
 
-frappe.listview_settings["Way Bill"] = {
+frappe.listview_settings["Project Waybill"] = {
 	has_indicator_for_draft: true,
 	has_indicator_for_cancelled: true,
 	add_fields: ["status"],

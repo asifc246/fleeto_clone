@@ -4,7 +4,7 @@ import frappe
 def execute():
 	frappe.db.sql(
 		"""
-		UPDATE `tabWay Bill`
+		UPDATE `tabProject Waybill`
 		SET status = 'Canceled'
 		WHERE status = 'Cancel'
 		"""

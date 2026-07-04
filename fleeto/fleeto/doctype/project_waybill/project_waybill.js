@@ -1,4 +1,4 @@
-frappe.ui.form.on("Way Bill", {
+frappe.ui.form.on("Project Waybill", {
 	onload(frm) {
 		if (!frm.doc.company) {
 			frm.set_value("company", frappe.defaults.get_user_default("Company"));
@@ -178,7 +178,7 @@ function render_trip_expenses_html(frm) {
 
 	if (frm.is_new()) {
 		html_field.$wrapper.html(
-			`<p class="text-muted">${__("Save the Way Bill to view trip expenses.")}</p>`
+			`<p class="text-muted">${__("Save the Project Waybill to view trip expenses.")}</p>`
 		);
 		return;
 	}
@@ -398,7 +398,7 @@ function setup_way_bill_status_ui(frm) {
 function prompt_advance_way_bill_status(frm, next_status) {
 	const current_status = (frm.doc.status || "Create").trim();
 	frappe.confirm(
-		__("Change Way Bill status from {0} to {1}?", [current_status, next_status]),
+		__("Change Project Waybill status from {0} to {1}?", [current_status, next_status]),
 		() => handle_status_expense_prompts(frm, next_status)
 	);
 }
@@ -551,7 +551,7 @@ function create_trip_expense_then_advance(frm, next_status, payload) {
 
 function advance_way_bill_status(frm, next_status) {
 	frappe.call({
-		method: "fleeto.api.way_bill.advance_way_bill_status",
+		method: "fleeto.api.project_waybill.advance_way_bill_status",
 		args: {
 			way_bill_name: frm.doc.name,
 			new_status: next_status,
@@ -559,7 +559,7 @@ function advance_way_bill_status(frm, next_status) {
 		freeze: true,
 		callback() {
 			frappe.show_alert({
-				message: __("Way Bill status updated to {0}", [next_status]),
+				message: __("Project Waybill status updated to {0}", [next_status]),
 				indicator: "green",
 			});
 			frm.reload_doc();

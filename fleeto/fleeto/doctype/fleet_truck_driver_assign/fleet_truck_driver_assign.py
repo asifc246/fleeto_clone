@@ -16,7 +16,7 @@ from fleeto.api.truck_driver_assign import (
 )
 
 
-class TruckDriverAssign(Document):
+class FleetTruckDriverAssign(Document):
 	def validate(self):
 		self._sync_from_project()
 		self._validate_based_on_fields()
@@ -118,16 +118,16 @@ class TruckDriverAssign(Document):
 def activate_truck_driver_assign(assignment_name: str):
 	assignment_name = (assignment_name or "").strip()
 	if not assignment_name:
-		frappe.throw(_("Truck Driver Assign name is required."))
-	if not frappe.db.exists("Truck Driver Assign", assignment_name):
-		frappe.throw(_("Truck Driver Assign {0} not found.").format(assignment_name))
+		frappe.throw(_("Fleet Truck Driver Assign name is required."))
+	if not frappe.db.exists("Fleet Truck Driver Assign", assignment_name):
+		frappe.throw(_("Fleet Truck Driver Assign {0} not found.").format(assignment_name))
 
-	doc = frappe.get_doc("Truck Driver Assign", assignment_name)
+	doc = frappe.get_doc("Fleet Truck Driver Assign", assignment_name)
 	if doc.status == "Active":
-		frappe.throw(_("Truck Driver Assign {0} is already active.").format(assignment_name))
+		frappe.throw(_("Fleet Truck Driver Assign {0} is already active.").format(assignment_name))
 	if doc.status in ("Released", "Cancelled"):
 		frappe.throw(
-			_("Released or cancelled Truck Driver Assign records cannot be activated."),
+			_("Released or cancelled Fleet Truck Driver Assign records cannot be activated."),
 			title=_("Invalid Status"),
 		)
 
@@ -136,11 +136,11 @@ def activate_truck_driver_assign(assignment_name: str):
 
 	return {
 		"name": doc.name,
-		"message": _("Truck Driver Assign {0} activated.").format(assignment_name),
+		"message": _("Fleet Truck Driver Assign {0} activated.").format(assignment_name),
 	}
 
 
 @frappe.whitelist()
 def release_truck_driver_assign(assignment_name: str):
 	release_assignment(assignment_name, status="Released")
-	return {"message": _("Truck Driver Assign {0} released.").format(assignment_name)}
+	return {"message": _("Fleet Truck Driver Assign {0} released.").format(assignment_name)}

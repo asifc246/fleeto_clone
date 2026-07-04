@@ -45,10 +45,10 @@ class FleetTripExpense(Document):
 	def _sync_from_way_bill(self):
 		if not self.way_bill:
 			return
-		if not frappe.db.exists("Way Bill", self.way_bill):
-			frappe.throw(_("Way Bill {0} not found.").format(self.way_bill))
+		if not frappe.db.exists("Project Waybill", self.way_bill):
+			frappe.throw(_("Project Waybill {0} not found.").format(self.way_bill))
 
-		way_bill = frappe.get_doc("Way Bill", self.way_bill)
+		way_bill = frappe.get_doc("Project Waybill", self.way_bill)
 		self.company = self.company or way_bill.company
 		self.currency = self.currency or frappe.db.get_value("Company", self.company, "default_currency")
 		self.driver = way_bill.driver
@@ -123,11 +123,11 @@ class FleetTripExpense(Document):
 	def _validate_journal_entry_exists_for_submit(self):
 		way_bill_name = (self.way_bill or "").strip()
 		if not way_bill_name:
-			frappe.throw(_("Way Bill is required before submitting Trip Expense."))
+			frappe.throw(_("Project Waybill is required before submitting Trip Expense."))
 
-		way_bill_docstatus = int(frappe.db.get_value("Way Bill", way_bill_name, "docstatus") or 0)
+		way_bill_docstatus = int(frappe.db.get_value("Project Waybill", way_bill_name, "docstatus") or 0)
 		if way_bill_docstatus != 1:
-			frappe.throw(_("Trip Expense cannot be submitted unless linked Way Bill is submitted."))
+			frappe.throw(_("Trip Expense cannot be submitted unless linked Project Waybill is submitted."))
 
 		journal_entry_name = (self.journal_entry or "").strip()
 		if not journal_entry_name:

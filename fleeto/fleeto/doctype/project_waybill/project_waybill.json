@@ -1,7 +1,7 @@
 {
  "actions": [],
  "allow_rename": 1,
- "autoname": "WB-.YYYY.-.#####",
+ "autoname": "PWB-.YYYY.-.#####",
  "creation": "2026-06-12 19:30:33.335317",
  "doctype": "DocType",
  "engine": "InnoDB",
@@ -67,7 +67,7 @@
    "fieldtype": "Select",
    "hidden": 1,
    "label": "Naming Series",
-   "options": "WB-.YYYY.-.#####"
+   "options": "PWB-.YYYY.-.#####\nWB-.YYYY.-.#####"
   },
   {
    "fieldname": "customer",
@@ -108,8 +108,8 @@
   {
    "fieldname": "truck_driver_assign",
    "fieldtype": "Link",
-   "label": "Truck Driver Assign",
-   "options": "Truck Driver Assign",
+   "label": "Fleet Truck Driver Assign",
+   "options": "Fleet Truck Driver Assign",
    "read_only": 1
   },
   {
@@ -239,7 +239,7 @@
    "fieldtype": "Link",
    "label": "Amended From",
    "no_copy": 1,
-   "options": "Way Bill",
+   "options": "Project Waybill",
    "print_hide": 1,
    "read_only": 1,
    "search_index": 1
@@ -345,7 +345,7 @@
  "modified": "2026-07-04 01:31:19.164984",
  "modified_by": "Administrator",
  "module": "fleeto",
- "name": "Way Bill",
+ "name": "Project Waybill",
  "naming_rule": "By \"Naming Series\" field",
  "owner": "Administrator",
  "permissions": [

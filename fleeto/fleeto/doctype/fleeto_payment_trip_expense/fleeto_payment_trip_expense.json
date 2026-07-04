@@ -23,8 +23,8 @@
    "fieldname": "way_bill",
    "fieldtype": "Link",
    "in_list_view": 1,
-   "label": "Way Bill",
-   "options": "Way Bill",
+   "label": "Project Waybill",
+   "options": "Project Waybill",
    "read_only": 1
   },
   {

@@ -50,7 +50,7 @@ def _get_way_bill_project(way_bill=None, way_bill_name: str | None = None) -> st
 			return project
 
 	if way_bill_name:
-		project = (frappe.db.get_value("Way Bill", way_bill_name, "project") or "").strip()
+		project = (frappe.db.get_value("Project Waybill", way_bill_name, "project") or "").strip()
 		if project:
 			return project
 
@@ -77,7 +77,7 @@ def _resolve_payment_dimensions(way_bill, trip_expenses: list, driver_details: d
 		assignment_name = find_active_assignment_for_way_bill(way_bill) or ""
 
 	if not project and assignment_name:
-		project = (frappe.db.get_value("Truck Driver Assign", assignment_name, "project") or "").strip()
+		project = (frappe.db.get_value("Fleet Truck Driver Assign", assignment_name, "project") or "").strip()
 
 	cost_center = _get_project_cost_center(project) if project else None
 	branch = _get_employee_branch(driver_details.get("party"))
@@ -306,7 +306,7 @@ def cancel_driver_payment_for_trip_expense(trip_expense_name: str):
 
 def ensure_diesel_trip_expense(way_bill):
 	way_bill_name = way_bill.name if hasattr(way_bill, "name") else way_bill
-	way_bill_doc = frappe.get_doc("Way Bill", way_bill_name) if isinstance(way_bill, str) else way_bill
+	way_bill_doc = frappe.get_doc("Project Waybill", way_bill_name) if isinstance(way_bill, str) else way_bill
 	diesel_amount = flt(way_bill_doc.total_diesel_cost)
 
 	if diesel_amount <= 0:
@@ -316,13 +316,15 @@ def ensure_diesel_trip_expense(way_bill):
 	if existing:
 		if int(existing.docstatus or 0) == 0:
 			existing.amount = diesel_amount
-			existing.remarks = existing.remarks or _("Auto-created diesel expense from Way Bill totals.")
+			existing.remarks = existing.remarks or _(
+				"Auto-created diesel expense from Project Waybill totals."
+			)
 			existing.save(ignore_permissions=True)
 		elif flt(existing.amount) != diesel_amount:
 			frappe.throw(
-				_("Posted Diesel Trip Expense {0} amount does not match Way Bill total diesel cost.").format(
-					existing.name
-				),
+				_(
+					"Posted Diesel Trip Expense {0} amount does not match Project Waybill total diesel cost."
+				).format(existing.name),
 				title=_("Diesel Amount Mismatch"),
 			)
 		sync_trip_expense_payment_amounts(existing.name)
@@ -335,7 +337,7 @@ def ensure_diesel_trip_expense(way_bill):
 	trip_expense.posting_date = today()
 	trip_expense.expense_type = DIESEL_EXPENSE_TYPE
 	trip_expense.amount = diesel_amount
-	trip_expense.remarks = _("Auto-created diesel expense from Way Bill totals.")
+	trip_expense.remarks = _("Auto-created diesel expense from Project Waybill totals.")
 	trip_expense.status = "Draft"
 	trip_expense.insert(ignore_permissions=True)
 	sync_trip_expense_payment_amounts(trip_expense.name)
@@ -401,7 +403,7 @@ def get_non_diesel_posted_total(way_bill_name: str, exclude_name: str | None = N
 
 def _get_way_bill_diesel_amount(way_bill) -> float:
 	if isinstance(way_bill, str):
-		way_bill = frappe.get_doc("Way Bill", way_bill)
+		way_bill = frappe.get_doc("Project Waybill", way_bill)
 	diesel_precision = way_bill.meta.get_field("total_diesel_cost").precision or 2
 	return flt(way_bill.total_diesel_cost, diesel_precision)
 
@@ -428,7 +430,7 @@ def is_way_bill_over_trip_amount_limit(way_bill_name: str) -> bool:
 	if not way_bill_name:
 		return False
 
-	cap = flt(frappe.db.get_value("Way Bill", way_bill_name, "total_trip_amount"))
+	cap = flt(frappe.db.get_value("Project Waybill", way_bill_name, "total_trip_amount"))
 	if cap <= 0:
 		return False
 
@@ -440,7 +442,7 @@ def is_way_bill_over_diesel_amount_limit(way_bill_name: str) -> bool:
 	if not way_bill_name:
 		return False
 
-	way_bill = frappe.get_doc("Way Bill", way_bill_name)
+	way_bill = frappe.get_doc("Project Waybill", way_bill_name)
 	cap = _get_way_bill_diesel_amount(way_bill)
 	if cap <= 0:
 		return False
@@ -462,7 +464,7 @@ def _assert_can_pay_over_trip_amount_limit(trip_expenses: list):
 				continue
 			frappe.throw(
 				_(
-					"Only Administrator and Accounts Manager can pay diesel Trip Expenses when the Way Bill diesel cost limit is exceeded."
+					"Only Administrator and Accounts Manager can pay diesel Trip Expenses when the Project Waybill diesel cost limit is exceeded."
 				),
 				frappe.PermissionError,
 				title=_("Diesel Amount Limit Exceeded"),
@@ -477,7 +479,7 @@ def _assert_can_pay_over_trip_amount_limit(trip_expenses: list):
 
 		frappe.throw(
 			_(
-				"Only Administrator and Accounts Manager can pay non-diesel Trip Expenses when the Way Bill trip amount limit is exceeded."
+				"Only Administrator and Accounts Manager can pay non-diesel Trip Expenses when the Project Waybill trip amount limit is exceeded."
 			),
 			frappe.PermissionError,
 			title=_("Trip Amount Limit Exceeded"),
@@ -498,7 +500,7 @@ def validate_trip_expense_cap(way_bill_name: str, amount, expense_type: str, exc
 		return
 
 	frappe.throw(
-		status.get("message") or _("Trip Expense amount exceeds the Way Bill limit."),
+		status.get("message") or _("Trip Expense amount exceeds the Project Waybill limit."),
 		title=status.get("title") or _("Trip Amount Limit Exceeded"),
 	)
 
@@ -561,20 +563,22 @@ def get_trip_expense_cap_status(
 			"blocked": False,
 		}
 
-	if not frappe.db.exists("Way Bill", way_bill_name):
-		frappe.throw(_("Way Bill {0} not found.").format(way_bill_name))
+	if not frappe.db.exists("Project Waybill", way_bill_name):
+		frappe.throw(_("Project Waybill {0} not found.").format(way_bill_name))
 
-	way_bill = frappe.get_doc("Way Bill", way_bill_name)
+	way_bill = frappe.get_doc("Project Waybill", way_bill_name)
 	if is_diesel:
 		cap = _get_way_bill_diesel_amount(way_bill)
 		existing_total = get_diesel_posted_total(way_bill_name, exclude_name)
 		limit_label = _("Total diesel cost")
 		posted_label = _("Already posted (diesel)")
 		title = _("Diesel Amount Limit Exceeded")
-		zero_cap_message = _("Diesel expenses cannot be added because Way Bill total diesel cost is zero.")
-		confirm_intro = _("This diesel expense exceeds the Way Bill total diesel cost limit.")
+		zero_cap_message = _(
+			"Diesel expenses cannot be added because Project Waybill total diesel cost is zero."
+		)
+		confirm_intro = _("This diesel expense exceeds the Project Waybill total diesel cost limit.")
 		blocked_message = _(
-			"Total diesel trip expenses cannot exceed Way Bill total diesel cost ({0}). "
+			"Total diesel trip expenses cannot exceed Project Waybill total diesel cost ({0}). "
 			"Posted total is {1}; this expense of {2} would bring the total to {3}."
 		)
 	else:
@@ -584,11 +588,11 @@ def get_trip_expense_cap_status(
 		posted_label = _("Already posted (non-diesel)")
 		title = _("Trip Amount Limit Exceeded")
 		zero_cap_message = _(
-			"Non-diesel expenses cannot be added because Way Bill total trip amount is zero."
+			"Non-diesel expenses cannot be added because Project Waybill total trip amount is zero."
 		)
-		confirm_intro = _("This non-diesel expense exceeds the Way Bill trip amount limit.")
+		confirm_intro = _("This non-diesel expense exceeds the Project Waybill trip amount limit.")
 		blocked_message = _(
-			"Total non-diesel trip expenses cannot exceed Way Bill total trip amount ({0}). "
+			"Total non-diesel trip expenses cannot exceed Project Waybill total trip amount ({0}). "
 			"Posted total is {1}; this expense of {2} would bring the total to {3}."
 		)
 
@@ -717,14 +721,14 @@ def _validate_trip_expense_payment_batch(trip_expenses: list, way_bills: list):
 
 	for way_bill in way_bills:
 		if int(way_bill.docstatus or 0) != 1:
-			frappe.throw(_("Way Bill {0} must be submitted.").format(way_bill.name))
+			frappe.throw(_("Project Waybill {0} must be submitted.").format(way_bill.name))
 		if (way_bill.driver or "").strip() != driver:
-			frappe.throw(_("All Trip Expenses must belong to Way Bills with the same driver."))
+			frappe.throw(_("All Trip Expenses must belong to Project Waybills with the same driver."))
 		if (way_bill.company or "").strip() != company:
 			frappe.throw(_("All Trip Expenses must belong to the same company."))
 
 	if not driver:
-		frappe.throw(_("Driver is required on the linked Way Bill(s)."))
+		frappe.throw(_("Driver is required on the linked Project Waybill(s)."))
 
 
 def _parse_way_bill_names(way_bill_names) -> list[str]:
@@ -736,7 +740,7 @@ def _parse_way_bill_names(way_bill_names) -> list[str]:
 	if isinstance(way_bill_names, tuple):
 		way_bill_names = list(way_bill_names)
 	if not isinstance(way_bill_names, list):
-		frappe.throw(_("Way Bill list is required."))
+		frappe.throw(_("Project Waybill list is required."))
 
 	names = []
 	for name in way_bill_names:
@@ -748,13 +752,13 @@ def _parse_way_bill_names(way_bill_names) -> list[str]:
 
 def _validate_way_bill_batch(way_bill_names: list[str]) -> list:
 	if not way_bill_names:
-		frappe.throw(_("Select at least one Way Bill."))
+		frappe.throw(_("Select at least one Project Waybill."))
 
 	way_bills = []
 	for name in way_bill_names:
-		if not frappe.db.exists("Way Bill", name):
-			frappe.throw(_("Way Bill {0} not found.").format(name))
-		way_bills.append(frappe.get_doc("Way Bill", name))
+		if not frappe.db.exists("Project Waybill", name):
+			frappe.throw(_("Project Waybill {0} not found.").format(name))
+		way_bills.append(frappe.get_doc("Project Waybill", name))
 
 	driver = (way_bills[0].driver or "").strip()
 	company = (way_bills[0].company or "").strip()
@@ -762,16 +766,16 @@ def _validate_way_bill_batch(way_bill_names: list[str]) -> list:
 
 	for way_bill in way_bills:
 		if int(way_bill.docstatus or 0) != 1:
-			frappe.throw(_("Way Bill {0} must be submitted.").format(way_bill.name))
+			frappe.throw(_("Project Waybill {0} must be submitted.").format(way_bill.name))
 		if (way_bill.driver or "").strip() != driver:
-			frappe.throw(_("All selected Way Bills must have the same driver."))
+			frappe.throw(_("All selected Project Waybills must have the same driver."))
 		if (way_bill.company or "").strip() != company:
-			frappe.throw(_("All selected Way Bills must belong to the same company."))
+			frappe.throw(_("All selected Project Waybills must belong to the same company."))
 		if project and (way_bill.project or "").strip() != project:
-			frappe.throw(_("All selected Way Bills must belong to the same project."))
+			frappe.throw(_("All selected Project Waybills must belong to the same project."))
 
 	if not driver:
-		frappe.throw(_("Driver is required on the selected Way Bill(s)."))
+		frappe.throw(_("Driver is required on the selected Project Waybill(s)."))
 
 	return way_bills
 
@@ -808,7 +812,7 @@ def get_diesel_payment_status(way_bill_name: str):
 	if not way_bill_name:
 		return {}
 
-	way_bill = frappe.get_doc("Way Bill", way_bill_name)
+	way_bill = frappe.get_doc("Project Waybill", way_bill_name)
 	diesel_amount = flt(way_bill.total_diesel_cost)
 	trip_expense = get_diesel_trip_expense(way_bill_name)
 	outstanding = _diesel_outstanding(way_bill, trip_expense)
@@ -1023,7 +1027,7 @@ def get_payable_trip_expenses_for_way_bill(way_bill_name: str):
 	if not way_bill_name:
 		return {"expenses": [], "currency": None}
 
-	company = frappe.db.get_value("Way Bill", way_bill_name, "company")
+	company = frappe.db.get_value("Project Waybill", way_bill_name, "company")
 	currency = frappe.db.get_value("Company", company, "default_currency") if company else None
 	rows = _fetch_payable_trip_expenses_for_way_bill(way_bill_name)
 
@@ -1132,7 +1136,7 @@ def create_trip_expense_payment_entry(trip_expense_payments, posting_date: str |
 			seen_way_bills.add(way_bill_name)
 			way_bill_names.append(way_bill_name)
 
-	way_bills = [frappe.get_doc("Way Bill", name) for name in way_bill_names]
+	way_bills = [frappe.get_doc("Project Waybill", name) for name in way_bill_names]
 	_validate_trip_expense_payment_batch(trip_expense_docs, way_bills)
 	_assert_can_pay_over_trip_amount_limit(trip_expense_docs)
 
@@ -1155,7 +1159,7 @@ def create_driver_payment_entry(way_bill_names, posting_date: str | None = None)
 	trip_expenses = []
 	for way_bill in way_bills:
 		if flt(way_bill.total_diesel_cost) <= 0:
-			frappe.throw(_("Way Bill {0} has no diesel cost to pay.").format(way_bill.name))
+			frappe.throw(_("Project Waybill {0} has no diesel cost to pay.").format(way_bill.name))
 
 		trip_expense = _prepare_diesel_trip_expense_for_payment(way_bill)
 		if trip_expense:
@@ -1163,7 +1167,7 @@ def create_driver_payment_entry(way_bill_names, posting_date: str | None = None)
 
 	if not trip_expenses:
 		frappe.throw(
-			_("Selected Way Bill(s) have no outstanding diesel amount to pay."),
+			_("Selected Project Waybill(s) have no outstanding diesel amount to pay."),
 			title=_("Diesel Already Paid"),
 		)
 

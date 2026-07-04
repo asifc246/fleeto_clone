@@ -59,7 +59,7 @@
  "modified": "2026-06-18 14:36:35.546196",
  "modified_by": "Administrator",
  "module": "fleeto",
- "name": "Route",
+ "name": "Fleet Route",
  "owner": "Administrator",
  "permissions": [],
  "row_format": "Dynamic",
