@@ -20,6 +20,7 @@ frappe.ui.form.on("Way Bill", {
 		setup_trip_expense_actions(frm);
 		set_fleet_queries(frm);
 		setup_way_bill_status_ui(frm);
+		fleeto.way_bill.set_form_indicator(frm);
 		frm.toggle_display("truck_driver_assign", frm.doc.docstatus === 1);
 		render_trip_expenses_html(frm);
 	},
@@ -398,32 +399,152 @@ function prompt_advance_way_bill_status(frm, next_status) {
 	const current_status = (frm.doc.status || "Create").trim();
 	frappe.confirm(
 		__("Change Way Bill status from {0} to {1}?", [current_status, next_status]),
-		() => {
-			if (next_status === "Leave" && flt(frm.doc.total_diesel_cost) > 0) {
-				check_diesel_accrual_before_advance(frm, next_status);
-				return;
-			}
-			advance_way_bill_status(frm, next_status);
-		}
+		() => handle_status_expense_prompts(frm, next_status)
 	);
 }
 
-function check_diesel_accrual_before_advance(frm, next_status) {
+function handle_status_expense_prompts(frm, next_status) {
+	if (next_status === "Leave" && flt(frm.doc.total_diesel_cost) > 0) {
+		prompt_diesel_before_leave(frm, next_status);
+		return;
+	}
+	if (next_status === "Loading" && flt(frm.doc.total_trip_amount) > 0) {
+		prompt_trip_money_before_loading(frm, next_status);
+		return;
+	}
+	advance_way_bill_status(frm, next_status);
+}
+
+function format_way_bill_currency(frm, amount) {
+	return frappe.format(flt(amount), {
+		fieldtype: "Currency",
+		options: frm.doc.currency || frappe.defaults.get_default("currency"),
+	});
+}
+
+function prompt_diesel_before_leave(frm, next_status) {
 	frappe.call({
 		method: "fleeto.api.driver_payment.get_diesel_payment_status",
 		args: { way_bill_name: frm.doc.name },
 		callback(r) {
 			const status = r.message || {};
-			if (status.can_leave) {
+			if (status.trip_expense_posted) {
 				advance_way_bill_status(frm, next_status);
 				return;
 			}
-			frappe.msgprint({
-				title: __("Diesel Accrual Required"),
-				message:
-					status.message || __("Diesel expense accrual must be posted before leaving."),
-				indicator: "red",
+
+			const diesel_amount = flt(frm.doc.total_diesel_cost);
+			frappe.confirm(
+				__(
+					"Create Diesel Trip Expense for {0}? Choose No to continue without creating one.",
+					[format_way_bill_currency(frm, diesel_amount)]
+				),
+				() => {
+					fleeto.trip_expense_cap.check_and_confirm(
+						{
+							way_bill_name: frm.doc.name,
+							amount: diesel_amount,
+							expense_type: "Diesel",
+						},
+						() =>
+							create_trip_expense_then_advance(frm, next_status, {
+								amount: diesel_amount,
+								expense_type: "Diesel",
+								remarks: __("Diesel expense on leave"),
+							})
+					);
+				},
+				() => advance_way_bill_status(frm, next_status)
+			);
+		},
+	});
+}
+
+function prompt_trip_money_before_loading(frm, next_status) {
+	frappe.call({
+		method: "fleeto.api.trip_expense.get_trip_money_expense_status",
+		args: { way_bill_name: frm.doc.name },
+		callback(r) {
+			const status = r.message || {};
+			if (status.trip_expense_posted) {
+				advance_way_bill_status(frm, next_status);
+				return;
+			}
+
+			const suggested_amount = flt(status.suggested_amount || frm.doc.total_trip_amount);
+			const dialog = new frappe.ui.Dialog({
+				title: __("Create Trip Money"),
+				fields: [
+					{
+						fieldname: "amount",
+						label: __("Amount"),
+						fieldtype: "Currency",
+						reqd: 1,
+						default: suggested_amount,
+						description: __("Suggested trip amount: {0}", [
+							format_way_bill_currency(frm, suggested_amount),
+						]),
+					},
+					{
+						fieldname: "remarks",
+						label: __("Remarks"),
+						fieldtype: "Small Text",
+					},
+				],
+				primary_action_label: __("Create & Continue"),
+				primary_action(values) {
+					const amount = flt(values.amount);
+					if (amount <= 0) {
+						frappe.msgprint(__("Amount must be greater than zero."));
+						return;
+					}
+
+					fleeto.trip_expense_cap.check_and_confirm(
+						{
+							way_bill_name: frm.doc.name,
+							amount,
+							expense_type: "Trip Money",
+						},
+						() => {
+							dialog.hide();
+							create_trip_expense_then_advance(frm, next_status, {
+								amount,
+								expense_type: "Trip Money",
+								remarks: values.remarks,
+							});
+						}
+					);
+				},
 			});
+			dialog.set_secondary_action_label(__("Skip"));
+			dialog.set_secondary_action(() => {
+				dialog.hide();
+				advance_way_bill_status(frm, next_status);
+			});
+			dialog.show();
+		},
+	});
+}
+
+function create_trip_expense_then_advance(frm, next_status, payload) {
+	frappe.call({
+		method: "fleeto.api.trip_expense.create_trip_expense_from_way_bill",
+		args: {
+			way_bill_name: frm.doc.name,
+			amount: payload.amount,
+			expense_type: payload.expense_type,
+			remarks: payload.remarks,
+		},
+		freeze: true,
+		callback(res) {
+			if (res.message?.name) {
+				frappe.show_alert({
+					message:
+						res.message.message || __("Trip Expense {0} created.", [res.message.name]),
+					indicator: "green",
+				});
+			}
+			advance_way_bill_status(frm, next_status);
 		},
 	});
 }

@@ -284,6 +284,40 @@ def _get_cost_center_for_way_bill(way_bill) -> str | None:
 
 
 DIESEL_EXPENSE_TYPE = "Diesel"
+TRIP_MONEY_EXPENSE_TYPE = "Trip Money"
+
+
+def _get_way_bill_trip_expense_name(way_bill_name: str, expense_type: str) -> str | None:
+	return frappe.db.get_value(
+		"Fleet Trip Expense",
+		{
+			"way_bill": way_bill_name,
+			"expense_type": expense_type,
+			"docstatus": ["<", 2],
+			"status": ["!=", "Cancelled"],
+		},
+		"name",
+		order_by="creation desc",
+	)
+
+
+@frappe.whitelist()
+def get_trip_money_expense_status(way_bill_name: str):
+	way_bill_name = (way_bill_name or "").strip()
+	if not way_bill_name:
+		return {}
+
+	way_bill = _get_way_bill_or_throw(way_bill_name)
+	expense_name = _get_way_bill_trip_expense_name(way_bill_name, TRIP_MONEY_EXPENSE_TYPE)
+	posted = bool(
+		expense_name and int(frappe.db.get_value("Fleet Trip Expense", expense_name, "docstatus") or 0) == 1
+	)
+	return {
+		"way_bill": way_bill_name,
+		"trip_expense": expense_name,
+		"trip_expense_posted": posted,
+		"suggested_amount": flt(way_bill.total_trip_amount),
+	}
 
 
 def _is_diesel_expense(expense_type: str) -> bool:

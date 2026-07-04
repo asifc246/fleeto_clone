@@ -6,7 +6,6 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt
 
-from fleeto.api.driver_payment import auto_create_diesel_trip_expense_on_submit, validate_way_bill_leave
 from fleeto.api.trip_expense import round_company_currency_amount
 from fleeto.api.truck_driver_assign import (
 	assert_allocation_available,
@@ -25,7 +24,6 @@ class WayBill(Document):
 			self.truck_driver_assign = None
 		self._validate_truck_driver_assign()
 		validate_way_bill_status_transition(self)
-		validate_way_bill_leave(self)
 
 	def on_submit(self):
 		assert_allocation_available(self.vehicle, self.driver, exclude_way_bill=self.name)
@@ -48,7 +46,6 @@ class WayBill(Document):
 
 		self._validate_truck_driver_assign()
 		sync_trip_allocation_for_way_bill(self)
-		auto_create_diesel_trip_expense_on_submit(self)
 
 	def on_update(self):
 		if getattr(self, "_action", None) == "submit":

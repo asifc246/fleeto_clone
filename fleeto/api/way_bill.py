@@ -100,10 +100,14 @@ def advance_way_bill_status(way_bill_name: str, new_status: str | None = None):
 
 	current_status = _normalize_way_bill_status(way_bill.status)
 	expected_next = get_next_way_bill_status(current_status)
-	requested_status = _normalize_way_bill_status(new_status)
 
 	if not expected_next:
 		frappe.throw(_("Way Bill status cannot be advanced from {0}.").format(current_status))
+
+	if new_status is None or not (new_status or "").strip():
+		requested_status = expected_next
+	else:
+		requested_status = _normalize_way_bill_status(new_status)
 
 	if requested_status != expected_next:
 		frappe.throw(_("Next status must be {0}.").format(expected_next))

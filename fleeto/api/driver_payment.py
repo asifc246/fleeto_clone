@@ -17,6 +17,7 @@ from fleeto.api.trip_expense import (
 from fleeto.api.truck_driver_assign import find_active_assignment_for_way_bill
 
 DIESEL_EXPENSE_TYPE = "Diesel"
+FLEET_TRIP_EXPENSE_DOCTYPE = "Fleet Trip Expense"
 BYPASS_TRIP_AMOUNT_LIMIT_ROLES = frozenset({"Administrator", "Accounts Manager"})
 
 
@@ -177,7 +178,7 @@ def _get_employee_branch(employee: str | None) -> str | None:
 
 def get_diesel_trip_expense_name(way_bill_name: str) -> str | None:
 	return frappe.db.get_value(
-		"Trip Expense",
+		FLEET_TRIP_EXPENSE_DOCTYPE,
 		{
 			"way_bill": way_bill_name,
 			"expense_type": DIESEL_EXPENSE_TYPE,
@@ -193,13 +194,17 @@ def get_diesel_trip_expense(way_bill_name: str):
 	expense_name = get_diesel_trip_expense_name(way_bill_name)
 	if not expense_name:
 		return None
-	return frappe.get_doc("Trip Expense", expense_name)
+	return frappe.get_doc(FLEET_TRIP_EXPENSE_DOCTYPE, expense_name)
 
 
 def sync_trip_expense_payment_amounts(
-	trip_expense_name: str, payment_entry: str | None = None, paid_amount: float | None = None
+	trip_expense_name: str,
+	payment_entry: str | None = None,
+	paid_amount: float | None = None,
+	*,
+	sync_payment_entry: bool = False,
 ):
-	trip_expense = frappe.get_doc("Trip Expense", trip_expense_name)
+	trip_expense = frappe.get_doc(FLEET_TRIP_EXPENSE_DOCTYPE, trip_expense_name)
 	amount = flt(trip_expense.amount)
 	paid_amount = flt(paid_amount) if paid_amount is not None else flt(trip_expense.paid_amount)
 	outstanding_amount = max(amount - paid_amount, 0)
@@ -216,12 +221,36 @@ def sync_trip_expense_payment_amounts(
 		"outstanding_amount": outstanding_amount,
 		"payment_status": payment_status,
 	}
-	if payment_entry:
+	if sync_payment_entry:
+		updates["payment_entry"] = payment_entry or None
+	elif payment_entry:
 		updates["payment_entry"] = payment_entry
 	elif paid_amount <= 0:
 		updates["payment_entry"] = None
 
 	trip_expense.db_set(updates, update_modified=False)
+
+
+def _get_latest_submitted_payment_entry_for_trip_expense(
+	trip_expense_name: str, exclude: str | None = None
+) -> str | None:
+	trip_expense_name = (trip_expense_name or "").strip()
+	if not trip_expense_name:
+		return None
+
+	exclude = (exclude or "").strip()
+	for row in frappe.get_all(
+		"Fleeto Payment Trip Expense",
+		filters={"trip_expense": trip_expense_name, "parenttype": "Payment Entry"},
+		fields=["parent"],
+		order_by="creation desc",
+	):
+		payment_entry_name = (row.parent or "").strip()
+		if not payment_entry_name or payment_entry_name == exclude:
+			continue
+		if int(frappe.db.get_value("Payment Entry", payment_entry_name, "docstatus") or 0) == 1:
+			return payment_entry_name
+	return None
 
 
 @frappe.whitelist()
@@ -230,16 +259,11 @@ def get_payment_entry_for_trip_expense(trip_expense_name: str) -> str | None:
 	if not trip_expense_name:
 		return None
 
-	payment_entry = frappe.db.get_value("Trip Expense", trip_expense_name, "payment_entry")
-	if payment_entry:
+	payment_entry = frappe.db.get_value(FLEET_TRIP_EXPENSE_DOCTYPE, trip_expense_name, "payment_entry")
+	if payment_entry and int(frappe.db.get_value("Payment Entry", payment_entry, "docstatus") or 0) == 1:
 		return payment_entry
 
-	return frappe.db.get_value(
-		"Fleeto Payment Trip Expense",
-		{"trip_expense": trip_expense_name, "parenttype": "Payment Entry"},
-		"parent",
-		order_by="creation desc",
-	)
+	return _get_latest_submitted_payment_entry_for_trip_expense(trip_expense_name)
 
 
 @frappe.whitelist()
@@ -247,10 +271,10 @@ def cancel_driver_payment_for_trip_expense(trip_expense_name: str):
 	trip_expense_name = (trip_expense_name or "").strip()
 	if not trip_expense_name:
 		frappe.throw(_("Trip Expense name is required."))
-	if not frappe.db.exists("Trip Expense", trip_expense_name):
+	if not frappe.db.exists(FLEET_TRIP_EXPENSE_DOCTYPE, trip_expense_name):
 		frappe.throw(_("Trip Expense {0} not found.").format(trip_expense_name))
 
-	trip_expense = frappe.get_doc("Trip Expense", trip_expense_name)
+	trip_expense = frappe.get_doc(FLEET_TRIP_EXPENSE_DOCTYPE, trip_expense_name)
 	if not trip_expense.has_permission("write"):
 		frappe.throw(_("You do not have permission to update this Trip Expense."))
 
@@ -304,7 +328,7 @@ def ensure_diesel_trip_expense(way_bill):
 		sync_trip_expense_payment_amounts(existing.name)
 		return existing
 
-	trip_expense = frappe.new_doc("Trip Expense")
+	trip_expense = frappe.new_doc(FLEET_TRIP_EXPENSE_DOCTYPE)
 	trip_expense.way_bill = way_bill_doc.name
 	trip_expense.company = way_bill_doc.company
 	trip_expense.currency = frappe.db.get_value("Company", way_bill_doc.company, "default_currency")
@@ -315,18 +339,6 @@ def ensure_diesel_trip_expense(way_bill):
 	trip_expense.status = "Draft"
 	trip_expense.insert(ignore_permissions=True)
 	sync_trip_expense_payment_amounts(trip_expense.name)
-	return trip_expense
-
-
-def auto_create_diesel_trip_expense_on_submit(way_bill):
-	"""Create and post a Diesel Trip Expense from Way Bill total_diesel_cost on submit."""
-	trip_expense = ensure_diesel_trip_expense(way_bill)
-	if not trip_expense:
-		return None
-
-	if int(trip_expense.docstatus or 0) == 0:
-		return post_trip_expense(trip_expense.name)
-
 	return trip_expense
 
 
@@ -365,7 +377,7 @@ def get_non_diesel_posted_total(way_bill_name: str, exclude_name: str | None = N
 		total = frappe.db.sql(
 			"""
 			SELECT COALESCE(SUM(amount), 0)
-			FROM `tabTrip Expense`
+			FROM `tabFleet Trip Expense`
 			WHERE way_bill = %s
 				AND expense_type != %s
 				AND docstatus = 1
@@ -377,7 +389,7 @@ def get_non_diesel_posted_total(way_bill_name: str, exclude_name: str | None = N
 		total = frappe.db.sql(
 			"""
 			SELECT COALESCE(SUM(amount), 0)
-			FROM `tabTrip Expense`
+			FROM `tabFleet Trip Expense`
 			WHERE way_bill = %s
 				AND expense_type != %s
 				AND docstatus = 1
@@ -402,7 +414,9 @@ def get_diesel_posted_total(way_bill_name: str, exclude_name: str | None = None)
 	}
 	if exclude_name:
 		filters["name"] = ["!=", exclude_name]
-	return flt(sum(flt(row) for row in frappe.get_all("Trip Expense", filters=filters, pluck="amount")))
+	return flt(
+		sum(flt(row) for row in frappe.get_all(FLEET_TRIP_EXPENSE_DOCTYPE, filters=filters, pluck="amount"))
+	)
 
 
 def _is_diesel_expense(expense_type: str | None) -> bool:
@@ -844,26 +858,6 @@ def get_diesel_payment_status(way_bill_name: str):
 	return status
 
 
-def validate_way_bill_leave(way_bill):
-	if (way_bill.status or "").strip() != "Leave":
-		return
-
-	previous = way_bill.get_doc_before_save()
-	if previous and (previous.status or "").strip() == "Leave":
-		return
-
-	if int(way_bill.docstatus or 0) != 1:
-		return
-
-	if flt(way_bill.total_diesel_cost) <= 0:
-		return
-
-	ensure_diesel_trip_expense(way_bill)
-	status = get_diesel_payment_status(way_bill.name)
-	if not status.get("can_leave"):
-		frappe.throw(status.get("message") or _("Diesel expense accrual must be posted before leaving."))
-
-
 def _build_payment_entry(
 	trip_expenses: list,
 	way_bills: list,
@@ -957,13 +951,13 @@ def _apply_payment_to_trip_expenses(payment_entry_name: str):
 			if reference.reference_doctype != "Journal Entry" or not reference.reference_name:
 				continue
 			trip_expense_name = frappe.db.get_value(
-				"Trip Expense",
+				FLEET_TRIP_EXPENSE_DOCTYPE,
 				{"journal_entry": reference.reference_name, "docstatus": 1},
 				"name",
 			)
 			if not trip_expense_name:
 				continue
-			trip_expense = frappe.get_doc("Trip Expense", trip_expense_name)
+			trip_expense = frappe.get_doc(FLEET_TRIP_EXPENSE_DOCTYPE, trip_expense_name)
 			new_paid = flt(trip_expense.paid_amount) + flt(reference.allocated_amount)
 			sync_trip_expense_payment_amounts(trip_expense.name, payment_entry.name, paid_amount=new_paid)
 		return
@@ -971,7 +965,7 @@ def _apply_payment_to_trip_expenses(payment_entry_name: str):
 	for row in payment_entry.custom_fleeto_trip_expenses:
 		if not row.trip_expense:
 			continue
-		trip_expense = frappe.get_doc("Trip Expense", row.trip_expense)
+		trip_expense = frappe.get_doc(FLEET_TRIP_EXPENSE_DOCTYPE, row.trip_expense)
 		new_paid = flt(trip_expense.paid_amount) + flt(row.allocated_amount)
 		sync_trip_expense_payment_amounts(trip_expense.name, payment_entry.name, paid_amount=new_paid)
 
@@ -987,7 +981,7 @@ def _reverse_payment_from_trip_expenses(payment_entry_name: str):
 			if reference.reference_doctype != "Journal Entry" or not reference.reference_name:
 				continue
 			trip_expense_name = frappe.db.get_value(
-				"Trip Expense",
+				FLEET_TRIP_EXPENSE_DOCTYPE,
 				{"journal_entry": reference.reference_name, "docstatus": ["!=", 2]},
 				"name",
 			)
@@ -1001,9 +995,18 @@ def _reverse_payment_from_trip_expenses(payment_entry_name: str):
 	for row in rows:
 		if not row.trip_expense:
 			continue
-		trip_expense = frappe.get_doc("Trip Expense", row.trip_expense)
+		trip_expense = frappe.get_doc(FLEET_TRIP_EXPENSE_DOCTYPE, row.trip_expense)
 		new_paid = max(flt(trip_expense.paid_amount) - flt(row.allocated_amount), 0)
-		sync_trip_expense_payment_amounts(trip_expense.name, None, paid_amount=new_paid)
+		remaining_payment_entry = _get_latest_submitted_payment_entry_for_trip_expense(
+			row.trip_expense,
+			exclude=payment_entry_name,
+		)
+		sync_trip_expense_payment_amounts(
+			trip_expense.name,
+			remaining_payment_entry,
+			paid_amount=new_paid,
+			sync_payment_entry=True,
+		)
 
 
 def on_payment_entry_submit(doc, method=None):
@@ -1055,7 +1058,7 @@ def _fetch_payable_trip_expenses_for_way_bill(way_bill_name: str) -> list:
 		return []
 
 	expenses = frappe.get_all(
-		"Trip Expense",
+		FLEET_TRIP_EXPENSE_DOCTYPE,
 		filters={
 			"way_bill": way_bill_name,
 			"docstatus": 1,
@@ -1101,10 +1104,10 @@ def create_trip_expense_payment_entry(trip_expense_payments, posting_date: str |
 
 	for row in payments:
 		trip_expense_name = row["trip_expense"]
-		if not frappe.db.exists("Trip Expense", trip_expense_name):
+		if not frappe.db.exists(FLEET_TRIP_EXPENSE_DOCTYPE, trip_expense_name):
 			frappe.throw(_("Trip Expense {0} not found.").format(trip_expense_name))
 
-		trip_expense = frappe.get_doc("Trip Expense", trip_expense_name)
+		trip_expense = frappe.get_doc(FLEET_TRIP_EXPENSE_DOCTYPE, trip_expense_name)
 		if not trip_expense.has_permission("read"):
 			frappe.throw(
 				_("You do not have permission to access Trip Expense {0}.").format(trip_expense_name)
