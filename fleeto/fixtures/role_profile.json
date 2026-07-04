@@ -1,0 +1,28 @@
+[
+ {
+  "doctype": "Role Profile",
+  "name": "Fleet Operations",
+  "role_profile": "Fleet Operations",
+  "roles": [
+   {
+    "doctype": "Has Role",
+    "parentfield": "roles",
+    "parenttype": "Role Profile",
+    "role": "Fleet User"
+   }
+  ]
+ },
+ {
+  "doctype": "Role Profile",
+  "name": "Fleet Administration",
+  "role_profile": "Fleet Administration",
+  "roles": [
+   {
+    "doctype": "Has Role",
+    "parentfield": "roles",
+    "parenttype": "Role Profile",
+    "role": "Fleet Manager"
+   }
+  ]
+ }
+]

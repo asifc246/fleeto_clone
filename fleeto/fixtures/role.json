@@ -1,0 +1,16 @@
+[
+ {
+  "desk_access": 1,
+  "disabled": 0,
+  "doctype": "Role",
+  "name": "Fleet User",
+  "role_name": "Fleet User"
+ },
+ {
+  "desk_access": 1,
+  "disabled": 0,
+  "doctype": "Role",
+  "name": "Fleet Manager",
+  "role_name": "Fleet Manager"
+ }
+]

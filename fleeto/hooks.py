@@ -267,4 +267,7 @@ app_include_css = "/assets/fleeto/css/custom_desk.css"
 fixtures = [
 	{"dt": "Custom Field", "filters": [["module", "=", "fleeto"]]},
 	{"dt": "Property Setter", "filters": [["module", "=", "fleeto"]]},
+	{"dt": "Role", "filters": [["name", "in", ["Fleet User", "Fleet Manager"]]]},
+	{"dt": "Role Profile", "filters": [["name", "in", ["Fleet Operations", "Fleet Administration"]]]},
+	{"dt": "Custom DocPerm", "filters": [["role", "in", ["Fleet User", "Fleet Manager"]]]},
 ]
