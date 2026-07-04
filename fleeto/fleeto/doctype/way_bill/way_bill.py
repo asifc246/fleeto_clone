@@ -52,6 +52,9 @@ class WayBill(Document):
 			return
 		self._sync_trip_allocation_if_needed()
 
+	def on_update_after_submit(self):
+		self._sync_trip_allocation_if_needed()
+
 	def on_cancel(self):
 		self.status = "Canceled"
 		self.db_set("status", "Canceled", update_modified=False)

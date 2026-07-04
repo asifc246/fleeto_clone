@@ -266,6 +266,11 @@ def assert_vehicle_and_drivers_available(
 				_("Vehicle {0} is already assigned in {1}.").format(vehicle, active_assignment),
 				title=_("Vehicle Not Available"),
 			)
+	elif not _is_available_for_dispatch("Vehicle", vehicle):
+		frappe.throw(
+			_("Vehicle {0} is on an open trip and cannot be assigned.").format(vehicle),
+			title=_("Vehicle Not Available"),
+		)
 
 	for driver_id in driver_ids:
 		driver_status = frappe.db.get_value("Driver", driver_id, "custom_fleet_availability") or "Available"
@@ -276,6 +281,11 @@ def assert_vehicle_and_drivers_available(
 					_("Driver {0} is already assigned in {1}.").format(driver_id, active_assignment),
 					title=_("Driver Not Available"),
 				)
+		elif not _is_available_for_dispatch("Driver", driver_id):
+			frappe.throw(
+				_("Driver {0} is on an open trip and cannot be assigned.").format(driver_id),
+				title=_("Driver Not Available"),
+			)
 
 
 def _active_assignment_filters(extra: dict | None = None) -> dict:
@@ -351,15 +361,9 @@ def _is_available_for_dispatch(doctype: str, name: str, exclude_way_bill: str | 
 	if not name:
 		return True
 
-	if _get_allocation_status(doctype, name) == "Available":
-		return True
-
-	if exclude_way_bill:
-		if doctype == "Vehicle":
-			return not _vehicle_has_open_trip(name, exclude_way_bill=exclude_way_bill)
-		return not _driver_has_open_trip(name, exclude_way_bill=exclude_way_bill)
-
-	return False
+	if doctype == "Vehicle":
+		return not _vehicle_has_open_trip(name, exclude_way_bill=exclude_way_bill)
+	return not _driver_has_open_trip(name, exclude_way_bill=exclude_way_bill)
 
 
 def assert_allocation_available(vehicle: str, driver: str | None = None, exclude_way_bill: str | None = None):
@@ -520,9 +524,9 @@ def mark_drivers_fleet_available(driver_ids: list[str]):
 				"custom_fleet_availability": "Available",
 				"custom_assigned_vehicle": None,
 				"custom_live_project": None,
-				"custom_allocation_status": "Available",
 			},
 		)
+		sync_trip_allocation(driver=driver_id)
 
 
 def mark_vehicle_fleet_available(vehicle: str):
@@ -537,9 +541,9 @@ def mark_vehicle_fleet_available(vehicle: str):
 		{
 			"custom_fleet_status": "Available",
 			"custom_live_project": None,
-			"custom_allocation_status": "Available",
 		},
 	)
+	sync_trip_allocation(vehicle=vehicle)
 
 
 def mark_fleet_available(vehicle: str, driver_ids: list[str]):
@@ -653,9 +657,10 @@ def release_assignment(assignment_name: str, status: str = "Released"):
 	_assert_no_open_way_bills_for_assignment(assignment_doc)
 
 	driver_ids = get_driver_ids_from_assignment(assignment_doc)
-	mark_fleet_available(assignment_doc.vehicle, driver_ids)
+	vehicle = assignment_doc.vehicle
 	assignment_doc.status = status
 	assignment_doc.db_set("status", status, update_modified=False)
+	mark_fleet_available(vehicle, driver_ids)
 	sync_project_assigned_trucks(assignment_doc)
 
 
