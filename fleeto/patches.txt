@@ -8,3 +8,4 @@ fleeto.patches.rename_fleet_truck_driver_doctypes
 [post_model_sync]
 # Patches added in this section will be executed after doctypes are migrated
 fleeto.patches.rename_way_bill_cancel_status
+fleeto.patches.rename_fleet_roles_to_fleeto

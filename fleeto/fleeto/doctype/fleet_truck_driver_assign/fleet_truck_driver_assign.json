@@ -190,7 +190,7 @@
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Fleet User",
+   "role": "Fleeto User",
    "share": 1,
    "write": 1
   },
@@ -202,7 +202,7 @@
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Fleet Manager",
+   "role": "Fleeto Manager",
    "share": 1,
    "write": 1
   }

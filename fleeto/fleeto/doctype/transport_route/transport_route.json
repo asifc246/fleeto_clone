@@ -83,7 +83,7 @@
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Fleet User",
+   "role": "Fleeto User",
    "write": 1
   },
   {
@@ -95,7 +95,7 @@
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Fleet Manager",
+   "role": "Fleeto Manager",
    "write": 1
   }
  ],

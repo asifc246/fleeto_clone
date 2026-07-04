@@ -94,10 +94,10 @@
  "quick_lists": [],
  "roles": [
   {
-   "role": "Fleet User"
+   "role": "Fleeto User"
   },
   {
-   "role": "Fleet Manager"
+   "role": "Fleeto Manager"
   }
  ],
  "sequence_id": 10.0,

@@ -18,7 +18,7 @@ from fleeto.api.truck_driver_assign import find_active_assignment_for_way_bill
 
 DIESEL_EXPENSE_TYPE = "Diesel"
 FLEET_TRIP_EXPENSE_DOCTYPE = "Fleet Trip Expense"
-BYPASS_TRIP_AMOUNT_LIMIT_ROLES = frozenset({"Administrator", "Accounts Manager", "Fleet Manager"})
+BYPASS_TRIP_AMOUNT_LIMIT_ROLES = frozenset({"Administrator", "Accounts Manager", "Fleeto Manager"})
 
 
 def _normalize_expense_type(value: str) -> str:
@@ -464,7 +464,7 @@ def _assert_can_pay_over_trip_amount_limit(trip_expenses: list):
 				continue
 			frappe.throw(
 				_(
-					"Only Administrator, Accounts Manager, and Fleet Manager can pay diesel Trip Expenses when the Project Waybill diesel cost limit is exceeded."
+					"Only Administrator, Accounts Manager, and Fleeto Manager can pay diesel Trip Expenses when the Project Waybill diesel cost limit is exceeded."
 				),
 				frappe.PermissionError,
 				title=_("Diesel Amount Limit Exceeded"),
@@ -479,7 +479,7 @@ def _assert_can_pay_over_trip_amount_limit(trip_expenses: list):
 
 		frappe.throw(
 			_(
-				"Only Administrator, Accounts Manager, and Fleet Manager can pay non-diesel Trip Expenses when the Project Waybill trip amount limit is exceeded."
+				"Only Administrator, Accounts Manager, and Fleeto Manager can pay non-diesel Trip Expenses when the Project Waybill trip amount limit is exceeded."
 			),
 			frappe.PermissionError,
 			title=_("Trip Amount Limit Exceeded"),
@@ -636,7 +636,7 @@ def get_trip_expense_cap_status(
 			"<b>{3}:</b> {4}<br>"
 			"<b>{5}:</b> {6}<br>"
 			"<b>{7}:</b> {8}<br><br>"
-			"Only Administrator, Accounts Manager, and Fleet Manager can exceed this limit. Continue?"
+			"Only Administrator, Accounts Manager, and Fleeto Manager can exceed this limit. Continue?"
 		).format(
 			confirm_intro,
 			limit_label,

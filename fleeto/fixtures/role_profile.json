@@ -1,27 +1,27 @@
 [
  {
   "doctype": "Role Profile",
-  "name": "Fleet Operations",
-  "role_profile": "Fleet Operations",
+  "name": "Fleeto Operations",
+  "role_profile": "Fleeto Operations",
   "roles": [
    {
     "doctype": "Has Role",
     "parentfield": "roles",
     "parenttype": "Role Profile",
-    "role": "Fleet User"
+    "role": "Fleeto User"
    }
   ]
  },
  {
   "doctype": "Role Profile",
-  "name": "Fleet Administration",
-  "role_profile": "Fleet Administration",
+  "name": "Fleeto Administration",
+  "role_profile": "Fleeto Administration",
   "roles": [
    {
     "doctype": "Has Role",
     "parentfield": "roles",
     "parenttype": "Role Profile",
-    "role": "Fleet Manager"
+    "role": "Fleeto Manager"
    }
   ]
  }
