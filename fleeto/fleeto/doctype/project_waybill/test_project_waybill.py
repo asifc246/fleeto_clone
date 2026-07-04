@@ -1,6 +1,8 @@
 # Copyright (c) 2026, atta and Contributors
 # See license.txt
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
@@ -10,6 +12,12 @@ from fleeto.api.project_waybill import (
 	get_next_way_bill_status,
 	is_terminal_way_bill_status,
 	validate_way_bill_status_transition,
+)
+from fleeto.api.truck_driver_assign import (
+	_get_assigned_driver_ids,
+	_way_bill_has_fleet_scope,
+	get_way_bill_scope_from_customer,
+	get_way_bill_scope_from_project,
 )
 
 
@@ -70,3 +78,34 @@ class TestWayBill(FrappeTestCase):
 
 	def test_legacy_cancel_normalizes_to_canceled(self):
 		self.assertIsNone(get_next_way_bill_status("Cancel"))
+
+	def test_way_bill_fleet_scope_requires_project_and_customer(self):
+		self.assertFalse(_way_bill_has_fleet_scope(project="PROJ-1"))
+		self.assertFalse(_way_bill_has_fleet_scope(customer="CUST-1"))
+		self.assertTrue(_way_bill_has_fleet_scope(project="PROJ-1", customer="CUST-1"))
+
+	def test_get_way_bill_scope_from_project(self):
+		with patch.object(
+			frappe,
+			"get_all",
+			return_value=[frappe._dict(customer="CUST-1", company="Test Company")],
+		):
+			result = get_way_bill_scope_from_project("PROJ-1")
+
+		self.assertEqual(result["customer"], "CUST-1")
+		self.assertEqual(result["company"], "Test Company")
+
+	def test_get_way_bill_scope_from_customer(self):
+		with patch.object(
+			frappe,
+			"get_all",
+			return_value=[frappe._dict(project="PROJ-1", company="Test Company")],
+		):
+			result = get_way_bill_scope_from_customer("CUST-1")
+
+		self.assertEqual(result["project"], "PROJ-1")
+		self.assertEqual(result["company"], "Test Company")
+
+	def test_assigned_drivers_empty_without_project_and_customer(self):
+		self.assertEqual(_get_assigned_driver_ids(project="PROJ-1"), [])
+		self.assertEqual(_get_assigned_driver_ids(customer="CUST-1"), [])

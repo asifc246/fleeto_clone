@@ -12,6 +12,8 @@ from fleeto.api.truck_driver_assign import (
 	assert_allocation_available,
 	find_active_assignment_for_way_bill,
 	get_driver_ids_from_assignment,
+	get_way_bill_scope_from_customer,
+	get_way_bill_scope_from_project,
 	sync_trip_allocation_for_way_bill,
 )
 
@@ -19,6 +21,7 @@ from fleeto.api.truck_driver_assign import (
 class ProjectWaybill(Document):
 	def validate(self):
 		self._set_default_company()
+		self._sync_scope_from_assignment()
 		self._round_trip_totals()
 		if int(self.docstatus or 0) == 0:
 			self.truck_driver_assign = None
@@ -83,6 +86,36 @@ class ProjectWaybill(Document):
 		default_company = frappe.defaults.get_user_default("Company")
 		if default_company:
 			self.company = default_company
+
+	def _sync_scope_from_assignment(self):
+		if self.project:
+			scope = get_way_bill_scope_from_project(self.project, self.company)
+			if not scope:
+				frappe.throw(
+					_("No active Fleet Truck Driver Assignment was found for project {0}.").format(
+						self.project
+					),
+					title=_("No Active Assignment"),
+				)
+			if scope.get("customer"):
+				self.customer = scope["customer"]
+			if scope.get("company"):
+				self.company = scope["company"]
+			return
+
+		if self.customer:
+			scope = get_way_bill_scope_from_customer(self.customer, self.company)
+			if not scope:
+				frappe.throw(
+					_("No active Fleet Truck Driver Assignment was found for customer {0}.").format(
+						self.customer
+					),
+					title=_("No Active Assignment"),
+				)
+			if scope.get("project"):
+				self.project = scope["project"]
+			if scope.get("company"):
+				self.company = scope["company"]
 
 	def _round_trip_totals(self):
 		diesel_precision = self.meta.get_field("total_diesel_cost").precision or 2

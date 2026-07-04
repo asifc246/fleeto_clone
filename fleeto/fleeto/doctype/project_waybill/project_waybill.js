@@ -3,6 +3,12 @@ frappe.ui.form.on("Project Waybill", {
 		if (!frm.doc.company) {
 			frm.set_value("company", frappe.defaults.get_user_default("Company"));
 		}
+		if (frm.doc.project) {
+			sync_customer_from_assignment(frm);
+		} else if (frm.doc.customer) {
+			sync_project_from_assignment(frm);
+		}
+		set_fleet_queries(frm);
 		if (frm.doc.vehicle && !frm.doc.driver) {
 			set_driver_from_vehicle(frm);
 		} else if (frm.doc.driver && !frm.doc.vehicle) {
@@ -52,24 +58,44 @@ frappe.ui.form.on("Project Waybill", {
 	},
 
 	project(frm) {
-		if (frm.doc.vehicle) {
-			set_driver_from_vehicle(frm);
-		} else if (frm.doc.driver) {
-			set_vehicle_from_driver(frm);
-		}
-		set_fleet_queries(frm);
+		sync_customer_from_assignment(frm, () => {
+			if (frm.doc.vehicle) {
+				set_driver_from_vehicle(frm);
+			} else if (frm.doc.driver) {
+				set_vehicle_from_driver(frm);
+			}
+			set_fleet_queries(frm);
+		});
 	},
 
 	customer(frm) {
-		if (frm.doc.vehicle) {
-			set_driver_from_vehicle(frm);
-		} else if (frm.doc.driver) {
-			set_vehicle_from_driver(frm);
+		if (frm._fleeto_syncing_scope) {
+			return;
 		}
-		set_fleet_queries(frm);
+		sync_project_from_assignment(frm, () => {
+			if (frm.doc.vehicle) {
+				set_driver_from_vehicle(frm);
+			} else if (frm.doc.driver) {
+				set_vehicle_from_driver(frm);
+			}
+			set_fleet_queries(frm);
+		});
 	},
 
 	company(frm) {
+		if (frm.doc.project) {
+			sync_customer_from_assignment(frm, () => {
+				set_fleet_queries(frm);
+			});
+			return;
+		}
+		if (frm.doc.customer) {
+			sync_project_from_assignment(frm, () => {
+				set_fleet_queries(frm);
+			});
+			return;
+		}
+		clear_fleet_if_scope_incomplete(frm);
 		if (frm.doc.vehicle) {
 			set_driver_from_vehicle(frm);
 		} else if (frm.doc.driver) {
@@ -592,6 +618,131 @@ function create_trip_expense_from_way_bill(frm, payload) {
 	});
 }
 
+function sync_customer_from_assignment(frm, after_sync) {
+	if (frm._fleeto_syncing_scope) {
+		after_sync && after_sync();
+		return;
+	}
+
+	if (!frm.doc.project) {
+		frm._fleeto_syncing_scope = true;
+		frappe.run_serially([() => frm.set_value("customer", "")]).then(() => {
+			clear_fleet_if_scope_incomplete(frm);
+			frm._fleeto_syncing_scope = false;
+			set_fleet_queries(frm);
+			after_sync && after_sync();
+		});
+		return;
+	}
+
+	frappe.call({
+		method: "fleeto.api.truck_driver_assign.get_way_bill_scope_from_project",
+		args: {
+			project: frm.doc.project,
+			company: frm.doc.company || "",
+		},
+		callback(r) {
+			const details = r.message || {};
+			frm._fleeto_syncing_scope = true;
+
+			frappe
+				.run_serially([
+					() => frm.set_value("customer", details.customer || ""),
+					() =>
+						details.company && details.company !== frm.doc.company
+							? frm.set_value("company", details.company)
+							: Promise.resolve(),
+				])
+				.then(() => {
+					if (!details.customer) {
+						clear_fleet_if_scope_incomplete(frm);
+						frappe.msgprint({
+							title: __("No Active Assignment"),
+							message: __(
+								"No active Fleet Truck Driver Assignment was found for project {0}.",
+								[frm.doc.project]
+							),
+							indicator: "orange",
+						});
+					}
+					frm._fleeto_syncing_scope = false;
+					set_fleet_queries(frm);
+					after_sync && after_sync();
+				});
+		},
+	});
+}
+
+function sync_project_from_assignment(frm, after_sync) {
+	if (frm._fleeto_syncing_scope) {
+		after_sync && after_sync();
+		return;
+	}
+
+	if (!frm.doc.customer) {
+		frm._fleeto_syncing_scope = true;
+		frappe.run_serially([() => frm.set_value("project", "")]).then(() => {
+			clear_fleet_if_scope_incomplete(frm);
+			frm._fleeto_syncing_scope = false;
+			set_fleet_queries(frm);
+			after_sync && after_sync();
+		});
+		return;
+	}
+
+	if (frm.doc.project) {
+		after_sync && after_sync();
+		return;
+	}
+
+	frappe.call({
+		method: "fleeto.api.truck_driver_assign.get_way_bill_scope_from_customer",
+		args: {
+			customer: frm.doc.customer,
+			company: frm.doc.company || "",
+		},
+		callback(r) {
+			const details = r.message || {};
+			frm._fleeto_syncing_scope = true;
+
+			frappe
+				.run_serially([
+					() => frm.set_value("project", details.project || ""),
+					() =>
+						details.company && details.company !== frm.doc.company
+							? frm.set_value("company", details.company)
+							: Promise.resolve(),
+				])
+				.then(() => {
+					if (!details.project) {
+						clear_fleet_if_scope_incomplete(frm);
+						frappe.msgprint({
+							title: __("No Active Assignment"),
+							message: __(
+								"No active Fleet Truck Driver Assignment was found for customer {0}.",
+								[frm.doc.customer]
+							),
+							indicator: "orange",
+						});
+					}
+					frm._fleeto_syncing_scope = false;
+					set_fleet_queries(frm);
+					after_sync && after_sync();
+				});
+		},
+	});
+}
+
+function clear_fleet_if_scope_incomplete(frm) {
+	if (frm.doc.project && frm.doc.customer) {
+		return;
+	}
+	frm._fleeto_syncing_fleet = true;
+	frm.set_value("driver", "");
+	frm.set_value("vehicle", "");
+	frm._fleeto_syncing_fleet = false;
+}
+
 function set_fleet_queries(frm) {
 	if (frm.doc.docstatus === 1) {
 		return;
@@ -630,10 +781,10 @@ function apply_fleet_sync_result(frm, data, source_field) {
 		frm._fleeto_syncing_fleet = false;
 		set_fleet_queries(frm);
 		frappe.msgprint({
-			title: __("Not Assigned to Project"),
+			title: __("Not Assigned"),
 			message:
 				data.scope_message ||
-				__("The selected driver or vehicle is not assigned to this project."),
+				__("The selected driver or vehicle is not assigned to this project and customer."),
 			indicator: "orange",
 		});
 		return;
@@ -653,6 +804,10 @@ function apply_fleet_sync_result(frm, data, source_field) {
 function set_vehicle_from_driver(frm) {
 	if (!frm.doc.driver) {
 		frm.set_value("vehicle", "");
+		set_fleet_queries(frm);
+		return;
+	}
+	if (!frm.doc.project || !frm.doc.customer) {
 		set_fleet_queries(frm);
 		return;
 	}
@@ -686,6 +841,10 @@ function show_dispatch_availability_warning(data) {
 
 function set_driver_from_vehicle(frm) {
 	if (!frm.doc.vehicle) {
+		set_fleet_queries(frm);
+		return;
+	}
+	if (!frm.doc.project || !frm.doc.customer) {
 		set_fleet_queries(frm);
 		return;
 	}

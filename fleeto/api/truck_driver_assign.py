@@ -808,7 +808,7 @@ def _find_active_assignment_for_vehicle_scoped(
 		filters["company"] = company
 	if project:
 		filters["project"] = project
-	elif customer:
+	if customer:
 		filters["customer"] = customer
 
 	return frappe.db.get_value("Fleet Truck Driver Assign", filters, "name")
@@ -825,7 +825,7 @@ def _find_active_assignment_for_driver_scoped(
 		filters["company"] = company
 	if project:
 		filters["project"] = project
-	elif customer:
+	if customer:
 		filters["customer"] = customer
 
 	for assignment_name in frappe.get_all("Fleet Truck Driver Assign", filters=filters, pluck="name"):
@@ -840,6 +840,8 @@ def _find_active_assignment_for_driver_scoped(
 def _get_way_bill_scope_label(project: str | None = None, customer: str | None = None) -> str:
 	project = (project or "").strip()
 	customer = (customer or "").strip()
+	if project and customer:
+		return f"{project} / {customer}"
 	if project:
 		return project
 	if customer:
@@ -848,7 +850,83 @@ def _get_way_bill_scope_label(project: str | None = None, customer: str | None =
 
 
 def _way_bill_has_fleet_scope(project: str | None = None, customer: str | None = None) -> bool:
-	return bool((project or "").strip() or (customer or "").strip())
+	return bool((project or "").strip() and (customer or "").strip())
+
+
+def _way_bill_scope_required_message() -> str:
+	return _("Select Project and Customer before choosing fleet.")
+
+
+@frappe.whitelist()
+def get_way_bill_scope_from_project(project: str | None = None, company: str | None = None):
+	project = (project or "").strip()
+	company = (company or "").strip()
+	if not project:
+		return {}
+
+	filters = _active_assignment_filters({"project": project})
+	if company:
+		filters["company"] = company
+
+	rows = frappe.get_all(
+		"Fleet Truck Driver Assign",
+		filters=filters,
+		fields=["customer", "company"],
+		limit=2,
+	)
+	if not rows:
+		return {}
+
+	customers = {row.customer for row in rows if row.customer}
+	if len(customers) > 1:
+		frappe.throw(
+			_("Multiple active Fleet Truck Driver Assignments for {0} have different customers.").format(
+				project
+			),
+			title=_("Ambiguous Customer"),
+		)
+
+	row = rows[0]
+	return {
+		"customer": row.customer,
+		"company": row.company or company or None,
+	}
+
+
+@frappe.whitelist()
+def get_way_bill_scope_from_customer(customer: str | None = None, company: str | None = None):
+	customer = (customer or "").strip()
+	company = (company or "").strip()
+	if not customer:
+		return {}
+
+	filters = _active_assignment_filters({"customer": customer, "project": ["is", "set"]})
+	if company:
+		filters["company"] = company
+
+	rows = frappe.get_all(
+		"Fleet Truck Driver Assign",
+		filters=filters,
+		fields=["project", "company"],
+		limit=10,
+	)
+	if not rows:
+		return {}
+
+	projects = {row.project for row in rows if row.project}
+	if len(projects) > 1:
+		frappe.throw(
+			_("Multiple active Fleet Truck Driver Assignments for {0} have different projects.").format(
+				customer
+			),
+			title=_("Ambiguous Project"),
+		)
+
+	row = next(row for row in rows if row.project)
+	return {
+		"project": row.project,
+		"company": row.company or company or None,
+	}
 
 
 def _is_driver_valid_for_way_bill_scope(
@@ -858,8 +936,10 @@ def _is_driver_valid_for_way_bill_scope(
 	company: str | None = None,
 ) -> tuple[bool, str]:
 	driver = (driver or "").strip()
-	if not driver or not _way_bill_has_fleet_scope(project, customer):
+	if not driver:
 		return True, ""
+	if not _way_bill_has_fleet_scope(project, customer):
+		return False, _way_bill_scope_required_message()
 
 	assigned_drivers = _get_assigned_driver_ids(project, customer, company)
 	if driver in assigned_drivers:
@@ -879,8 +959,10 @@ def _is_vehicle_valid_for_way_bill_scope(
 	company: str | None = None,
 ) -> tuple[bool, str]:
 	vehicle = (vehicle or "").strip()
-	if not vehicle or not _way_bill_has_fleet_scope(project, customer):
+	if not vehicle:
 		return True, ""
+	if not _way_bill_has_fleet_scope(project, customer):
+		return False, _way_bill_scope_required_message()
 
 	assigned_vehicles = _get_assigned_vehicle_names(project, customer, company)
 	if vehicle in assigned_vehicles:
@@ -965,22 +1047,13 @@ def get_fleet_details_for_driver(
 			scope_message=_("Driver {0} has no active assignment for {1}.").format(driver_label, scope_label),
 		)
 
-	if not scoped:
-		assignment_name = _get_active_assignment_for_driver(driver)
-		if assignment_name:
-			details = _get_fleet_details_from_assignment(assignment_name)
-			details["belongs_to_scope"] = True
-			return _enrich_fleet_details_with_dispatch_status(
-				details,
-				exclude_way_bill=way_bill_name,
-			)
-
-	vehicle = frappe.db.get_value("Driver", driver, "custom_assigned_vehicle")
-	vehicle = (vehicle or "").strip()
-	details = {"vehicle": vehicle, "driver": driver, "belongs_to_scope": True}
-	return _enrich_fleet_details_with_dispatch_status(
-		details,
-		exclude_way_bill=way_bill_name,
+	return _fleet_scope_rejection(
+		project=project,
+		customer=customer,
+		company=company,
+		way_bill_name=way_bill_name,
+		driver=driver,
+		scope_message=_way_bill_scope_required_message(),
 	)
 
 
@@ -1033,34 +1106,27 @@ def get_fleet_details_for_vehicle(
 			scope_message=_("Vehicle {0} has no active assignment for {1}.").format(vehicle, scope_label),
 		)
 
-	if not scoped:
-		assignment_name = _get_active_assignment_for_vehicle(vehicle)
-		if assignment_name:
-			details = _get_fleet_details_from_assignment(assignment_name)
-			details["belongs_to_scope"] = True
-			return _enrich_fleet_details_with_dispatch_status(
-				details,
-				exclude_way_bill=way_bill_name,
-			)
-
-	return _enrich_fleet_details_with_dispatch_status(
-		{"vehicle": vehicle, "belongs_to_scope": True},
-		exclude_way_bill=way_bill_name,
+	return _fleet_scope_rejection(
+		project=project,
+		customer=customer,
+		company=company,
+		way_bill_name=way_bill_name,
+		vehicle=vehicle,
+		scope_message=_way_bill_scope_required_message(),
 	)
 
 
 def _get_active_assignment_names(
 	project: str | None = None, customer: str | None = None, company: str | None = None
 ) -> list[str]:
-	filters = _active_assignment_filters()
+	project = (project or "").strip()
+	customer = (customer or "").strip()
+	if not project or not customer:
+		return []
+
+	filters = _active_assignment_filters({"project": project, "customer": customer})
 	if company:
 		filters["company"] = company
-	if project:
-		filters["project"] = project
-	elif customer:
-		filters["customer"] = customer
-	else:
-		return []
 
 	return frappe.get_all("Fleet Truck Driver Assign", filters=filters, pluck="name")
 
@@ -1083,15 +1149,14 @@ def _get_assigned_driver_ids(
 def _get_assigned_vehicle_names(
 	project: str | None = None, customer: str | None = None, company: str | None = None
 ) -> list[str]:
-	filters = _active_assignment_filters()
+	project = (project or "").strip()
+	customer = (customer or "").strip()
+	if not project or not customer:
+		return []
+
+	filters = _active_assignment_filters({"project": project, "customer": customer})
 	if company:
 		filters["company"] = company
-	if project:
-		filters["project"] = project
-	elif customer:
-		filters["customer"] = customer
-	else:
-		return []
 
 	return frappe.get_all("Fleet Truck Driver Assign", filters=filters, pluck="vehicle", distinct=True)
 
