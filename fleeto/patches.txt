@@ -10,3 +10,4 @@ fleeto.patches.rename_fleet_truck_driver_doctypes
 fleeto.patches.rename_way_bill_cancel_status
 fleeto.patches.rename_fleet_roles_to_fleeto
 fleeto.patches.fix_project_fleet_route_child_field
+fleeto.patches.remove_project_route_child_fields
