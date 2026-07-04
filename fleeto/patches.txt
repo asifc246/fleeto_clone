@@ -9,3 +9,4 @@ fleeto.patches.rename_fleet_truck_driver_doctypes
 # Patches added in this section will be executed after doctypes are migrated
 fleeto.patches.rename_way_bill_cancel_status
 fleeto.patches.rename_fleet_roles_to_fleeto
+fleeto.patches.fix_project_fleet_route_child_field

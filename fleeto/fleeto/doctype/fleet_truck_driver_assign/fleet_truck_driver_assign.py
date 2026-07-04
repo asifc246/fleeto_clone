@@ -39,7 +39,15 @@ class FleetTruckDriverAssign(Document):
 		if not frappe.db.exists("Project", self.project):
 			frappe.throw(_("Project {0} not found.").format(self.project))
 
-		project = frappe.get_doc("Project", self.project)
+		project = frappe.db.get_value(
+			"Project",
+			self.project,
+			["customer", "company"],
+			as_dict=True,
+		)
+		if not project:
+			return
+
 		self.customer = self.customer or project.customer
 		if not self.customer_name and project.customer:
 			self.customer_name = frappe.db.get_value("Customer", project.customer, "customer_name")
