@@ -1,10 +1,17 @@
 import frappe
 from frappe import _
+from frappe.utils import now_datetime
 
 WAY_BILL_STATUS_ORDER = ("Create", "Loading", "Leave", "Arrive", "Delivered")
 WAY_BILL_CANCELED_STATUS = "Canceled"
 WAY_BILL_TERMINAL_STATUSES = frozenset({"Delivered", WAY_BILL_CANCELED_STATUS, "Completed"})
 LEGACY_CANCELED_STATUS = "Cancel"
+WAY_BILL_STATUS_TIMESTAMP_FIELDS = {
+	"Loading": "loading_arrival_time",
+	"Leave": "loading_departure_time",
+	"Arrive": "delivery_arrival_time",
+	"Delivered": "delivery_departure_time",
+}
 
 
 def _normalize_way_bill_status(status: str | None) -> str:
@@ -87,6 +94,52 @@ def validate_way_bill_status_transition(way_bill) -> None:
 		frappe.throw(message, title=_("Invalid Status Transition"))
 
 
+def apply_way_bill_status_timestamps(way_bill, previous_status: str | None = None) -> None:
+	if int(getattr(way_bill, "docstatus", 0) or 0) != 1:
+		return
+	if way_bill.is_new():
+		return
+
+	if previous_status is None:
+		previous = way_bill.get_doc_before_save()
+		if not previous:
+			return
+		previous_status = previous.status
+
+	previous_status = _normalize_way_bill_status(previous_status)
+	new_status = _normalize_way_bill_status(way_bill.status)
+	if previous_status == new_status:
+		return
+
+	fieldname = WAY_BILL_STATUS_TIMESTAMP_FIELDS.get(new_status)
+	if not fieldname or getattr(way_bill, fieldname, None):
+		return
+
+	way_bill.set(fieldname, now_datetime())
+	_update_way_bill_duration_kpis(way_bill)
+
+
+def _update_way_bill_duration_kpis(way_bill) -> None:
+	from frappe.utils import time_diff_in_hours
+
+	if way_bill.loading_arrival_time and way_bill.loading_departure_time:
+		way_bill.actual_loading_duration = time_diff_in_hours(
+			way_bill.loading_departure_time,
+			way_bill.loading_arrival_time,
+		)
+
+	if way_bill.delivery_arrival_time and way_bill.delivery_departure_time:
+		way_bill.actual_delivery_duration = time_diff_in_hours(
+			way_bill.delivery_departure_time,
+			way_bill.delivery_arrival_time,
+		)
+
+	if way_bill.actual_loading_duration or way_bill.actual_delivery_duration:
+		loading_hours = way_bill.actual_loading_duration or 0
+		delivery_hours = way_bill.actual_delivery_duration or 0
+		way_bill.total_billable_hours = loading_hours + delivery_hours
+
+
 @frappe.whitelist()
 def advance_way_bill_status(way_bill_name: str, new_status: str | None = None):
 	if not way_bill_name:
@@ -113,6 +166,7 @@ def advance_way_bill_status(way_bill_name: str, new_status: str | None = None):
 		frappe.throw(_("Next status must be {0}.").format(expected_next))
 
 	way_bill.status = requested_status
+	apply_way_bill_status_timestamps(way_bill, previous_status=current_status)
 	way_bill.save()
 
 	return {

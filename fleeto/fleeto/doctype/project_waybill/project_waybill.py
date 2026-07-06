@@ -6,7 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt
 
-from fleeto.api.project_waybill import validate_way_bill_status_transition
+from fleeto.api.project_waybill import apply_way_bill_status_timestamps, validate_way_bill_status_transition
 from fleeto.api.trip_expense import round_company_currency_amount
 from fleeto.api.truck_driver_assign import (
 	assert_allocation_available,
@@ -27,6 +27,11 @@ class ProjectWaybill(Document):
 			self.truck_driver_assign = None
 		self._validate_truck_driver_assign()
 		validate_way_bill_status_transition(self)
+		apply_way_bill_status_timestamps(self)
+
+	def before_update_after_submit(self):
+		validate_way_bill_status_transition(self)
+		apply_way_bill_status_timestamps(self)
 
 	def on_submit(self):
 		assert_allocation_available(self.vehicle, self.driver, exclude_way_bill=self.name)

@@ -169,25 +169,29 @@
    "allow_on_submit": 1,
    "fieldname": "loading_arrival_time",
    "fieldtype": "Datetime",
-   "label": "Loading Arrival Time"
+   "label": "Loading Arrival Time",
+   "no_copy": 1
   },
   {
    "allow_on_submit": 1,
    "fieldname": "loading_departure_time",
    "fieldtype": "Datetime",
-   "label": "Loading Departure Time"
+   "label": "Loading Departure Time",
+   "no_copy": 1
   },
   {
    "allow_on_submit": 1,
    "fieldname": "actual_loading_duration",
    "fieldtype": "Float",
    "label": "Actual Loading Duration (Hours)",
+   "no_copy": 1,
    "read_only": 1
   },
   {
    "fieldname": "bayan_document_no",
    "fieldtype": "Data",
-   "label": "Bayan Document No."
+   "label": "Bayan Document No.",
+   "no_copy": 1
   },
   {
    "fieldname": "column_break_kpis",
@@ -197,26 +201,30 @@
    "allow_on_submit": 1,
    "fieldname": "delivery_arrival_time",
    "fieldtype": "Datetime",
-   "label": "Delivery Arrival Time"
+   "label": "Delivery Arrival Time",
+   "no_copy": 1
   },
   {
    "allow_on_submit": 1,
    "fieldname": "delivery_departure_time",
    "fieldtype": "Datetime",
-   "label": "Delivery Departure Time"
+   "label": "Delivery Departure Time",
+   "no_copy": 1
   },
   {
    "allow_on_submit": 1,
    "fieldname": "actual_delivery_duration",
    "fieldtype": "Float",
    "label": "Actual Delivery Duration (Hours)",
+   "no_copy": 1,
    "read_only": 1
   },
   {
    "allow_on_submit": 1,
    "fieldname": "total_billable_hours",
    "fieldtype": "Float",
-   "label": "Total Billable Hours"
+   "label": "Total Billable Hours",
+   "no_copy": 1
   },
   {
    "fieldname": "pod_attachment",
@@ -342,7 +350,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-07-04 01:31:19.164984",
+ "modified": "2026-07-06 13:32:35.970599",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",
