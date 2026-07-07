@@ -87,5 +87,50 @@ frappe.ui.form.on("Fleet Trip Expense", {
 				__("View")
 			);
 		}
+
+		setup_fake_pay_diesel_button(frm);
 	},
 });
+
+function setup_fake_pay_diesel_button(frm) {
+	const payLabel = __("Mark Diesel Paid");
+
+	frm.remove_custom_button(payLabel, __("Pay"));
+	frm.remove_custom_button(payLabel);
+
+	if (frm.doc.docstatus !== 1) {
+		return;
+	}
+	if ((frm.doc.expense_type || "").trim() !== "Diesel") {
+		return;
+	}
+	if (flt(frm.doc.outstanding_amount) <= 0) {
+		return;
+	}
+
+	frm.add_custom_button(
+		payLabel,
+		() => {
+			frappe.confirm(
+				__(
+					"Mark this diesel expense as paid without creating a Payment Entry? This is temporary until accounting is configured."
+				),
+				() => {
+					frappe.call({
+						method: "fleeto.api.driver_payment.fake_pay_diesel",
+						args: { trip_expense_name: frm.doc.name },
+						freeze: true,
+						callback(r) {
+							frappe.show_alert({
+								message: r.message?.message || __("Diesel marked as paid."),
+								indicator: "green",
+							});
+							frm.reload_doc();
+						},
+					});
+				}
+			);
+		},
+		__("Pay")
+	);
+}

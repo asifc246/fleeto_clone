@@ -369,6 +369,59 @@ function setup_trip_expense_actions(frm) {
 		},
 		__("Create")
 	);
+
+	setup_fake_pay_diesel_button(frm);
+}
+
+function setup_fake_pay_diesel_button(frm) {
+	const payLabel = __("Mark Diesel Paid");
+
+	frm.remove_custom_button(payLabel, __("Pay"));
+	frm.remove_custom_button(payLabel);
+
+	if (flt(frm.doc.total_diesel_cost) <= 0) {
+		return;
+	}
+
+	frappe.call({
+		method: "fleeto.api.driver_payment.get_diesel_payment_status",
+		args: { way_bill_name: frm.doc.name },
+		callback(r) {
+			if (frm.doc.name !== r.message?.way_bill) {
+				return;
+			}
+			if (!r.message?.can_pay_diesel) {
+				return;
+			}
+
+			frm.add_custom_button(
+				payLabel,
+				() => {
+					frappe.confirm(
+						__(
+							"Mark diesel expense as paid without creating a Payment Entry? This is temporary until accounting is configured."
+						),
+						() => {
+							frappe.call({
+								method: "fleeto.api.driver_payment.fake_pay_diesel",
+								args: { way_bill_name: frm.doc.name },
+								freeze: true,
+								callback(res) {
+									frappe.show_alert({
+										message:
+											res.message?.message || __("Diesel marked as paid."),
+										indicator: "green",
+									});
+									frm.reload_doc();
+								},
+							});
+						}
+					);
+				},
+				__("Pay")
+			);
+		},
+	});
 }
 
 const WAY_BILL_STATUS_ORDER = ["Create", "Loading", "Leave", "Arrive", "Delivered"];

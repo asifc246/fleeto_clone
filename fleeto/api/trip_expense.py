@@ -324,6 +324,19 @@ def _is_diesel_expense(expense_type: str) -> bool:
 	return _normalize_expense_type(expense_type).lower() == DIESEL_EXPENSE_TYPE.lower()
 
 
+def _get_way_bill_expense_remark(way_bill) -> str:
+	driver = (getattr(way_bill, "driver", None) or way_bill.get("driver") or "").strip()
+	vehicle = (getattr(way_bill, "vehicle", None) or way_bill.get("vehicle") or "").strip()
+	driver_name = (frappe.db.get_value("Driver", driver, "full_name") or driver) if driver else ""
+
+	parts = []
+	if driver_name:
+		parts.append(driver_name)
+	if vehicle:
+		parts.append(vehicle)
+	return " / ".join(parts)
+
+
 def _append_journal_row(
 	je,
 	*,
@@ -369,6 +382,16 @@ def _create_journal_entry(trip_expense, way_bill):
 	project = _get_way_bill_project(way_bill)
 	cost_center = _get_cost_center_for_way_bill(way_bill)
 	expense_type = trip_expense.expense_type
+	vehicle = (way_bill.vehicle or "").strip()
+	if not vehicle:
+		frappe.throw(
+			_("Vehicle is required before posting trip expense journal entries."),
+			title=_("Vehicle Required"),
+		)
+
+	vehicle_field = _get_vehicle_dimension_field()
+	fleet_remark = _get_way_bill_expense_remark(way_bill)
+	row_remark = (trip_expense.remarks or "").strip() or fleet_remark or expense_type
 
 	je = frappe.new_doc("Journal Entry")
 	je.voucher_type = "Journal Entry"
@@ -377,69 +400,43 @@ def _create_journal_entry(trip_expense, way_bill):
 	if project:
 		je.project = project
 
-	row_remark = trip_expense.remarks or expense_type
+	je.user_remark = _("Expense accrual {0} / Project Waybill {1} / {2}").format(
+		expense_type,
+		way_bill.name,
+		fleet_remark or row_remark,
+	)
 	common = {
 		"amount": amount,
 		"project": project,
 		"cost_center": cost_center,
+		"vehicle": vehicle,
+		"vehicle_field": vehicle_field,
 	}
+	_append_journal_row(
+		je,
+		account=expense_account,
+		is_debit=True,
+		user_remark=row_remark,
+		**common,
+	)
 
+	accrual_kwargs = dict(common)
 	if _is_diesel_expense(expense_type):
-		vehicle = (way_bill.vehicle or "").strip()
-		if not vehicle:
-			frappe.throw(
-				_("Vehicle is required before posting diesel expense accrual journal entries."),
-				title=_("Vehicle Required"),
-			)
-		vehicle_field = _get_vehicle_dimension_field()
-		je.user_remark = _("Expense accrual {0} / Project Waybill {1} / Vehicle: {2}").format(
-			expense_type, way_bill.name, vehicle
-		)
-		_append_journal_row(
-			je,
-			account=expense_account,
-			is_debit=True,
-			user_remark=row_remark,
-			vehicle=vehicle,
-			vehicle_field=vehicle_field,
-			**common,
-		)
-		_append_journal_row(
-			je,
-			account=accrual_account,
-			is_debit=False,
-			user_remark=_("Expense accrual for {0}").format(expense_type),
-			vehicle=vehicle,
-			vehicle_field=vehicle_field,
-			**common,
-		)
+		accrual_user_remark = _("Expense accrual for {0}").format(expense_type)
 	else:
 		driver = (way_bill.driver or "").strip()
 		driver_details = get_driver_accounting_details(driver)
-		driver_field = _get_driver_dimension_field()
-		je.user_remark = _("Trip expense {0} / Project Waybill {1} / Driver: {2}").format(
-			expense_type, way_bill.name, driver_details["driver_name"]
-		)
-		_append_journal_row(
-			je,
-			account=expense_account,
-			is_debit=True,
-			user_remark=row_remark,
-			driver=driver,
-			driver_field=driver_field,
-			**common,
-		)
-		_append_journal_row(
-			je,
-			account=accrual_account,
-			is_debit=False,
-			user_remark=_("Driver payable for {0}").format(expense_type),
-			driver=driver,
-			driver_field=driver_field,
-			party_type=driver_details["party_type"],
-			party=driver_details["party"],
-			**common,
-		)
+		accrual_kwargs["party_type"] = driver_details["party_type"]
+		accrual_kwargs["party"] = driver_details["party"]
+		accrual_user_remark = _("Driver payable for {0}").format(expense_type)
+
+	_append_journal_row(
+		je,
+		account=accrual_account,
+		is_debit=False,
+		user_remark=accrual_user_remark,
+		**accrual_kwargs,
+	)
 
 	je.set_missing_values()
 	je.insert(ignore_permissions=True)
@@ -543,7 +540,7 @@ def create_trip_expense_from_way_bill(way_bill_name: str, amount=None, expense_t
 	trip_expense.posting_date = frappe.utils.today()
 	trip_expense.expense_type = expense_type
 	trip_expense.amount = amount_value
-	trip_expense.remarks = remarks
+	trip_expense.remarks = (remarks or "").strip() or _get_way_bill_expense_remark(way_bill)
 	trip_expense.status = "Draft"
 	trip_expense.insert(ignore_permissions=True)
 	posted = post_trip_expense(trip_expense.name)

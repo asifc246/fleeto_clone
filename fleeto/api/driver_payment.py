@@ -7,6 +7,7 @@ from frappe.utils import flt, today
 from fleeto.api.trip_expense import (
 	_apply_driver_dimension,
 	_get_driver_dimension_field,
+	_get_way_bill_expense_remark,
 	enrich_trip_expense_row_for_display,
 	get_driver_accounting_details,
 	get_driver_payable_account,
@@ -316,9 +317,7 @@ def ensure_diesel_trip_expense(way_bill):
 	if existing:
 		if int(existing.docstatus or 0) == 0:
 			existing.amount = diesel_amount
-			existing.remarks = existing.remarks or _(
-				"Auto-created diesel expense from Project Waybill totals."
-			)
+			existing.remarks = existing.remarks or _get_way_bill_expense_remark(way_bill_doc)
 			existing.save(ignore_permissions=True)
 		elif flt(existing.amount) != diesel_amount:
 			frappe.throw(
@@ -337,7 +336,7 @@ def ensure_diesel_trip_expense(way_bill):
 	trip_expense.posting_date = today()
 	trip_expense.expense_type = DIESEL_EXPENSE_TYPE
 	trip_expense.amount = diesel_amount
-	trip_expense.remarks = _("Auto-created diesel expense from Project Waybill totals.")
+	trip_expense.remarks = _get_way_bill_expense_remark(way_bill_doc)
 	trip_expense.status = "Draft"
 	trip_expense.insert(ignore_permissions=True)
 	sync_trip_expense_payment_amounts(trip_expense.name)
@@ -860,6 +859,53 @@ def get_diesel_payment_status(way_bill_name: str):
 
 	status["message"] = _("Diesel expense accrual is posted.")
 	return status
+
+
+@frappe.whitelist()
+def fake_pay_diesel(way_bill_name: str | None = None, trip_expense_name: str | None = None):
+	"""Mark diesel trip expense as paid without creating a Payment Entry (temporary)."""
+	way_bill_name = (way_bill_name or "").strip()
+	trip_expense_name = (trip_expense_name or "").strip()
+
+	if trip_expense_name:
+		trip_expense = frappe.get_doc(FLEET_TRIP_EXPENSE_DOCTYPE, trip_expense_name)
+		if not _is_diesel_expense(trip_expense.expense_type):
+			frappe.throw(_("Only diesel trip expenses can be marked paid with this action."))
+	elif way_bill_name:
+		trip_expense = get_diesel_trip_expense(way_bill_name)
+		if not trip_expense:
+			frappe.throw(_("No diesel trip expense found for this Project Waybill."))
+	else:
+		frappe.throw(_("Project Waybill or Trip Expense is required."))
+
+	trip_expense.check_permission("write")
+
+	if int(trip_expense.docstatus or 0) != 1:
+		frappe.throw(_("Diesel Trip Expense must be posted before it can be marked paid."))
+
+	if (
+		not trip_expense.journal_entry
+		or int(frappe.db.get_value("Journal Entry", trip_expense.journal_entry, "docstatus") or 0) != 1
+	):
+		frappe.throw(_("Diesel expense accrual Journal Entry must be submitted before marking paid."))
+
+	payable_amount = get_trip_expense_payable_amount(trip_expense)
+	outstanding = max(payable_amount - flt(trip_expense.paid_amount), 0)
+	if outstanding <= 0:
+		frappe.throw(_("Diesel expense is already fully paid."), title=_("Already Paid"))
+
+	sync_trip_expense_payment_amounts(
+		trip_expense.name,
+		paid_amount=payable_amount,
+		sync_payment_entry=False,
+	)
+
+	return {
+		"trip_expense": trip_expense.name,
+		"paid_amount": payable_amount,
+		"payment_status": "Paid",
+		"message": _("Diesel expense marked as paid (no accounting entry)."),
+	}
 
 
 def _build_payment_entry(
