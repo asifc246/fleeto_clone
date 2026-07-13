@@ -3,7 +3,6 @@
  "autoname": "hash",
  "creation": "2026-06-21 11:00:00",
  "doctype": "DocType",
- "editable_grid": 1,
  "engine": "InnoDB",
  "field_order": [
   "route_master",
@@ -17,15 +16,15 @@
  ],
  "fields": [
   {
+   "description": "Routes configured on the linked Project under the Fleeto Routes tab.",
    "fieldname": "route_master",
    "fieldtype": "Link",
    "in_list_view": 1,
-   "label": "Route Master",
+   "label": "Project Route",
    "options": "Transport Route",
    "reqd": 1
   },
   {
-   "fetch_from": "route_master.km",
    "fieldname": "km",
    "fieldtype": "Float",
    "in_list_view": 1,
@@ -33,14 +32,12 @@
    "reqd": 1
   },
   {
-   "fetch_from": "route_master.fuel_average",
    "fieldname": "fuel_average",
    "fieldtype": "Float",
    "in_list_view": 1,
    "label": "Fuel Average"
   },
   {
-   "fetch_from": "route_master.diesel_liters",
    "fieldname": "diesel_liters",
    "fieldtype": "Float",
    "in_list_view": 1,
@@ -48,14 +45,12 @@
    "read_only": 1
   },
   {
-   "fetch_from": "route_master.diesel_price",
    "fieldname": "diesel_price",
    "fieldtype": "Currency",
    "in_list_view": 1,
    "label": "Diesel Price"
   },
   {
-   "fetch_from": "route_master.diesel_amount",
    "fieldname": "diesel_amount",
    "fieldtype": "Currency",
    "in_list_view": 1,
@@ -63,7 +58,6 @@
    "read_only": 1
   },
   {
-   "fetch_from": "route_master.trip_amount",
    "fieldname": "trip_amount",
    "fieldtype": "Currency",
    "in_list_view": 1,
@@ -78,7 +72,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-06-22 10:00:47.512470",
+ "modified": "2026-07-12 15:28:13.547452",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Route Details",

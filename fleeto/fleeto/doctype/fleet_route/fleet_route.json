@@ -6,50 +6,100 @@
  "editable_grid": 1,
  "engine": "InnoDB",
  "field_order": [
+  "transport_route",
+  "route_name",
   "loading",
   "off_loading",
-  "diesel",
-  "trip_money",
-  "required_time",
-  "distancekm",
-  "route_type"
+  "km",
+  "fuel_average",
+  "diesel_liters",
+  "diesel_price",
+  "diesel_amount",
+  "trip_amount",
+  "route_type",
+  "required_time"
  ],
  "fields": [
   {
+   "fieldname": "transport_route",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Route",
+   "options": "Transport Route",
+   "reqd": 1
+  },
+  {
+   "fetch_from": "transport_route.route_name",
+   "fieldname": "route_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Route Name",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "transport_route.loading",
    "fieldname": "loading",
    "fieldtype": "Data",
+   "in_list_view": 1,
    "label": "Loading"
   },
   {
+   "fetch_from": "transport_route.off_loading",
    "fieldname": "off_loading",
    "fieldtype": "Data",
+   "in_list_view": 1,
    "label": "Off Loading"
   },
   {
-   "fieldname": "diesel",
-   "fieldtype": "Currency",
-   "label": "Diesel "
+   "fieldname": "km",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "KM",
+   "reqd": 1
   },
   {
-   "fieldname": "trip_money",
+   "fieldname": "fuel_average",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Fuel Average"
+  },
+  {
+   "fieldname": "diesel_liters",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Diesel Liters",
+   "read_only": 1
+  },
+  {
+   "fieldname": "diesel_price",
    "fieldtype": "Currency",
-   "label": "Trip Money"
+   "in_list_view": 1,
+   "label": "Diesel Price"
+  },
+  {
+   "fieldname": "diesel_amount",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Diesel Amount",
+   "read_only": 1
+  },
+  {
+   "fieldname": "trip_amount",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Trip Amount"
+  },
+  {
+   "fetch_from": "transport_route.route_type",
+   "fieldname": "route_type",
+   "fieldtype": "Select",
+   "label": "Route Type",
+   "options": "OneWay\nRoundTrip\nBackLoad"
   },
   {
    "fieldname": "required_time",
    "fieldtype": "Float",
    "label": "Required Time"
-  },
-  {
-   "fieldname": "distancekm",
-   "fieldtype": "Float",
-   "label": "Distance(Km)"
-  },
-  {
-   "fieldname": "route_type",
-   "fieldtype": "Select",
-   "label": "Route Type",
-   "options": "OneWay\nRoundTrip\nBackLoad"
   }
  ],
  "grid_page_length": 50,

@@ -65,6 +65,7 @@ frappe.ui.form.on("Project Waybill", {
 				set_vehicle_from_driver(frm);
 			}
 			set_fleet_queries(frm);
+			clear_invalid_project_routes(frm);
 		});
 	},
 
@@ -109,22 +110,36 @@ frappe.ui.form.on("Route Details", {
 	route_master(frm, cdt, cdn) {
 		let row = locals[cdt][cdn];
 
-		if (row.route_master) {
-			frappe.db.get_value(
-				"Transport Route",
-				row.route_master,
-				["km", "fuel_average", "diesel_price", "trip_amount"],
-				(r) => {
-					if (r) {
-						frappe.model.set_value(cdt, cdn, "km", flt(r.km));
-						frappe.model.set_value(cdt, cdn, "fuel_average", flt(r.fuel_average));
-						frappe.model.set_value(cdt, cdn, "diesel_price", flt(r.diesel_price));
-						frappe.model.set_value(cdt, cdn, "trip_amount", flt(r.trip_amount));
+		if (!frm.doc.project) {
+			frappe.msgprint(__("Select a Project before choosing a route."));
+			frappe.model.set_value(cdt, cdn, "route_master", "");
+			return;
+		}
 
-						calculate_row_fuel(frm, cdt, cdn);
+		if (row.route_master) {
+			frappe.call({
+				method: "fleeto.api.project_route.get_project_route_rates",
+				args: {
+					project: frm.doc.project,
+					transport_route: row.route_master,
+				},
+				callback(r) {
+					const rates = r.message || {};
+					if (!rates.transport_route) {
+						frappe.msgprint(
+							__("Selected route does not belong to the current Project.")
+						);
+						frappe.model.set_value(cdt, cdn, "route_master", "");
+						return;
 					}
-				}
-			);
+
+					frappe.model.set_value(cdt, cdn, "km", flt(rates.km));
+					frappe.model.set_value(cdt, cdn, "fuel_average", flt(rates.fuel_average));
+					frappe.model.set_value(cdt, cdn, "diesel_price", flt(rates.diesel_price));
+					frappe.model.set_value(cdt, cdn, "trip_amount", flt(rates.trip_amount));
+					calculate_row_fuel(frm, cdt, cdn);
+				},
+			});
 		} else {
 			frappe.model.set_value(cdt, cdn, "km", 0);
 			frappe.model.set_value(cdt, cdn, "fuel_average", 0);
@@ -160,15 +175,7 @@ function get_way_bill_field_precision(frm, fieldname, fallback = 2) {
 function calculate_row_fuel(frm, cdt, cdn) {
 	let row = locals[cdt][cdn];
 	const diesel_precision = get_way_bill_field_precision(frm, "total_diesel_cost", 2);
-
-	if (flt(row.km) && flt(row.fuel_average)) {
-		row.diesel_liters = flt(row.km) / flt(row.fuel_average);
-		row.diesel_amount = flt(flt(row.diesel_liters) * flt(row.diesel_price), diesel_precision);
-	} else {
-		row.diesel_liters = 0;
-		row.diesel_amount = 0;
-	}
-
+	fleeto.route_fuel_calc.calculate_row(row, diesel_precision);
 	frm.refresh_field("route_details");
 	if (frm.doc.docstatus === 0) {
 		calculate_trip_totals(frm);
@@ -796,10 +803,60 @@ function clear_fleet_if_scope_incomplete(frm) {
 	frm._fleeto_syncing_fleet = false;
 }
 
+function clear_invalid_project_routes(frm) {
+	if (frm.doc.docstatus === 1 || !frm.doc.project) {
+		return;
+	}
+
+	const project = frm.doc.project;
+	const invalid_rows = (frm.doc.route_details || []).filter((row) => row.route_master);
+
+	if (!invalid_rows.length) {
+		return;
+	}
+
+	frappe.call({
+		method: "fleeto.api.project_route.get_project_routes",
+		args: { project },
+		callback(r) {
+			const allowed = new Set((r.message || []).map((row) => row.name));
+			let changed = false;
+
+			(frm.doc.route_details || []).forEach((row) => {
+				if (row.route_master && !allowed.has(row.route_master)) {
+					row.route_master = "";
+					row.km = 0;
+					row.fuel_average = 0;
+					row.diesel_liters = 0;
+					row.diesel_price = 0;
+					row.diesel_amount = 0;
+					row.trip_amount = 0;
+					changed = true;
+				}
+			});
+
+			if (changed) {
+				frm.refresh_field("route_details");
+				calculate_trip_totals(frm);
+			}
+		},
+	});
+}
+
 function set_fleet_queries(frm) {
 	if (frm.doc.docstatus === 1) {
 		return;
 	}
+
+	frm.set_query("route_master", "route_details", () => {
+		if (!frm.doc.project) {
+			return { filters: { name: ["in", []] } };
+		}
+		return {
+			query: "fleeto.api.project_route.waybill_route_query",
+			filters: { project: frm.doc.project },
+		};
+	});
 
 	frm.set_query("vehicle", () => ({
 		query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
