@@ -344,14 +344,15 @@ def _append_journal_row(
 	amount: float,
 	is_debit: bool,
 	user_remark: str,
-	project: str | None,
-	cost_center: str | None,
+	project: str | None = None,
+	cost_center: str | None = None,
 	driver: str | None = None,
 	driver_field: str | None = None,
 	vehicle: str | None = None,
 	vehicle_field: str | None = None,
 	party_type: str | None = None,
 	party: str | None = None,
+	apply_dimensions: bool = True,
 ):
 	row = je.append("accounts", {})
 	row.account = account
@@ -362,12 +363,14 @@ def _append_journal_row(
 	row.user_remark = user_remark
 	if party_type and party:
 		_apply_party(row, party_type, party)
-	_apply_driver_dimension(row, driver, driver_field)
-	_apply_vehicle_dimension(row, vehicle, vehicle_field)
-	if project:
-		row.project = project
-	if cost_center:
-		row.cost_center = cost_center
+	# Accounting dimensions only on مدين (debit)
+	if apply_dimensions:
+		_apply_driver_dimension(row, driver, driver_field)
+		_apply_vehicle_dimension(row, vehicle, vehicle_field)
+		if project:
+			row.project = project
+		if cost_center:
+			row.cost_center = cost_center
 	return row
 
 
@@ -405,22 +408,23 @@ def _create_journal_entry(trip_expense, way_bill):
 		way_bill.name,
 		fleet_remark or row_remark,
 	)
-	common = {
-		"amount": amount,
-		"project": project,
-		"cost_center": cost_center,
-		"vehicle": vehicle,
-		"vehicle_field": vehicle_field,
-	}
 	_append_journal_row(
 		je,
 		account=expense_account,
+		amount=amount,
 		is_debit=True,
 		user_remark=row_remark,
-		**common,
+		project=project,
+		cost_center=cost_center,
+		vehicle=vehicle,
+		vehicle_field=vehicle_field,
+		apply_dimensions=True,
 	)
 
-	accrual_kwargs = dict(common)
+	accrual_kwargs = {
+		"amount": amount,
+		"apply_dimensions": False,
+	}
 	if _is_diesel_expense(expense_type):
 		accrual_user_remark = _("Expense accrual for {0}").format(expense_type)
 	else:
