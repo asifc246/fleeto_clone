@@ -14,6 +14,9 @@ frappe.ui.form.on("Project Waybill", {
 		} else if (frm.doc.driver && !frm.doc.vehicle) {
 			set_vehicle_from_driver(frm);
 		}
+		if (frm.doc.project) {
+			sync_allow_branch_deliveries_from_project(frm);
+		}
 	},
 
 	refresh(frm) {
@@ -43,6 +46,22 @@ frappe.ui.form.on("Project Waybill", {
 		}
 	},
 
+	route_branch_details_add(frm) {
+		if (frm.doc.docstatus === 0) {
+			calculate_trip_totals(frm);
+		}
+	},
+
+	route_branch_details_remove(frm) {
+		if (frm.doc.docstatus === 0) {
+			calculate_trip_totals(frm);
+		}
+	},
+
+	allow_branch_deliveries(frm) {
+		clear_branch_deliveries_if_disabled(frm);
+	},
+
 	driver(frm) {
 		if (frm._fleeto_syncing_fleet) {
 			return;
@@ -66,6 +85,7 @@ frappe.ui.form.on("Project Waybill", {
 			}
 			set_fleet_queries(frm);
 			clear_invalid_project_routes(frm);
+			sync_allow_branch_deliveries_from_project(frm);
 		});
 	},
 
@@ -167,6 +187,24 @@ frappe.ui.form.on("Route Details", {
 	},
 });
 
+frappe.ui.form.on("Route Branch Detail", {
+	km(frm, cdt, cdn) {
+		calculate_branch_row_fuel(frm, cdt, cdn);
+	},
+
+	fuel_average(frm, cdt, cdn) {
+		calculate_branch_row_fuel(frm, cdt, cdn);
+	},
+
+	diesel_price(frm, cdt, cdn) {
+		calculate_branch_row_fuel(frm, cdt, cdn);
+	},
+
+	trip_amount(frm) {
+		calculate_trip_totals(frm);
+	},
+});
+
 function get_way_bill_field_precision(frm, fieldname, fallback = 2) {
 	const df = frm.fields_dict[fieldname]?.df;
 	return df?.precision != null ? cint(df.precision) : fallback;
@@ -177,6 +215,16 @@ function calculate_row_fuel(frm, cdt, cdn) {
 	const diesel_precision = get_way_bill_field_precision(frm, "total_diesel_cost", 2);
 	fleeto.route_fuel_calc.calculate_row(row, diesel_precision);
 	frm.refresh_field("route_details");
+	if (frm.doc.docstatus === 0) {
+		calculate_trip_totals(frm);
+	}
+}
+
+function calculate_branch_row_fuel(frm, cdt, cdn) {
+	let row = locals[cdt][cdn];
+	const diesel_precision = get_way_bill_field_precision(frm, "total_diesel_cost", 2);
+	fleeto.route_fuel_calc.calculate_row(row, diesel_precision);
+	frm.refresh_field("route_branch_details");
 	if (frm.doc.docstatus === 0) {
 		calculate_trip_totals(frm);
 	}
@@ -196,11 +244,52 @@ function calculate_trip_totals(frm) {
 		total_trip_sum += flt(row.trip_amount);
 	});
 
+	if (frm.doc.allow_branch_deliveries) {
+		(frm.doc.route_branch_details || []).forEach((row, index) => {
+			row.idx = index + 1;
+			total_km += flt(row.km);
+			total_diesel_amount += flt(row.diesel_amount);
+			total_trip_sum += flt(row.trip_amount);
+		});
+	}
+
 	frm.refresh_field("route_details");
+	if (frm.doc.allow_branch_deliveries) {
+		frm.refresh_field("route_branch_details");
+	}
 	frm.set_value("total_trip_km", total_km);
 	frm.set_value("total_diesel_cost", flt(total_diesel_amount, diesel_precision));
 	frm.set_value("total_trip_amount", flt(total_trip_sum, trip_amount_precision));
 	frm.set_value("legs", (frm.doc.route_details || []).length);
+}
+
+function sync_allow_branch_deliveries_from_project(frm) {
+	if (!frm.doc.project) {
+		frm.set_value("allow_branch_deliveries", 0);
+		clear_branch_deliveries_if_disabled(frm);
+		return;
+	}
+
+	frappe.db.get_value("Project", frm.doc.project, "custom_allow_branch_deliveries", (r) => {
+		frm.set_value("allow_branch_deliveries", cint(r?.custom_allow_branch_deliveries));
+		clear_branch_deliveries_if_disabled(frm);
+	});
+}
+
+function clear_branch_deliveries_if_disabled(frm) {
+	if (frm.doc.allow_branch_deliveries) {
+		return;
+	}
+
+	if (!(frm.doc.route_branch_details || []).length) {
+		return;
+	}
+
+	frm.clear_table("route_branch_details");
+	frm.refresh_field("route_branch_details");
+	if (frm.doc.docstatus === 0) {
+		calculate_trip_totals(frm);
+	}
 }
 
 function render_trip_expenses_html(frm) {

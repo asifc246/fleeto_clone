@@ -40,6 +40,9 @@
   "trip_expenses_html",
   "section_break_klpk",
   "route_details",
+  "allow_branch_deliveries",
+  "section_break_branch_deliveries",
+  "route_branch_details",
   "section_break_zjiu",
   "total_diesel_cost",
   "total_trip_amount",
@@ -261,6 +264,27 @@
    "fieldtype": "Table",
    "label": "Route Details",
    "options": "Route Details"
+  },
+  {
+   "fetch_from": "project.custom_allow_branch_deliveries",
+   "fieldname": "allow_branch_deliveries",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Allow Branch Deliveries",
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:doc.allow_branch_deliveries",
+   "fieldname": "section_break_branch_deliveries",
+   "fieldtype": "Section Break",
+   "label": "Branch Deliveries"
+  },
+  {
+   "depends_on": "eval:doc.allow_branch_deliveries",
+   "fieldname": "route_branch_details",
+   "fieldtype": "Table",
+   "label": "Branch Deliveries",
+   "options": "Route Branch Detail"
   },
   {
    "fieldname": "total_trip_km",

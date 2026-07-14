@@ -4,7 +4,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 from fleeto.api.project_waybill import apply_way_bill_status_timestamps, validate_way_bill_status_transition
 from fleeto.api.trip_expense import round_company_currency_amount
@@ -22,6 +22,8 @@ class ProjectWaybill(Document):
 	def validate(self):
 		self._set_default_company()
 		self._sync_scope_from_assignment()
+		self._sync_allow_branch_deliveries()
+		self._clear_branch_deliveries_if_disabled()
 		self._round_trip_totals()
 		if int(self.docstatus or 0) == 0:
 			self.truck_driver_assign = None
@@ -134,6 +136,25 @@ class ProjectWaybill(Document):
 
 		for row in self.route_details or []:
 			row.diesel_amount = flt(row.diesel_amount, diesel_precision)
+
+		for row in self.route_branch_details or []:
+			row.diesel_amount = flt(row.diesel_amount, diesel_precision)
+
+	def _sync_allow_branch_deliveries(self):
+		if not self.project:
+			self.allow_branch_deliveries = 0
+			return
+
+		self.allow_branch_deliveries = cint(
+			frappe.db.get_value("Project", self.project, "custom_allow_branch_deliveries")
+		)
+
+	def _clear_branch_deliveries_if_disabled(self):
+		if self.allow_branch_deliveries:
+			return
+
+		if self.route_branch_details:
+			self.route_branch_details = []
 
 	def _validate_truck_driver_assign(self):
 		if not self.truck_driver_assign:
