@@ -1,6 +1,6 @@
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 PROJECT_ROUTE_TABLE_FIELD = "custom_fleeto_project_routes"
 TRANSPORT_ROUTE_DOCTYPE = "Transport Route"
@@ -24,6 +24,66 @@ def _get_project_route_row(project_doc, transport_route: str):
 		if (row.transport_route or "").strip() == transport_route:
 			return row
 	return None
+
+
+def _get_project_route_row_for_project(project: str, transport_route: str):
+	project = (project or "").strip()
+	transport_route = (transport_route or "").strip()
+	if not project or not transport_route:
+		return None
+
+	if frappe.db.has_column("Fleet Route", "parenttype"):
+		return _get_project_route_row(frappe.get_doc("Project", project), transport_route)
+
+	if frappe.db.has_column("Fleet Route", "parent") and frappe.db.has_column(
+		"Fleet Route", "transport_route"
+	):
+		row = frappe.db.get_value(
+			"Fleet Route",
+			{"parent": project, "transport_route": transport_route},
+			["transport_route", "route_name", "km", "fuel_average", "diesel_price", "trip_amount"],
+			as_dict=True,
+		)
+		return frappe._dict(row) if row else None
+
+	return None
+
+
+def _project_has_route_table_field() -> bool:
+	return frappe.get_meta("Project").has_field(PROJECT_ROUTE_TABLE_FIELD)
+
+
+def _get_project_transport_route_names(project: str) -> list[str]:
+	project = (project or "").strip()
+	if not project or not frappe.db.exists("Project", project) or not _project_has_route_table_field():
+		return []
+
+	if frappe.db.has_column("Fleet Route", "parenttype"):
+		project_doc = frappe.get_doc("Project", project)
+		names: list[str] = []
+		for row in project_doc.get(PROJECT_ROUTE_TABLE_FIELD) or []:
+			transport_route = (row.transport_route or "").strip()
+			if transport_route:
+				names.append(transport_route)
+		return names
+
+	if frappe.db.has_column("Fleet Route", "parent") and frappe.db.has_column(
+		"Fleet Route", "transport_route"
+	):
+		return [
+			name
+			for name in frappe.db.sql_list(
+				"""
+				SELECT DISTINCT transport_route
+				FROM `tabFleet Route`
+				WHERE parent = %s AND IFNULL(transport_route, '') != ''
+				""",
+				project,
+			)
+			if name
+		]
+
+	return []
 
 
 def validate_project_routes(doc, method=None):
@@ -67,19 +127,25 @@ def waybill_route_query(doctype, txt, searchfield, start, page_len, filters):
 	if not project:
 		return []
 
+	transport_routes = _get_project_transport_route_names(project)
+	if not transport_routes:
+		return []
+
 	return frappe.db.sql(
 		"""
-		SELECT tr.name, tr.route_name, tr.loading, tr.off_loading
-		FROM `tabTransport Route` tr
-		INNER JOIN `tabFleet Route` fr
-			ON fr.transport_route = tr.name
-			AND fr.parenttype = 'Project'
-			AND fr.parent = %(project)s
-		WHERE tr.route_name LIKE %(txt)s
-		ORDER BY tr.route_name
+		SELECT name, route_name, loading, off_loading
+		FROM `tabTransport Route`
+		WHERE name IN %(transport_routes)s
+			AND route_name LIKE %(txt)s
+		ORDER BY route_name
 		LIMIT %(start)s, %(page_len)s
 		""",
-		{"project": project, "txt": f"%{txt}%", "start": start, "page_len": page_len},
+		{
+			"transport_routes": transport_routes,
+			"txt": f"%{txt}%",
+			"start": cint(start),
+			"page_len": cint(page_len),
+		},
 	)
 
 
@@ -98,9 +164,17 @@ def get_project_routes(project: str):
 	if not project or not frappe.db.exists("Project", project):
 		return []
 
-	project_doc = frappe.get_doc("Project", project)
 	routes = []
-	for row in project_doc.get(PROJECT_ROUTE_TABLE_FIELD) or []:
+	if frappe.db.has_column("Fleet Route", "parenttype"):
+		project_doc = frappe.get_doc("Project", project)
+		rows = project_doc.get(PROJECT_ROUTE_TABLE_FIELD) or []
+	else:
+		rows = [
+			frappe._dict(transport_route=transport_route)
+			for transport_route in _get_project_transport_route_names(project)
+		]
+
+	for row in rows:
 		transport_route = (row.transport_route or "").strip()
 		if not transport_route:
 			continue
@@ -127,8 +201,7 @@ def get_project_route_rates(project: str, transport_route: str):
 	if not frappe.db.exists(TRANSPORT_ROUTE_DOCTYPE, transport_route):
 		frappe.throw(_("Transport Route {0} not found.").format(transport_route))
 
-	project_doc = frappe.get_doc("Project", project)
-	row = _get_project_route_row(project_doc, transport_route)
+	row = _get_project_route_row_for_project(project, transport_route)
 	if not row:
 		frappe.throw(_("Route {0} is not configured on Project {1}.").format(transport_route, project))
 
