@@ -493,10 +493,16 @@ function setup_fake_pay_diesel_button(frm) {
 			frm.add_custom_button(
 				payLabel,
 				() => {
+					const unpaidCount = cint(r.message?.unpaid_diesel_count) || 1;
 					frappe.confirm(
-						__(
-							"Mark diesel expense as paid without creating a Payment Entry? This is temporary until accounting is configured."
-						),
+						unpaidCount > 1
+							? __(
+									"Mark {0} diesel expenses as paid without creating Payment Entries? This is temporary until accounting is configured.",
+									[unpaidCount]
+							  )
+							: __(
+									"Mark diesel expense as paid without creating a Payment Entry? This is temporary until accounting is configured."
+							  ),
 						() => {
 							frappe.call({
 								method: "fleeto.api.driver_payment.fake_pay_diesel",

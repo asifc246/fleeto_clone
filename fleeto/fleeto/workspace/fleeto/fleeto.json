@@ -1,6 +1,6 @@
 {
  "charts": [],
- "content": "[{\"id\":\"fleeto_header\",\"type\":\"header\",\"data\":{\"text\":\"<span class=\\\"h4\\\">Fleeto</span>\",\"col\":12}},{\"id\":\"fleeto_spacer\",\"type\":\"spacer\",\"data\":{\"col\":12}},{\"id\":\"fleeto_card\",\"type\":\"card\",\"data\":{\"card_name\":\"Fleet Operations\",\"col\":4}}]",
+ "content": "[{\"id\":\"fleeto_header\",\"type\":\"header\",\"data\":{\"text\":\"<span class=\\\"h4\\\">Fleeto</span>\",\"col\":12}},{\"id\":\"fleeto_spacer\",\"type\":\"spacer\",\"data\":{\"col\":12}},{\"id\":\"fleeto_card\",\"type\":\"card\",\"data\":{\"card_name\":\"Fleet Operations\",\"col\":4}},{\"id\":\"fleeto_reports_card\",\"type\":\"card\",\"data\":{\"card_name\":\"Reports\",\"col\":4}}]",
  "creation": "2026-06-25 10:00:00.000000",
  "custom_blocks": [],
  "docstatus": 0,
@@ -81,6 +81,25 @@
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Reports",
+   "link_count": 1,
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Vehicle Trip Report",
+   "link_count": 0,
+   "link_to": "Vehicle Trip Report",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
   }
  ],
  "modified": "2026-06-25 10:00:00.000000",
@@ -117,6 +136,12 @@
    "link_to": "Fleet Truck Driver Assign",
    "stats_filter": "[]",
    "type": "DocType"
+  },
+  {
+   "color": "Orange",
+   "label": "Vehicle Trip Report",
+   "link_to": "Vehicle Trip Report",
+   "type": "Report"
   }
  ],
  "title": "Fleeto"
