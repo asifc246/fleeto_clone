@@ -14,12 +14,17 @@
   "column_break_kkhc",
   "company",
   "customer_po",
+  "container_qty",
+  "container_number",
+  "container_type",
+  "container_weight",
   "section_break_fleet",
   "driver",
   "truck_driver_assign",
   "column_break_iexc",
   "vehicle",
   "documents_status",
+  "trailer_type",
   "section_break_route",
   "loading_location",
   "delivery_location",
@@ -90,7 +95,7 @@
   {
    "fieldname": "customer_po",
    "fieldtype": "Data",
-   "label": "Customer PO / Load Plan Reference"
+   "label": "Customer PO / Order Number"
   },
   {
    "allow_on_submit": 1,
@@ -266,6 +271,7 @@
    "options": "Route Details"
   },
   {
+   "default": "0",
    "fetch_from": "project.custom_allow_branch_deliveries",
    "fieldname": "allow_branch_deliveries",
    "fieldtype": "Check",
@@ -368,13 +374,41 @@
   {
    "fieldname": "column_break_kkhc",
    "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "container_number",
+   "fieldtype": "Data",
+   "label": "Container Number"
+  },
+  {
+   "fieldname": "container_type",
+   "fieldtype": "Select",
+   "label": "Container Type",
+   "options": "20DC\n40DC\n20HC\n40HC"
+  },
+  {
+   "fieldname": "container_qty",
+   "fieldtype": "Int",
+   "label": "Container Qty"
+  },
+  {
+   "default": "1000 Kg",
+   "fieldname": "container_weight",
+   "fieldtype": "Int",
+   "label": "Container Weight"
+  },
+  {
+   "fieldname": "trailer_type",
+   "fieldtype": "Select",
+   "label": "Trailer Type",
+   "options": "FLAT BED\nREEFER CONTAINER"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-07-06 13:32:35.970599",
+ "modified": "2026-08-10 15:09:43.009363",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",
