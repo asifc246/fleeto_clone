@@ -7,8 +7,11 @@
  "engine": "InnoDB",
  "field_order": [
   "section_break_j8n4",
+  "posting_date",
   "naming_series",
   "status",
+  "cancel_reason",
+  "cancel_reason_detail",
   "project",
   "customer",
   "customer_po",
@@ -107,6 +110,26 @@
    "in_standard_filter": 1,
    "label": "Status",
    "options": "Create\nLoading\nLeave\nArrive\nDelivered\nCanceled",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "cancel_reason",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Cancel Reason",
+   "no_copy": 1,
+   "options": "\nVehicle Breakdown\nVehicle Total Loss\nVehicle Accident\nOther",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "depends_on": "eval:doc.cancel_reason==\"Other\"",
+   "fieldname": "cancel_reason_detail",
+   "fieldtype": "Small Text",
+   "label": "Cancel Reason Detail",
+   "mandatory_depends_on": "eval:doc.cancel_reason==\"Other\"",
+   "no_copy": 1,
    "read_only": 1
   },
   {
@@ -409,13 +432,19 @@
    "fieldtype": "Select",
    "label": "Operation Type",
    "options": "FULL CONTAINER\nEMPTY CONTAINER\nLIVE LOADING\nPOLIMER\nPLASTIC\nIORN"
+  },
+  {
+   "default": "Today",
+   "fieldname": "posting_date",
+   "fieldtype": "Date",
+   "label": "Posting Date"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-08-11 09:26:41.116707",
+ "modified": "2026-08-16 17:04:32.396227",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",

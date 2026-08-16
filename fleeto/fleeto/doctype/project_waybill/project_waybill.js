@@ -29,9 +29,28 @@ frappe.ui.form.on("Project Waybill", {
 		setup_trip_expense_actions(frm);
 		set_fleet_queries(frm);
 		setup_way_bill_status_ui(frm);
+		setup_waybill_cancel_ui(frm);
 		fleeto.way_bill.set_form_indicator(frm);
 		frm.toggle_display("truck_driver_assign", frm.doc.docstatus === 1);
 		render_trip_expenses_html(frm);
+	},
+
+	before_cancel(frm) {
+		if ((frm.doc.cancel_reason || "").trim()) {
+			if (
+				(frm.doc.cancel_reason || "").trim() === "Other" &&
+				!(frm.doc.cancel_reason_detail || "").trim()
+			) {
+				frappe.throw(__("Please specify the cancel reason detail."));
+			}
+			return;
+		}
+
+		return new Promise((resolve, reject) => {
+			prompt_waybill_cancel_reason(frm)
+				.then(() => resolve())
+				.catch(() => reject(__("Cancellation cancelled.")));
+		});
 	},
 
 	route_details_add(frm) {
@@ -153,19 +172,64 @@ frappe.ui.form.on("Route Details", {
 						return;
 					}
 
-					frappe.model.set_value(cdt, cdn, "km", flt(rates.km));
-					frappe.model.set_value(cdt, cdn, "fuel_average", flt(rates.fuel_average));
-					frappe.model.set_value(cdt, cdn, "diesel_price", flt(rates.diesel_price));
-					frappe.model.set_value(cdt, cdn, "trip_amount", flt(rates.trip_amount));
-					calculate_row_fuel(frm, cdt, cdn);
+					const fields = [
+						"route_name",
+						"loading",
+						"off_loading",
+						"route_type",
+						"required_time",
+						"km",
+						"fuel_average",
+						"diesel_price",
+						"trip_amount",
+						"diesel_liters",
+						"diesel_amount",
+					];
+					fields.forEach((fieldname) => {
+						if (!frappe.meta.has_field("Route Details", fieldname)) {
+							return;
+						}
+						const value = rates[fieldname];
+						frappe.model.set_value(
+							cdt,
+							cdn,
+							fieldname,
+							value == null || value === "" ? (["route_name", "loading", "off_loading", "route_type"].includes(fieldname) ? "" : 0) : value
+						);
+					});
+
+					const has_diesel =
+						flt(rates.diesel_liters) > 0 || flt(rates.diesel_amount) > 0;
+					if (!has_diesel) {
+						calculate_row_fuel(frm, cdt, cdn);
+					} else if (frm.doc.docstatus === 0) {
+						calculate_trip_totals(frm);
+					}
 				},
 			});
 		} else {
-			frappe.model.set_value(cdt, cdn, "km", 0);
-			frappe.model.set_value(cdt, cdn, "fuel_average", 0);
-			frappe.model.set_value(cdt, cdn, "diesel_price", 0);
-			frappe.model.set_value(cdt, cdn, "trip_amount", 0);
-
+			[
+				"route_name",
+				"loading",
+				"off_loading",
+				"route_type",
+				"required_time",
+				"km",
+				"fuel_average",
+				"diesel_price",
+				"trip_amount",
+				"diesel_liters",
+				"diesel_amount",
+			].forEach((fieldname) => {
+				if (frappe.meta.has_field("Route Details", fieldname)) {
+					frappe.model.set_value(
+						cdt,
+						cdn,
+						fieldname,
+						fieldname === "route_type" ? "" : 0
+					);
+				}
+			});
 			calculate_row_fuel(frm, cdt, cdn);
 		}
 	},
@@ -551,6 +615,7 @@ function clear_way_bill_status_buttons(frm) {
 	WAY_BILL_STATUS_ORDER.slice(1).forEach((status) => {
 		frm.remove_custom_button(__(status), WAY_BILL_STATUS_BUTTON_GROUP);
 	});
+	frm.remove_custom_button(__("Canceled"), WAY_BILL_STATUS_BUTTON_GROUP);
 }
 
 function setup_way_bill_status_ui(frm) {
@@ -565,15 +630,124 @@ function setup_way_bill_status_ui(frm) {
 	}
 
 	const next_status = get_next_way_bill_status(frm.doc.status);
-	if (!next_status) {
-		return;
+	if (next_status) {
+		frm.add_custom_button(
+			__(next_status),
+			() => prompt_advance_way_bill_status(frm, next_status),
+			WAY_BILL_STATUS_BUTTON_GROUP
+		);
 	}
 
 	frm.add_custom_button(
-		__(next_status),
-		() => prompt_advance_way_bill_status(frm, next_status),
+		__("Canceled"),
+		() => cancel_waybill_with_reason(frm),
 		WAY_BILL_STATUS_BUTTON_GROUP
 	);
+}
+
+function setup_waybill_cancel_ui(frm) {
+	const has_reason = !!(frm.doc.cancel_reason || "").trim();
+	frm.toggle_display("cancel_reason", has_reason || frm.doc.docstatus === 2);
+	frm.toggle_display(
+		"cancel_reason_detail",
+		has_reason && (frm.doc.cancel_reason || "").trim() === "Other"
+	);
+}
+
+function prompt_waybill_cancel_reason(frm) {
+	return new Promise((resolve, reject) => {
+		const dialog = new frappe.ui.Dialog({
+			title: __("Cancel Project Waybill"),
+			fields: [
+				{
+					fieldname: "cancel_reason",
+					label: __("Cancel Reason"),
+					fieldtype: "Select",
+					options: [
+						"",
+						"Vehicle Breakdown",
+						"Vehicle Total Loss",
+						"Vehicle Accident",
+						"Other",
+					].join("\n"),
+					reqd: 1,
+					onchange() {
+						const is_other = dialog.get_value("cancel_reason") === "Other";
+						dialog.set_df_property("cancel_reason_detail", "reqd", is_other ? 1 : 0);
+						dialog.set_df_property("cancel_reason_detail", "hidden", is_other ? 0 : 1);
+						if (!is_other) {
+							dialog.set_value("cancel_reason_detail", "");
+						}
+					},
+				},
+				{
+					fieldname: "cancel_reason_detail",
+					label: __("Cancel Reason Detail"),
+					fieldtype: "Small Text",
+					hidden: 1,
+				},
+			],
+			primary_action_label: __("Continue"),
+			primary_action(values) {
+				const reason = (values.cancel_reason || "").trim();
+				const detail = (values.cancel_reason_detail || "").trim();
+				if (!reason) {
+					frappe.msgprint(__("Cancel Reason is required."));
+					return;
+				}
+				if (reason === "Other" && !detail) {
+					frappe.msgprint(__("Please specify the cancel reason detail."));
+					return;
+				}
+
+				dialog.hide();
+				frappe.call({
+					method: "fleeto.api.waybill_cancel.set_waybill_cancel_reason",
+					args: {
+						way_bill_name: frm.doc.name,
+						cancel_reason: reason,
+						cancel_reason_detail: detail,
+					},
+					freeze: true,
+					callback(r) {
+						frm.doc.cancel_reason = r.message?.cancel_reason || reason;
+						frm.doc.cancel_reason_detail = r.message?.cancel_reason_detail || detail;
+						frm.refresh_field("cancel_reason");
+						frm.refresh_field("cancel_reason_detail");
+						resolve(r.message);
+					},
+					error() {
+						reject();
+					},
+				});
+			},
+		});
+
+		dialog.$wrapper.on("hidden.bs.modal", () => {
+			if (!(frm.doc.cancel_reason || "").trim()) {
+				reject();
+			}
+		});
+
+		dialog.show();
+	});
+}
+
+function cancel_waybill_with_reason(frm) {
+	frappe.confirm(__("Cancel this Project Waybill?"), () => {
+		const run_cancel = () => {
+			frm.savecancel();
+		};
+
+		if ((frm.doc.cancel_reason || "").trim()) {
+			run_cancel();
+			return;
+		}
+
+		prompt_waybill_cancel_reason(frm)
+			.then(() => run_cancel())
+			.catch(() => {});
+	});
 }
 
 function prompt_advance_way_bill_status(frm, next_status) {

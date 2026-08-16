@@ -6,6 +6,11 @@
  "engine": "InnoDB",
  "field_order": [
   "route_master",
+  "route_name",
+  "loading",
+  "off_loading",
+  "route_type",
+  "required_time",
   "km",
   "fuel_average",
   "diesel_liters",
@@ -23,6 +28,38 @@
    "label": "Project Route",
    "options": "Transport Route",
    "reqd": 1
+  },
+  {
+   "fieldname": "route_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Route Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "loading",
+   "fieldtype": "Data",
+   "label": "Loading",
+   "read_only": 1
+  },
+  {
+   "fieldname": "off_loading",
+   "fieldtype": "Data",
+   "label": "Off Loading",
+   "read_only": 1
+  },
+  {
+   "fieldname": "route_type",
+   "fieldtype": "Select",
+   "label": "Route Type",
+   "options": "\nOneWay\nRoundTrip\nBackLoad",
+   "read_only": 1
+  },
+  {
+   "fieldname": "required_time",
+   "fieldtype": "Float",
+   "label": "Required Time",
+   "read_only": 1
   },
   {
    "fieldname": "km",
@@ -72,7 +109,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-07-12 15:28:13.547452",
+ "modified": "2026-08-16 18:20:00.000000",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Route Details",

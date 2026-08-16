@@ -16,6 +16,10 @@ from fleeto.api.truck_driver_assign import (
 	get_way_bill_scope_from_project,
 	sync_trip_allocation_for_way_bill,
 )
+from fleeto.api.waybill_cancel import (
+	apply_vehicle_status_for_cancel_reason,
+	validate_cancel_reason,
+)
 
 
 class ProjectWaybill(Document):
@@ -66,9 +70,24 @@ class ProjectWaybill(Document):
 		self._sync_trip_allocation_if_needed()
 
 	def on_cancel(self):
+		reason, detail = validate_cancel_reason(self.cancel_reason, self.cancel_reason_detail)
+		self.cancel_reason = reason
+		self.cancel_reason_detail = detail
+		self.db_set(
+			{
+				"status": "Canceled",
+				"cancel_reason": reason,
+				"cancel_reason_detail": detail,
+			},
+			update_modified=False,
+		)
 		self.status = "Canceled"
-		self.db_set("status", "Canceled", update_modified=False)
 		self._sync_trip_allocation_if_needed()
+		# After allocation release: keep vehicle unavailable for vehicle-related cancel reasons.
+		apply_vehicle_status_for_cancel_reason(self.vehicle, reason)
+
+	def before_cancel(self):
+		validate_cancel_reason(self.cancel_reason, self.cancel_reason_detail)
 
 	def _sync_trip_allocation_if_needed(self):
 		if int(self.docstatus or 0) != 1 and getattr(self, "_action", None) != "cancel":

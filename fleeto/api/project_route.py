@@ -38,15 +38,59 @@ def _get_project_route_row_for_project(project: str, transport_route: str):
 	if frappe.db.has_column("Fleet Route", "parent") and frappe.db.has_column(
 		"Fleet Route", "transport_route"
 	):
+		fields = [
+			"transport_route",
+			"route_name",
+			"loading",
+			"off_loading",
+			"km",
+			"fuel_average",
+			"diesel_liters",
+			"diesel_price",
+			"diesel_amount",
+			"trip_amount",
+			"route_type",
+			"required_time",
+		]
+		available = [field for field in fields if frappe.db.has_column("Fleet Route", field)]
 		row = frappe.db.get_value(
 			"Fleet Route",
 			{"parent": project, "transport_route": transport_route},
-			["transport_route", "route_name", "km", "fuel_average", "diesel_price", "trip_amount"],
+			available,
 			as_dict=True,
 		)
 		return frappe._dict(row) if row else None
 
 	return None
+
+
+def _project_route_payload(row, transport_route: str) -> dict:
+	amounts = _calculate_route_amounts(row.km, row.fuel_average, row.diesel_price)
+	diesel_liters = flt(getattr(row, "diesel_liters", None))
+	diesel_amount = flt(getattr(row, "diesel_amount", None))
+	if not diesel_liters:
+		diesel_liters = amounts["diesel_liters"]
+	if not diesel_amount:
+		diesel_amount = amounts["diesel_amount"]
+
+	return {
+		"transport_route": transport_route,
+		"route_name": getattr(row, "route_name", None)
+		or frappe.db.get_value(TRANSPORT_ROUTE_DOCTYPE, transport_route, "route_name"),
+		"loading": getattr(row, "loading", None)
+		or frappe.db.get_value(TRANSPORT_ROUTE_DOCTYPE, transport_route, "loading"),
+		"off_loading": getattr(row, "off_loading", None)
+		or frappe.db.get_value(TRANSPORT_ROUTE_DOCTYPE, transport_route, "off_loading"),
+		"route_type": getattr(row, "route_type", None)
+		or frappe.db.get_value(TRANSPORT_ROUTE_DOCTYPE, transport_route, "route_type"),
+		"required_time": flt(getattr(row, "required_time", None)),
+		"km": flt(row.km),
+		"fuel_average": flt(row.fuel_average),
+		"diesel_price": flt(row.diesel_price),
+		"trip_amount": flt(row.trip_amount),
+		"diesel_liters": diesel_liters,
+		"diesel_amount": diesel_amount,
+	}
 
 
 def _project_has_route_table_field() -> bool:
@@ -205,15 +249,4 @@ def get_project_route_rates(project: str, transport_route: str):
 	if not row:
 		frappe.throw(_("Route {0} is not configured on Project {1}.").format(transport_route, project))
 
-	amounts = _calculate_route_amounts(row.km, row.fuel_average, row.diesel_price)
-	return {
-		"transport_route": transport_route,
-		"route_name": row.route_name
-		or frappe.db.get_value(TRANSPORT_ROUTE_DOCTYPE, transport_route, "route_name"),
-		"km": flt(row.km),
-		"fuel_average": flt(row.fuel_average),
-		"diesel_price": flt(row.diesel_price),
-		"trip_amount": flt(row.trip_amount),
-		"diesel_liters": amounts["diesel_liters"],
-		"diesel_amount": amounts["diesel_amount"],
-	}
+	return _project_route_payload(row, transport_route)

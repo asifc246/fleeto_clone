@@ -2,15 +2,15 @@
  "actions": [],
  "allow_import": 1,
  "autoname": "field:route_name",
- "creation": "2026-06-21 11:04:00.000000",
- "docstatus": 0,
+ "creation": "2026-06-21 11:04:00",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
   "route_name",
   "loading",
   "off_loading",
-  "route_type"
+  "route_type",
+  "route_region"
  ],
  "fields": [
   {
@@ -19,7 +19,8 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Route Name",
-   "reqd": 1
+   "reqd": 1,
+   "unique": 1
   },
   {
    "fieldname": "loading",
@@ -36,10 +37,17 @@
    "fieldtype": "Select",
    "label": "Route Type",
    "options": "OneWay\nRoundTrip\nBackLoad"
+  },
+  {
+   "fieldname": "route_region",
+   "fieldtype": "Select",
+   "label": "Route Region",
+   "options": "Local\nGlobal"
   }
  ],
- "istable": 0,
- "modified": "2026-06-21 11:04:00.000000",
+ "links": [],
+ "modified": "2026-08-16 17:02:27.693834",
+ "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Transport Route",
  "naming_rule": "By fieldname",
@@ -81,8 +89,10 @@
   }
  ],
  "quick_entry": 1,
+ "row_format": "Dynamic",
  "sort_field": "modified",
  "sort_order": "DESC",
+ "states": [],
  "title_field": "route_name",
  "track_changes": 1
 }
