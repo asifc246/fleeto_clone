@@ -42,11 +42,11 @@
    "fieldname": "route_region",
    "fieldtype": "Select",
    "label": "Route Region",
-   "options": "Local\nGlobal"
+   "options": "Local\nGCC"
   }
  ],
  "links": [],
- "modified": "2026-08-16 17:02:27.693834",
+ "modified": "2026-08-17 07:28:21.058454",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Transport Route",

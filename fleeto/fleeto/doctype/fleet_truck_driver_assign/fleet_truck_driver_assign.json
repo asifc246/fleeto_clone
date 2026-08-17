@@ -19,6 +19,7 @@
   "driver_name",
   "fully_assign",
   "temporary_assign",
+  "released_date",
   "section_break_drivers",
   "driver_list",
   "amended_from"
@@ -38,8 +39,7 @@
    "in_list_view": 1,
    "label": "Based On",
    "options": "\nProject\nCustomer",
-   "reqd": 1,
-   "set_only_once": 1
+   "reqd": 1
   },
   {
    "fieldname": "company",
@@ -148,12 +148,17 @@
    "print_hide": 1,
    "read_only": 1,
    "search_index": 1
+  },
+  {
+   "fieldname": "released_date",
+   "fieldtype": "Date",
+   "label": "Released Date"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-07-04 13:50:23.281219",
+ "modified": "2026-08-17 07:23:28.439912",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleet Truck Driver Assign",
