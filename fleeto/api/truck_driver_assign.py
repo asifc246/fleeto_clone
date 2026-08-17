@@ -376,16 +376,24 @@ def _is_available_for_dispatch(doctype: str, name: str, exclude_way_bill: str | 
 def assert_allocation_available(vehicle: str, driver: str | None = None, exclude_way_bill: str | None = None):
 	vehicle = (vehicle or "").strip()
 	if vehicle:
-		fleet_status = frappe.db.get_value("Vehicle", vehicle, "custom_fleet_status") or "Available"
-		if fleet_status != "Available":
-			reason = ""
-			if frappe.db.has_column("Vehicle", "custom_unavailable_reason"):
-				reason = (frappe.db.get_value("Vehicle", vehicle, "custom_unavailable_reason") or "").strip()
-			detail = f" ({reason})" if reason else ""
+		unavailable_reason = ""
+		if frappe.db.has_column("Vehicle", "custom_unavailable_reason"):
+			unavailable_reason = (
+				frappe.db.get_value("Vehicle", vehicle, "custom_unavailable_reason") or ""
+			).strip()
+		if unavailable_reason:
 			frappe.throw(
-				_("Vehicle {0} is not available{1}.").format(vehicle, detail),
+				_("Vehicle {0} is not available ({1}).").format(vehicle, unavailable_reason),
 				title=_("Vehicle Not Ready"),
 			)
+
+		fleet_status = frappe.db.get_value("Vehicle", vehicle, "custom_fleet_status") or "Available"
+		if fleet_status != "Available" and not _get_active_assignment_for_vehicle(vehicle):
+			frappe.throw(
+				_("Vehicle {0} is not available.").format(vehicle),
+				title=_("Vehicle Not Ready"),
+			)
+
 		if not _is_available_for_dispatch("Vehicle", vehicle, exclude_way_bill=exclude_way_bill):
 			frappe.throw(
 				_("Vehicle {0} is not available for dispatch.").format(vehicle),
