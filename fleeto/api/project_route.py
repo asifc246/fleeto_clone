@@ -32,8 +32,14 @@ def _get_project_route_row_for_project(project: str, transport_route: str):
 	if not project or not transport_route:
 		return None
 
-	if frappe.db.has_column("Fleet Route", "parenttype"):
-		return _get_project_route_row(frappe.get_doc("Project", project), transport_route)
+	if not frappe.db.exists("Project", project):
+		return None
+
+	if _project_has_route_table_field():
+		project_doc = frappe.get_doc("Project", project)
+		row = _get_project_route_row(project_doc, transport_route)
+		if row:
+			return row
 
 	if frappe.db.has_column("Fleet Route", "parent") and frappe.db.has_column(
 		"Fleet Route", "transport_route"
@@ -53,36 +59,51 @@ def _get_project_route_row_for_project(project: str, transport_route: str):
 			"required_time",
 		]
 		available = [field for field in fields if frappe.db.has_column("Fleet Route", field)]
-		row = frappe.db.get_value(
-			"Fleet Route",
-			{"parent": project, "transport_route": transport_route},
-			available,
-			as_dict=True,
-		)
+		filters = {
+			"parent": project,
+			"transport_route": transport_route,
+		}
+		if frappe.db.has_column("Fleet Route", "parenttype"):
+			filters["parenttype"] = "Project"
+		if frappe.db.has_column("Fleet Route", "parentfield"):
+			filters["parentfield"] = PROJECT_ROUTE_TABLE_FIELD
+		row = frappe.db.get_value("Fleet Route", filters, available, as_dict=True)
 		return frappe._dict(row) if row else None
 
 	return None
 
 
-def _project_route_payload(row, transport_route: str) -> dict:
+def _project_route_payload(row, transport_route: str, custom_calculation: bool = False) -> dict:
 	amounts = _calculate_route_amounts(row.km, row.fuel_average, row.diesel_price)
-	diesel_liters = flt(getattr(row, "diesel_liters", None))
-	diesel_amount = flt(getattr(row, "diesel_amount", None))
-	if not diesel_liters:
+	if custom_calculation:
+		diesel_liters = flt(getattr(row, "diesel_liters", None))
+		diesel_amount = flt(getattr(row, "diesel_amount", None))
+	else:
 		diesel_liters = amounts["diesel_liters"]
-	if not diesel_amount:
 		diesel_amount = amounts["diesel_amount"]
+
+	route_name = getattr(row, "route_name", None)
+	loading = getattr(row, "loading", None)
+	off_loading = getattr(row, "off_loading", None)
+	route_type = getattr(row, "route_type", None)
+	if not custom_calculation:
+		route_name = route_name or frappe.db.get_value(
+			TRANSPORT_ROUTE_DOCTYPE, transport_route, "route_name"
+		)
+		loading = loading or frappe.db.get_value(TRANSPORT_ROUTE_DOCTYPE, transport_route, "loading")
+		off_loading = off_loading or frappe.db.get_value(
+			TRANSPORT_ROUTE_DOCTYPE, transport_route, "off_loading"
+		)
+		route_type = route_type or frappe.db.get_value(
+			TRANSPORT_ROUTE_DOCTYPE, transport_route, "route_type"
+		)
 
 	return {
 		"transport_route": transport_route,
-		"route_name": getattr(row, "route_name", None)
-		or frappe.db.get_value(TRANSPORT_ROUTE_DOCTYPE, transport_route, "route_name"),
-		"loading": getattr(row, "loading", None)
-		or frappe.db.get_value(TRANSPORT_ROUTE_DOCTYPE, transport_route, "loading"),
-		"off_loading": getattr(row, "off_loading", None)
-		or frappe.db.get_value(TRANSPORT_ROUTE_DOCTYPE, transport_route, "off_loading"),
-		"route_type": getattr(row, "route_type", None)
-		or frappe.db.get_value(TRANSPORT_ROUTE_DOCTYPE, transport_route, "route_type"),
+		"route_name": route_name or "",
+		"loading": loading or "",
+		"off_loading": off_loading or "",
+		"route_type": route_type or "",
 		"required_time": flt(getattr(row, "required_time", None)),
 		"km": flt(row.km),
 		"fuel_average": flt(row.fuel_average),
@@ -90,6 +111,7 @@ def _project_route_payload(row, transport_route: str) -> dict:
 		"trip_amount": flt(row.trip_amount),
 		"diesel_liters": diesel_liters,
 		"diesel_amount": diesel_amount,
+		"custom_calculation": cint(custom_calculation),
 	}
 
 
@@ -102,27 +124,34 @@ def _get_project_transport_route_names(project: str) -> list[str]:
 	if not project or not frappe.db.exists("Project", project) or not _project_has_route_table_field():
 		return []
 
-	if frappe.db.has_column("Fleet Route", "parenttype"):
-		project_doc = frappe.get_doc("Project", project)
-		names: list[str] = []
-		for row in project_doc.get(PROJECT_ROUTE_TABLE_FIELD) or []:
-			transport_route = (row.transport_route or "").strip()
-			if transport_route:
-				names.append(transport_route)
+	project_doc = frappe.get_doc("Project", project)
+	names: list[str] = []
+	for row in project_doc.get(PROJECT_ROUTE_TABLE_FIELD) or []:
+		transport_route = (row.transport_route or "").strip()
+		if transport_route:
+			names.append(transport_route)
+	if names:
 		return names
 
 	if frappe.db.has_column("Fleet Route", "parent") and frappe.db.has_column(
 		"Fleet Route", "transport_route"
 	):
+		conditions = ["parent = %(project)s", "IFNULL(transport_route, '') != ''"]
+		params = {"project": project}
+		if frappe.db.has_column("Fleet Route", "parenttype"):
+			conditions.append("parenttype = 'Project'")
+		if frappe.db.has_column("Fleet Route", "parentfield"):
+			conditions.append("parentfield = %(parentfield)s")
+			params["parentfield"] = PROJECT_ROUTE_TABLE_FIELD
 		return [
 			name
 			for name in frappe.db.sql_list(
-				"""
+				f"""
 				SELECT DISTINCT transport_route
 				FROM `tabFleet Route`
-				WHERE parent = %s AND IFNULL(transport_route, '') != ''
+				WHERE {" AND ".join(conditions)}
 				""",
-				project,
+				params,
 			)
 			if name
 		]
@@ -209,7 +238,7 @@ def get_project_routes(project: str):
 		return []
 
 	routes = []
-	if frappe.db.has_column("Fleet Route", "parenttype"):
+	if _project_has_route_table_field():
 		project_doc = frappe.get_doc("Project", project)
 		rows = project_doc.get(PROJECT_ROUTE_TABLE_FIELD) or []
 	else:
@@ -226,7 +255,7 @@ def get_project_routes(project: str):
 			{
 				"name": transport_route,
 				"transport_route": transport_route,
-				"route_name": row.route_name
+				"route_name": getattr(row, "route_name", None)
 				or frappe.db.get_value(TRANSPORT_ROUTE_DOCTYPE, transport_route, "route_name"),
 			}
 		)
@@ -249,4 +278,8 @@ def get_project_route_rates(project: str, transport_route: str):
 	if not row:
 		frappe.throw(_("Route {0} is not configured on Project {1}.").format(transport_route, project))
 
-	return _project_route_payload(row, transport_route)
+	custom_calculation = False
+	if frappe.get_meta("Project").has_field("custom_custom_calculation"):
+		custom_calculation = bool(cint(frappe.db.get_value("Project", project, "custom_custom_calculation")))
+
+	return _project_route_payload(row, transport_route, custom_calculation=custom_calculation)

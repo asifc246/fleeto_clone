@@ -16,6 +16,7 @@ frappe.ui.form.on("Project Waybill", {
 		}
 		if (frm.doc.project) {
 			sync_allow_branch_deliveries_from_project(frm);
+			sync_custom_calculation_from_project(frm);
 		}
 	},
 
@@ -105,6 +106,7 @@ frappe.ui.form.on("Project Waybill", {
 			set_fleet_queries(frm);
 			clear_invalid_project_routes(frm);
 			sync_allow_branch_deliveries_from_project(frm);
+			sync_custom_calculation_from_project(frm);
 		});
 	},
 
@@ -119,6 +121,7 @@ frappe.ui.form.on("Project Waybill", {
 				set_vehicle_from_driver(frm);
 			}
 			set_fleet_queries(frm);
+			sync_custom_calculation_from_project(frm);
 		});
 	},
 
@@ -172,6 +175,8 @@ frappe.ui.form.on("Route Details", {
 						return;
 					}
 
+					frm._fleeto_custom_calculation = cint(rates.custom_calculation);
+
 					const fields = [
 						"route_name",
 						"loading",
@@ -190,20 +195,23 @@ frappe.ui.form.on("Route Details", {
 							return;
 						}
 						const value = rates[fieldname];
-						frappe.model.set_value(
-							cdt,
-							cdn,
-							fieldname,
-							value == null || value === "" ? (["route_name", "loading", "off_loading", "route_type"].includes(fieldname) ? "" : 0) : value
-						);
+						row[fieldname] =
+							value == null || value === ""
+								? ["route_name", "loading", "off_loading", "route_type"].includes(
+										fieldname
+								  )
+									? ""
+									: 0
+								: value;
 					});
+					frm.refresh_field("route_details");
 
-					const has_diesel =
-						flt(rates.diesel_liters) > 0 || flt(rates.diesel_amount) > 0;
-					if (!has_diesel) {
+					if (project_uses_custom_calculation(frm)) {
+						if (frm.doc.docstatus === 0) {
+							calculate_trip_totals(frm);
+						}
+					} else {
 						calculate_row_fuel(frm, cdt, cdn);
-					} else if (frm.doc.docstatus === 0) {
-						calculate_trip_totals(frm);
 					}
 				},
 			});
@@ -226,23 +234,37 @@ frappe.ui.form.on("Route Details", {
 						cdt,
 						cdn,
 						fieldname,
-						fieldname === "route_type" ? "" : 0
+						["route_name", "loading", "off_loading", "route_type"].includes(fieldname)
+							? ""
+							: 0
 					);
 				}
 			});
-			calculate_row_fuel(frm, cdt, cdn);
+			if (frm.doc.docstatus === 0) {
+				calculate_trip_totals(frm);
+			}
 		}
 	},
 
 	km(frm, cdt, cdn) {
+		if (project_uses_custom_calculation(frm)) {
+			calculate_trip_totals(frm);
+			return;
+		}
 		calculate_row_fuel(frm, cdt, cdn);
 	},
 
 	fuel_average(frm, cdt, cdn) {
+		if (project_uses_custom_calculation(frm)) {
+			return;
+		}
 		calculate_row_fuel(frm, cdt, cdn);
 	},
 
 	diesel_price(frm, cdt, cdn) {
+		if (project_uses_custom_calculation(frm)) {
+			return;
+		}
 		calculate_row_fuel(frm, cdt, cdn);
 	},
 
@@ -272,6 +294,27 @@ frappe.ui.form.on("Route Branch Detail", {
 function get_way_bill_field_precision(frm, fieldname, fallback = 2) {
 	const df = frm.fields_dict[fieldname]?.df;
 	return df?.precision != null ? cint(df.precision) : fallback;
+}
+
+function project_uses_custom_calculation(frm) {
+	return cint(frm._fleeto_custom_calculation);
+}
+
+function sync_custom_calculation_from_project(frm, callback) {
+	if (!frm.doc.project) {
+		frm._fleeto_custom_calculation = 0;
+		if (callback) {
+			callback();
+		}
+		return;
+	}
+
+	frappe.db.get_value("Project", frm.doc.project, "custom_custom_calculation", (r) => {
+		frm._fleeto_custom_calculation = cint(r?.custom_custom_calculation);
+		if (callback) {
+			callback();
+		}
+	});
 }
 
 function calculate_row_fuel(frm, cdt, cdn) {
