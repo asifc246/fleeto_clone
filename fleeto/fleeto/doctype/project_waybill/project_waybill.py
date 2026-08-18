@@ -29,6 +29,7 @@ class ProjectWaybill(Document):
 		self._sync_allow_branch_deliveries()
 		self._clear_branch_deliveries_if_disabled()
 		self._round_trip_totals()
+		self._validate_containers()
 		if int(self.docstatus or 0) == 0:
 			self.truck_driver_assign = None
 		self._validate_truck_driver_assign()
@@ -174,6 +175,25 @@ class ProjectWaybill(Document):
 
 		if self.route_branch_details:
 			self.route_branch_details = []
+
+	def _validate_containers(self):
+		qty = cint(self.container_qty)
+		if qty < 0:
+			frappe.throw(_("Container Qty cannot be negative."))
+
+		rows = self.get("containers") or []
+		if qty == 0:
+			if rows:
+				self.set("containers", [])
+			return
+
+		if len(rows) > qty:
+			frappe.throw(
+				_("Number of containers ({0}) cannot exceed Container Qty ({1}).").format(
+					len(rows), qty
+				),
+				title=_("Container Limit"),
+			)
 
 	def _validate_truck_driver_assign(self):
 		if not self.truck_driver_assign:

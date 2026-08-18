@@ -18,9 +18,7 @@
   "company",
   "column_break_kkhc",
   "container_qty",
-  "container_number",
-  "container_type",
-  "container_weight",
+  "containers",
   "operation_type",
   "section_break_fleet",
   "driver",
@@ -400,26 +398,16 @@
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "container_number",
-   "fieldtype": "Data",
-   "label": "Container Number"
-  },
-  {
-   "fieldname": "container_type",
-   "fieldtype": "Select",
-   "label": "Container Type",
-   "options": "20DC\n40DC\n20HC\n40HC"
-  },
-  {
    "fieldname": "container_qty",
    "fieldtype": "Int",
    "label": "Container Qty"
   },
   {
-   "default": "1000 Kg",
-   "fieldname": "container_weight",
-   "fieldtype": "Int",
-   "label": "Container Weight"
+   "depends_on": "eval:doc.container_qty > 0",
+   "fieldname": "containers",
+   "fieldtype": "Table",
+   "label": "Containers",
+   "options": "Waybill Container"
   },
   {
    "fieldname": "trailer_type",

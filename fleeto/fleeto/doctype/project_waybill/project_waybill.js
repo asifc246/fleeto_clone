@@ -34,6 +34,7 @@ frappe.ui.form.on("Project Waybill", {
 		fleeto.way_bill.set_form_indicator(frm);
 		frm.toggle_display("truck_driver_assign", frm.doc.docstatus === 1);
 		render_trip_expenses_html(frm);
+		setup_container_row_limit(frm);
 	},
 
 	before_cancel(frm) {
@@ -64,6 +65,30 @@ frappe.ui.form.on("Project Waybill", {
 		if (frm.doc.docstatus === 0) {
 			calculate_trip_totals(frm);
 		}
+	},
+
+	container_qty(frm) {
+		trim_containers_to_qty(frm);
+		setup_container_row_limit(frm);
+	},
+
+	containers_add(frm) {
+		const qty = cint(frm.doc.container_qty);
+		const rows = frm.doc.containers || [];
+		if (qty <= 0 || rows.length > qty) {
+			while ((frm.doc.containers || []).length > Math.max(qty, 0)) {
+				frm.doc.containers.pop();
+			}
+			frm.refresh_field("containers");
+			frappe.msgprint(
+				__("Number of containers cannot exceed Container Qty ({0}).", [qty])
+			);
+		}
+		setup_container_row_limit(frm);
+	},
+
+	containers_remove(frm) {
+		setup_container_row_limit(frm);
 	},
 
 	route_branch_details_add(frm) {
@@ -396,6 +421,52 @@ function clear_branch_deliveries_if_disabled(frm) {
 	frm.refresh_field("route_branch_details");
 	if (frm.doc.docstatus === 0) {
 		calculate_trip_totals(frm);
+	}
+}
+
+function get_container_qty_limit(frm) {
+	return Math.max(cint(frm.doc.container_qty), 0);
+}
+
+function trim_containers_to_qty(frm) {
+	const qty = get_container_qty_limit(frm);
+	const rows = frm.doc.containers || [];
+	if (!rows.length) {
+		return;
+	}
+	if (qty === 0) {
+		frm.clear_table("containers");
+		frm.refresh_field("containers");
+		return;
+	}
+	if (rows.length <= qty) {
+		return;
+	}
+	while ((frm.doc.containers || []).length > qty) {
+		frm.doc.containers.pop();
+	}
+	frm.refresh_field("containers");
+	frappe.show_alert({
+		message: __("Extra container rows were removed to match Container Qty ({0}).", [qty]),
+		indicator: "orange",
+	});
+}
+
+function setup_container_row_limit(frm) {
+	if (!frm.fields_dict.containers) {
+		return;
+	}
+	const qty = get_container_qty_limit(frm);
+	const at_limit = qty <= 0 || (frm.doc.containers || []).length >= qty;
+	frm.set_df_property("containers", "cannot_add_rows", at_limit);
+	if (frm.fields_dict.containers.grid) {
+		frm.fields_dict.containers.grid.cannot_add_rows = at_limit;
+		const $add = frm.fields_dict.containers.grid.wrapper.find(".grid-add-row");
+		if (at_limit) {
+			$add.hide();
+		} else {
+			$add.show();
+		}
 	}
 }
 
