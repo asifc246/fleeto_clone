@@ -36,7 +36,6 @@
   "loading_arrival_time",
   "loading_departure_time",
   "actual_loading_duration",
-  "bayan_document_no",
   "column_break_kpis",
   "delivery_arrival_time",
   "delivery_departure_time",
@@ -59,8 +58,11 @@
   "legs",
   "tab_2_tab",
   "bayan",
+  "bayan_document_no",
   "column_break_jtcp",
   "fasah",
+  "fash",
+  "provided_by_customer",
   "column_break_kcer",
   "attach_image_bnpp",
   "column_break_elwy",
@@ -426,13 +428,24 @@
    "fieldname": "posting_date",
    "fieldtype": "Date",
    "label": "Posting Date"
+  },
+  {
+   "fieldname": "fash",
+   "fieldtype": "Data",
+   "label": "Fasah NO"
+  },
+  {
+   "default": "0",
+   "fieldname": "provided_by_customer",
+   "fieldtype": "Check",
+   "label": "Provided by Customer"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-08-16 17:04:32.396227",
+ "modified": "2026-08-19 09:14:32.887617",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",
