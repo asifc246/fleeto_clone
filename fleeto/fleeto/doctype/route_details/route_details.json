@@ -17,7 +17,8 @@
   "diesel_price",
   "diesel_amount",
   "trip_amount",
-  "shipment_number"
+  "shipment_number",
+  "activity"
  ],
  "fields": [
   {
@@ -104,12 +105,19 @@
    "fieldname": "shipment_number",
    "fieldtype": "Data",
    "label": "Shipment Number"
+  },
+  {
+   "fieldname": "activity",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Activity",
+   "options": "\nEmpty Collection\nEmpty Delivery\nFull Receive\nFull Collection\nFull Delivery"
   }
  ],
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-08-16 18:20:00.000000",
+ "modified": "2026-08-24 18:51:14.647731",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Route Details",

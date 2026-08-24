@@ -1,0 +1,79 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-08-20 11:59:00.003620",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "route_name",
+  "loading",
+  "off_loading",
+  "route_type",
+  "route_region",
+  "activity"
+ ],
+ "fields": [
+  {
+   "columns": 3,
+   "fieldname": "loading",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Loading"
+  },
+  {
+   "columns": 2,
+   "fieldname": "off_loading",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Off Loading"
+  },
+  {
+   "columns": 1,
+   "fieldname": "route_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Route Type",
+   "options": "OneWay\nRoundTrip\nBackLoad"
+  },
+  {
+   "columns": 1,
+   "fieldname": "route_region",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Route Region",
+   "options": "Local\nGCC"
+  },
+  {
+   "columns": 1,
+   "fieldname": "activity",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Activity",
+   "options": "Empty Collection\nEmpty Delivery\nFull Receive\nFull Collection\nFull Delivery"
+  },
+  {
+   "columns": 2,
+   "fieldname": "route_name",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Route Name",
+   "options": "Transport Route"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-08-20 15:47:32.607044",
+ "modified_by": "Administrator",
+ "module": "fleeto",
+ "name": "Operation Template Table",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

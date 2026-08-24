@@ -52,6 +52,7 @@ doctype_js = {
 	],
 	"Fleet Trip Expense": "public/js/trip_expense_cap.js",
 	"Vehicle": "public/js/vehicle.js",
+    "Sales Order": "public/js/project_booking.js",
 }
 doctype_list_js = {
 	"Project Waybill": "public/js/project_waybill_status.js",

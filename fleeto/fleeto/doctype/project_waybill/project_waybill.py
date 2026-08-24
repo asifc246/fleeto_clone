@@ -30,6 +30,7 @@ class ProjectWaybill(Document):
 		self._clear_branch_deliveries_if_disabled()
 		self._round_trip_totals()
 		self._validate_containers()
+		self._validate_duplicate_route_activities()
 		if int(self.docstatus or 0) == 0:
 			self.truck_driver_assign = None
 		self._validate_truck_driver_assign()
@@ -211,3 +212,59 @@ class ProjectWaybill(Document):
 					_("Project Waybill driver must be one of the drivers assigned to this truck."),
 					title=_("Driver Not Assigned"),
 				)
+
+	def _validate_duplicate_route_activities(self):
+		booking_no = self.get("booking_number")
+		routes = self.get("route_details") or []
+
+		if not booking_no or not routes:
+			return
+
+		# 1. Fetch other non-cancelled Project Waybill IDs for this booking
+		filters = {
+			"booking_number": booking_no,
+			"docstatus": ["!=", 2],
+		}
+		if self.name:
+			filters["name"] = ["!=", self.name]
+
+		existing_waybills = frappe.get_all("Project Waybill", filters=filters, pluck="name")
+		if not existing_waybills:
+			return
+
+		# 2. Get child table doctype dynamically from field metadata
+		child_doctype = self.meta.get_field("route_details").options or "Route Detail"
+
+		# 3. Fetch all completed route-activity pairs from previous waybills
+		existing_routes = frappe.get_all(
+			child_doctype,
+			filters={
+				"parent": ["in", existing_waybills],
+				"parenttype": "Project Waybill",
+			},
+			fields=["parent", "route_master", "activity", "loading", "off_loading"],
+		)
+
+		# 4. Compare current rows against existing routes
+		for row in routes:
+			for ex in existing_routes:
+				if (
+					ex.get("route_master") == row.get("route_master")
+					and ex.get("activity") == row.get("activity")
+					and (ex.get("loading") or "").strip() == (row.get("loading") or "").strip()
+					and (ex.get("off_loading") or "").strip() == (row.get("off_loading") or "").strip()
+				):
+					frappe.throw(
+						_(
+							"Row #{0}: Route <b>{1}</b> with Activity <b>{2}</b> (Loading: {3} &rarr; Delivery: {4}) "
+							"has already been processed in Waybill <a href='/app/project-waybill/{5}' target='_blank'><b>{5}</b></a>."
+						).format(
+							row.idx,
+							row.get("route_name") or row.get("route_master"),
+							row.get("activity"),
+							row.get("loading") or "N/A",
+							row.get("off_loading") or "N/A",
+							ex.get("parent"),
+						),
+						title=_("Duplicate Route Activity"),
+					)

@@ -7,6 +7,8 @@
  "engine": "InnoDB",
  "field_order": [
   "section_break_j8n4",
+  "order_number_or_booking_number_search",
+  "booking_number",
   "posting_date",
   "naming_series",
   "status",
@@ -25,6 +27,7 @@
   "truck_driver_assign",
   "column_break_iexc",
   "vehicle",
+  "transporter",
   "documents_status",
   "trailer_type",
   "section_break_route",
@@ -47,6 +50,8 @@
   "section_break_klpk",
   "route_details",
   "allow_branch_deliveries",
+  "section_break_baoi",
+  "operations",
   "section_break_branch_deliveries",
   "route_branch_details",
   "section_break_zjiu",
@@ -439,13 +444,40 @@
    "fieldname": "provided_by_customer",
    "fieldtype": "Check",
    "label": "Provided by Customer"
+  },
+  {
+   "fieldname": "section_break_baoi",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "operations",
+   "fieldtype": "Table",
+   "label": "Operations",
+   "options": "Operations Table"
+  },
+  {
+   "fieldname": "order_number_or_booking_number_search",
+   "fieldtype": "HTML",
+   "label": "Order Number Or Booking Number Search"
+  },
+  {
+   "fieldname": "transporter",
+   "fieldtype": "Link",
+   "label": "Transporter",
+   "options": "Supplier"
+  },
+  {
+   "fieldname": "booking_number",
+   "fieldtype": "Link",
+   "label": "Booking Number",
+   "options": "Sales Order"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-08-19 09:14:32.887617",
+ "modified": "2026-08-24 23:19:50.627884",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",

@@ -283,3 +283,85 @@ def get_project_route_rates(project: str, transport_route: str):
 		custom_calculation = bool(cint(frappe.db.get_value("Project", project, "custom_custom_calculation")))
 
 	return _project_route_payload(row, transport_route, custom_calculation=custom_calculation)
+
+
+@frappe.whitelist()
+def get_operation_template_route_details(operation_template: str, project: str = ""):
+    operation_template = (operation_template or "").strip()
+    project = (project or "").strip()
+
+    if not operation_template:
+        return []
+
+    if not frappe.db.exists("Operation Template", operation_template):
+        frappe.throw(_("Operation Template {0} was not found.").format(operation_template))
+
+    template_doc = frappe.get_doc("Operation Template", operation_template)
+    routes_data = []
+
+    # Check project-level custom calculation flag
+    custom_calculation = False
+    if project and frappe.get_meta("Project").has_field("custom_custom_calculation"):
+        custom_calculation = bool(cint(frappe.db.get_value("Project", project, "custom_custom_calculation")))
+
+    for row in template_doc.get("routes") or []:
+        route_master = (row.route_name or "").strip()
+        if not route_master:
+            continue
+
+        route_payload = None
+
+        # Priority 1: Fetch Project-specific rates if Project is set
+        if project:
+            proj_row = _get_project_route_row_for_project(project, route_master)
+            if proj_row:
+                route_payload = _project_route_payload(
+                    proj_row, route_master, custom_calculation=custom_calculation
+                )
+
+        # Priority 2: Fallback to Transport Route Master if not mapped in Project
+        if not route_payload and frappe.db.exists(TRANSPORT_ROUTE_DOCTYPE, route_master):
+            master_doc = frappe.get_doc(TRANSPORT_ROUTE_DOCTYPE, route_master)
+            
+            km = flt(getattr(master_doc, "km", 0.0))
+            fuel_average = flt(getattr(master_doc, "fuel_average", 0.0))
+            diesel_price = flt(getattr(master_doc, "diesel_price", 0.0))
+            amounts = _calculate_route_amounts(km, fuel_average, diesel_price)
+
+            route_payload = {
+                "transport_route": route_master,
+                "route_name": getattr(master_doc, "route_name", "") or route_master,
+                "loading": getattr(master_doc, "loading", "") or "",
+                "off_loading": getattr(master_doc, "off_loading", "") or "",
+                "route_type": getattr(master_doc, "route_type", "") or "",
+                "required_time": flt(getattr(master_doc, "required_time", 0.0)),
+                "km": km,
+                "fuel_average": fuel_average,
+                "diesel_price": diesel_price,
+                "trip_amount": flt(getattr(master_doc, "trip_amount", 0.0)),
+                "diesel_liters": amounts["diesel_liters"],
+                "diesel_amount": amounts["diesel_amount"],
+                "custom_calculation": 0,
+            }
+
+        if not route_payload:
+            continue
+
+        # Map to Booking Route Details child table fields
+        routes_data.append({
+            "project_route": route_master,
+            "route_name": route_payload.get("route_name") or route_master,
+            "loading": row.loading or route_payload.get("loading") or "",
+            "off_loading": row.off_loading or route_payload.get("off_loading") or "",
+            "route_type": row.route_type or route_payload.get("route_type") or "",
+            "required_time": flt(route_payload.get("required_time")),
+            "km": flt(route_payload.get("km")),
+            "fuel_average": flt(route_payload.get("fuel_average")),
+            "diesel_liters": flt(route_payload.get("diesel_liters")),
+            "diesel_price": flt(route_payload.get("diesel_price")),
+            "diesel_amount": flt(route_payload.get("diesel_amount")),
+            "trip_amount": flt(route_payload.get("trip_amount")),
+            "custom_calculation": route_payload.get("custom_calculation", 0),
+        })
+
+    return routes_data
