@@ -3,6 +3,7 @@
  "autoname": "hash",
  "creation": "2026-06-21 11:00:00",
  "doctype": "DocType",
+ "editable_grid": 1,
  "engine": "InnoDB",
  "field_order": [
   "route_master",
@@ -117,7 +118,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-08-25 09:08:18.119021",
+ "modified": "2026-08-25 10:35:24.976331",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Route Details",
