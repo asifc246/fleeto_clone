@@ -53,6 +53,7 @@ doctype_js = {
 	"Fleet Trip Expense": "public/js/trip_expense_cap.js",
 	"Vehicle": "public/js/vehicle.js",
     "Sales Order": "public/js/project_booking.js",
+    "Blanket Order": "public/js/blanket_order.js",
 }
 doctype_list_js = {
 	"Project Waybill": "public/js/project_waybill_status.js",
@@ -66,6 +67,13 @@ doc_events = {
 	"Project": {
 		"validate": "fleeto.api.project_route.validate_project_routes",
 	},
+    "Sales Order": {
+		"validate": "fleeto.api.project_booking.validate_sales_order_routes",
+	},
+    "Sales Invoice": {
+        "on_submit": "fleeto.api.sales_invoice.on_submit_sales_invoice",
+        "on_cancel": "fleeto.api.sales_invoice.on_cancel_sales_invoice"
+    }
 }
 
 override_doctype_class = {

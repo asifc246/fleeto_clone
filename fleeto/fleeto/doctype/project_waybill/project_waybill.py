@@ -62,14 +62,24 @@ class ProjectWaybill(Document):
 
 		self._validate_truck_driver_assign()
 		sync_trip_allocation_for_way_bill(self)
+		self.update_booking_status_by_route_completion()
+		self.update_sales_order_route_details()
 
 	def on_update(self):
 		if getattr(self, "_action", None) == "submit":
 			return
 		self._sync_trip_allocation_if_needed()
+		self.update_booking_status_by_route_completion()
+
+	def after_insert(self):
+		self.update_booking_status_by_route_completion()
 
 	def on_update_after_submit(self):
 		self._sync_trip_allocation_if_needed()
+		self.update_booking_status_by_route_completion()
+
+	def on_trash(self):
+		self.update_booking_status_by_route_completion()
 
 	def on_cancel(self):
 		reason, detail = validate_cancel_reason(self.cancel_reason, self.cancel_reason_detail)
@@ -87,6 +97,8 @@ class ProjectWaybill(Document):
 		self._sync_trip_allocation_if_needed()
 		# After allocation release: keep vehicle unavailable for vehicle-related cancel reasons.
 		apply_vehicle_status_for_cancel_reason(self.vehicle, reason)
+		self.update_booking_status_by_route_completion()
+		self.update_sales_order_route_details()
 
 	def before_cancel(self):
 		validate_cancel_reason(self.cancel_reason, self.cancel_reason_detail)
@@ -213,14 +225,45 @@ class ProjectWaybill(Document):
 					title=_("Driver Not Assigned"),
 				)
 
+
 	def _validate_duplicate_route_activities(self):
 		booking_no = self.get("booking_number")
 		routes = self.get("route_details") or []
+		containers = [
+			(c.get("container_number") or "").strip()
+			for c in (self.get("containers") or [])
+			if (c.get("container_number") or "").strip()
+		]
 
 		if not booking_no or not routes:
 			return
 
-		# 1. Fetch other non-cancelled Project Waybill IDs for this booking
+		def get_route_key(doc_or_dict):
+			return (
+				doc_or_dict.get("route_master"),
+				doc_or_dict.get("activity"),
+				(doc_or_dict.get("loading") or "").strip(),
+				(doc_or_dict.get("off_loading") or "").strip(),
+			)
+
+		# 1. Intra-document check: Prevent duplicate route entries within the same Waybill
+		seen_in_current = set()
+		for row in routes:
+			r_key = get_route_key(row)
+			if r_key in seen_in_current:
+				frappe.throw(
+					_(
+						"Row #{0}: Route <b>{1}</b> with Activity <b>{2}</b> is listed multiple times in this Waybill."
+					).format(
+						row.idx,
+						row.get("route_name") or row.get("route_master"),
+						row.get("activity"),
+					),
+					title=_("Duplicate Route Activity"),
+				)
+			seen_in_current.add(r_key)
+
+		# 2. Fetch other non-cancelled Project Waybill IDs for this booking
 		filters = {
 			"booking_number": booking_no,
 			"docstatus": ["!=", 2],
@@ -232,12 +275,10 @@ class ProjectWaybill(Document):
 		if not existing_waybills:
 			return
 
-		# 2. Get child table doctype dynamically from field metadata
-		child_doctype = self.meta.get_field("route_details").options or "Route Detail"
-
-		# 3. Fetch all completed route-activity pairs from previous waybills
+		# 3. Fetch completed routes & containers from existing waybills
+		child_route_doctype = self.meta.get_field("route_details").options or "Route Details"
 		existing_routes = frappe.get_all(
-			child_doctype,
+			child_route_doctype,
 			filters={
 				"parent": ["in", existing_waybills],
 				"parenttype": "Project Waybill",
@@ -245,26 +286,413 @@ class ProjectWaybill(Document):
 			fields=["parent", "route_master", "activity", "loading", "off_loading"],
 		)
 
-		# 4. Compare current rows against existing routes
+		if not existing_routes:
+			return
+
+		child_container_doctype = self.meta.get_field("containers").options or "Waybill Container"
+		existing_container_records = frappe.get_all(
+			child_container_doctype,
+			filters={
+				"parent": ["in", existing_waybills],
+				"parenttype": "Project Waybill",
+			},
+			fields=["parent", "container_number"],
+		)
+
+		wb_containers_map = {}
+		for c in existing_container_records:
+			parent = c.get("parent")
+			c_no = (c.get("container_number") or "").strip()
+			if c_no:
+				wb_containers_map.setdefault(parent, set()).add(c_no)
+
+		# Map existing (route_key, container_no) -> parent waybill
+		existing_processed_combos = {}
+		for ex in existing_routes:
+			parent = ex.get("parent")
+			r_key = get_route_key(ex)
+			wb_c_set = wb_containers_map.get(parent, set())
+
+			if wb_c_set:
+				for c_no in wb_c_set:
+					existing_processed_combos[(r_key, c_no)] = parent
+			else:
+				existing_processed_combos[(r_key, None)] = parent
+
+		# 4. Cross-document check: Compare current combinations
 		for row in routes:
-			for ex in existing_routes:
-				if (
-					ex.get("route_master") == row.get("route_master")
-					and ex.get("activity") == row.get("activity")
-					and (ex.get("loading") or "").strip() == (row.get("loading") or "").strip()
-					and (ex.get("off_loading") or "").strip() == (row.get("off_loading") or "").strip()
-				):
+			current_r_key = get_route_key(row)
+
+			if containers:
+				for c_no in containers:
+					if (current_r_key, c_no) in existing_processed_combos:
+						ex_waybill = existing_processed_combos[(current_r_key, c_no)]
+						frappe.throw(
+							_(
+								"Row #{0}: Route <b>{1}</b> with Activity <b>{2}</b> for Container <b>{3}</b> "
+								"has already been processed in Waybill <a href='/app/project-waybill/{4}' target='_blank'><b>{4}</b></a>."
+							).format(
+								row.idx,
+								row.get("route_name") or row.get("route_master"),
+								row.get("activity"),
+								c_no,
+								ex_waybill,
+							),
+							title=_("Duplicate Route Activity"),
+						)
+			else:
+				if (current_r_key, None) in existing_processed_combos:
+					ex_waybill = existing_processed_combos[(current_r_key, None)]
 					frappe.throw(
 						_(
-							"Row #{0}: Route <b>{1}</b> with Activity <b>{2}</b> (Loading: {3} &rarr; Delivery: {4}) "
-							"has already been processed in Waybill <a href='/app/project-waybill/{5}' target='_blank'><b>{5}</b></a>."
+							"Row #{0}: Route <b>{1}</b> with Activity <b>{2}</b> "
+							"has already been processed in Waybill <a href='/app/project-waybill/{3}' target='_blank'><b>{3}</b></a>."
 						).format(
 							row.idx,
 							row.get("route_name") or row.get("route_master"),
 							row.get("activity"),
-							row.get("loading") or "N/A",
-							row.get("off_loading") or "N/A",
-							ex.get("parent"),
+							ex_waybill,
 						),
 						title=_("Duplicate Route Activity"),
 					)
+
+
+	def update_booking_status_by_route_completion(self):
+		so_name = self.get("booking_number")
+		if not so_name:
+			return
+
+		# 1. Verify Sales Order exists
+		so_doctype = self.meta.get_field("booking_number").options or "Sales Order"
+		if not frappe.db.exists(so_doctype, so_name):
+			return
+
+		child_doctype = self.meta.get_field("route_details").options or "Route Detail"
+
+		# 2. Get total required routes from Sales Order
+		so_doc = frappe.get_doc(so_doctype, so_name)
+		total_routes = len(so_doc.get("custom_route_details") or [])
+
+		# 3. Check all active (non-cancelled) Waybills for this Sales Order
+		active_waybills = frappe.get_all(
+			"Project Waybill",
+			filters={"booking_number": so_name, "docstatus": ["!=", 2]},
+			pluck="name"
+		)
+
+		# Handle in-memory active list adjustments
+		if getattr(self, "flags", {}).get("in_delete") or self.docstatus == 2:
+			if self.name in active_waybills:
+				active_waybills.remove(self.name)
+		else:
+			if self.name and self.name not in active_waybills:
+				active_waybills.append(self.name)
+
+		# 4. Fetch all "Delivered" Waybill IDs from DB
+		delivered_waybills = frappe.get_all(
+			"Project Waybill",
+			filters={
+				"booking_number": so_name,
+				"status": "Delivered",
+				"docstatus": ["!=", 2]
+			},
+			pluck="name"
+		)
+
+		# Sync current in-memory document state
+		current_status = getattr(self, "status", None)
+		is_active = not getattr(self, "flags", {}).get("in_delete") and self.docstatus != 2
+
+		if is_active and current_status == "Delivered":
+			if self.name and self.name not in delivered_waybills:
+				delivered_waybills.append(self.name)
+		else:
+			if self.name in delivered_waybills:
+				delivered_waybills.remove(self.name)
+
+		# 5. Count routes belonging to Delivered Waybills only
+		completed_routes_count = 0
+		if delivered_waybills:
+			completed_routes_count = frappe.db.count(
+				child_doctype,
+				filters={
+					"parent": ["in", delivered_waybills],
+					"parenttype": "Project Waybill"
+				}
+			)
+
+		# 6. Determine Sales Order Status
+		if total_routes > 0 and completed_routes_count >= total_routes:
+			new_status = "Delivered"
+		elif len(active_waybills) > 0:
+			new_status = "Work In Progress"
+		else:
+			new_status = "Pending"
+
+		# 7. Update Sales Order document in DB
+		frappe.db.set_value(
+			so_doctype,
+			so_name,
+			{
+				"custom_total_routes": total_routes,
+				"custom_completed_routes": completed_routes_count,
+				"custom_document_status": new_status,
+			},
+			update_modified=True
+		)
+
+	# def update_sales_order_route_details(self, is_waybill_status):
+	# 	"""Updates the is_waybill flag on the linked Sales Order child table."""
+	# 	# Replace 'sales_order' and 'route_details' if your field names differ
+	# 	if not getattr(self, "booking_number", None):
+	# 		return
+
+	# 	routes = getattr(self, "route_details", []) or getattr(self, "routes", [])
+	# 	if not routes:
+	# 		return
+
+	# 	for row in routes:
+	# 		conditions = ["parent = %s", "project_route = %s"]
+	# 		values = [self.booking_number, row.route_master]
+
+	# 		if getattr(row, "shipment_number", None):
+	# 			conditions.append("shipment_number = %s")
+	# 			values.append(row.shipment_number)
+
+	# 		if getattr(row, "activity", None):
+	# 			conditions.append("activity = %s")
+	# 			values.append(row.activity)
+
+	# 		frappe.db.sql(f"""
+	# 			UPDATE `tabBooking Route Details`
+	# 			SET is_waybill = %s
+	# 			WHERE {' AND '.join(conditions)}
+	# 		""", [is_waybill_status] + values)
+
+	from frappe.utils import cint
+
+
+	def update_sales_order_route_details(self):
+		"""
+		Recalculates and updates the `is_waybill` status on the linked Sales Order's route table.
+		Sets is_waybill = 1 ONLY if all containers for the route have been processed in active waybills.
+		"""
+		booking_no = self.get("booking_number")
+		if not booking_no:
+			return
+
+		# 1. Fetch Sales Order and its defined containers & routes
+		if not frappe.db.exists("Sales Order", booking_no):
+			return
+
+		so = frappe.get_doc("Sales Order", booking_no)
+		so_containers = so.get("custom_containers") or []
+		so_container_numbers = [
+			(c.get("container_no") or c.get("container_number") or "").strip().upper()
+			for c in so_containers
+			if (c.get("container_no") or c.get("container_number") or "").strip()
+		]
+		target_container_qty = cint(so.get("custom_container_qty") or so.get("container_qty") or len(so_container_numbers) or 1)
+
+		# 2. Fetch all active (non-cancelled) Project Waybills for this booking
+		active_pwbs = frappe.get_all(
+			"Project Waybill",
+			filters={
+				"booking_number": booking_no,
+				"docstatus": ["!=", 2],  # Exclude cancelled waybills
+			},
+			pluck="name",
+		)
+
+		# 3. Aggregate completed route-container pairs from active waybills
+		route_completed_containers = {}
+		route_processed_count = {}
+
+		if active_pwbs:
+			# Get routes in active waybills
+			child_route_doctype = self.meta.get_field("route_details").options or "Route Details"
+			pwb_routes = frappe.get_all(
+				child_route_doctype,
+				filters={"parent": ["in", active_pwbs], "parenttype": "Project Waybill"},
+				fields=["parent", "route_master", "activity"],
+			)
+
+			# Get containers in active waybills
+			child_container_doctype = self.meta.get_field("containers").options or "Waybill Container"
+			pwb_containers = frappe.get_all(
+				child_container_doctype,
+				filters={"parent": ["in", active_pwbs], "parenttype": "Project Waybill"},
+				fields=["parent", "container_number"],
+			)
+
+			# Map Waybill -> Container list
+			pwb_to_containers = {}
+			for c in pwb_containers:
+				c_no = (c.get("container_number") or "").strip().upper()
+				if c_no:
+					pwb_to_containers.setdefault(c.parent, set()).add(c_no)
+
+			# Count executions per route
+			for r in pwb_routes:
+				r_key = (
+					(r.get("route_master") or "").strip().upper(),
+					(r.get("activity") or "").strip().upper(),
+				)
+				route_processed_count[r_key] = route_processed_count.get(r_key, 0) + 1
+
+				assigned_containers = pwb_to_containers.get(r.parent, set())
+				if r_key not in route_completed_containers:
+					route_completed_containers[r_key] = set()
+				for c_no in assigned_containers:
+					route_completed_containers[r_key].add(c_no)
+
+		# 4. Check each route in the Sales Order and update is_waybill accordingly
+		child_table_field = "custom_route_details" if hasattr(so, "custom_route_details") else "route_details"
+		so_routes = so.get(child_table_field) or []
+
+		for row in so_routes:
+			r_key = (
+				(row.get("project_route") or row.get("route_master") or "").strip().upper(),
+				(row.get("activity") or "").strip().upper(),
+			)
+
+			# Determine if this specific route has completed all containers
+			if so_container_numbers:
+				completed_set = route_completed_containers.get(r_key, set())
+				all_done = all(c in completed_set for c in so_container_numbers)
+			else:
+				times_done = route_processed_count.get(r_key, 0)
+				all_done = times_done >= target_container_qty
+
+			new_status = 1 if all_done else 0
+
+			# Update the Sales Order child table row directly
+			child_doctype = row.doctype or "Booking Route Details"
+			frappe.db.set_value(child_doctype, row.name, "is_waybill", new_status, update_modified=False)
+
+		frappe.db.commit()
+
+
+
+@frappe.whitelist()
+def get_pending_so_details(sales_order, current_waybill=None):
+    if not sales_order:
+        return {}
+
+    so = frappe.get_doc("Sales Order", sales_order)
+
+    # 1. Get other active Project Waybills for this Sales Order
+    filters = {
+        "booking_number": sales_order,
+        "docstatus": ["!=", 2],
+    }
+    if current_waybill and not current_waybill.startswith("new-project-waybill-"):
+        filters["name"] = ["!=", current_waybill]
+
+    existing_pwbs = frappe.get_all("Project Waybill", filters=filters, pluck="name")
+
+    # 2. Fetch existing completed (route, container) pairs
+    completed_combos = set()
+    if existing_pwbs:
+        routes = frappe.get_all(
+            "Route Details",
+            filters={"parent": ["in", existing_pwbs], "parenttype": "Project Waybill"},
+            fields=["parent", "route_master", "activity", "loading", "off_loading"]
+        )
+        containers = frappe.get_all(
+            "Waybill Container",
+            filters={"parent": ["in", existing_pwbs], "parenttype": "Project Waybill"},
+            fields=["parent", "container_number"]
+        )
+
+        pwb_containers = {}
+        for c in containers:
+            c_no = (c.get("container_number") or "").strip().upper()
+            if c_no:
+                pwb_containers.setdefault(c.parent, set()).add(c_no)
+
+        for r in routes:
+            r_key = (
+                (r.get("route_master") or "").strip().upper(),
+                (r.get("activity") or "").strip().upper(),
+                (r.get("loading") or "").strip().upper(),
+                (r.get("off_loading") or "").strip().upper(),
+            )
+            c_list = pwb_containers.get(r.parent, set())
+            if c_list:
+                for c_no in c_list:
+                    completed_combos.add((r_key, c_no))
+            else:
+                completed_combos.add((r_key, None))
+
+    # 3. Process Sales Order Containers
+    raw_containers = so.get("custom_containers") or []
+    all_so_containers = []
+    for c in raw_containers:
+        c_no = (c.get("container_no") or c.get("container_number") or "").strip().upper()
+        if c_no:
+            all_so_containers.append({
+                "container_number": c_no,
+                "container_type": c.get("container_type") or "20DC",
+                "container_weight": c.get("container_weight") or 1000
+            })
+
+    # 4. Filter Routes
+    raw_routes = so.get("custom_route_details") or []
+    pending_routes = []
+
+    for r in raw_routes:
+        if cint(r.get("is_waybill") or r.get("custom_is_waybill")):
+            continue
+
+        r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
+        r_activity = (r.get("activity") or "").strip().upper()
+        r_load = (r.get("loading") or "").strip().upper()
+        r_offload = (r.get("off_loading") or "").strip().upper()
+
+        r_key = (r_master, r_activity, r_load, r_offload)
+
+        if all_so_containers:
+            # Check if all containers have completed this route
+            all_done = all((r_key, c["container_number"]) in completed_combos for c in all_so_containers)
+            if not all_done:
+                pending_routes.append(r.as_dict() if hasattr(r, "as_dict") else dict(r))
+        else:
+            if (r_key, None) not in completed_combos:
+                pending_routes.append(r.as_dict() if hasattr(r, "as_dict") else dict(r))
+
+    # 5. Filter Containers (Only keep containers with remaining pending routes)
+    pending_containers = []
+    if all_so_containers and pending_routes:
+        for c in all_so_containers:
+            c_no = c["container_number"]
+            # Keep if at least one pending route has not been run by this container
+            has_pending = False
+            for r in pending_routes:
+                r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
+                r_activity = (r.get("activity") or "").strip().upper()
+                r_load = (r.get("loading") or "").strip().upper()
+                r_offload = (r.get("off_loading") or "").strip().upper()
+                r_key = (r_master, r_activity, r_load, r_offload)
+
+                if (r_key, c_no) not in completed_combos:
+                    has_pending = True
+                    break
+            if has_pending:
+                pending_containers.append(c)
+
+    return {
+        "so": {
+            "customer": so.get("customer") or "",
+            "company": so.get("company") or "",
+            "project": so.get("custom_booking_project") or so.get("project") or "",
+            "customer_po": so.get("custom_order_number_or_cro_number") or so.get("po_no") or "",
+            "total_trip_km": so.get("custom_total_trip_km") or so.get("total_trip_km") or 0,
+            "total_diesel_cost": so.get("custom_total_diesel_cost") or so.get("total_diesel_cost") or 0,
+            "total_trip_amount": so.get("custom_total_trip_amount") or so.get("total_trip_amount") or 0,
+            "legs": so.get("custom_legs") or so.get("legs") or 0,
+            "custom_operation_template": so.get("custom_operation_template") or "",
+        },
+        "pending_routes": pending_routes,
+        "pending_containers": pending_containers,
+    }

@@ -22,8 +22,10 @@
   "container_qty",
   "containers",
   "operation_type",
+  "sales_invoice",
   "section_break_fleet",
   "driver",
+  "driver_name",
   "truck_driver_assign",
   "column_break_iexc",
   "vehicle",
@@ -114,7 +116,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Status",
-   "options": "Create\nLoading\nLeave\nArrive\nDelivered\nCanceled",
+   "options": "Create\nLoading\nLeave\nArrive\nDelivered\nCanceled\nInvoiced",
    "read_only": 1
   },
   {
@@ -429,6 +431,7 @@
    "options": "FULL CONTAINER\nEMPTY CONTAINER\nLIVE LOADING\nPOLIMER\nPLASTIC\nIORN"
   },
   {
+   "allow_on_submit": 1,
    "default": "Today",
    "fieldname": "posting_date",
    "fieldtype": "Date",
@@ -471,13 +474,27 @@
    "fieldtype": "Link",
    "label": "Booking Number",
    "options": "Sales Order"
+  },
+  {
+   "fetch_from": "driver.full_name",
+   "fieldname": "driver_name",
+   "fieldtype": "Data",
+   "label": "Driver Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sales_invoice",
+   "fieldtype": "Link",
+   "label": "Sales Invoice",
+   "options": "Sales Invoice",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-08-24 23:19:50.627884",
+ "modified": "2026-08-28 00:27:11.315187",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",

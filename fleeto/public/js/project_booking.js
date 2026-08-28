@@ -20,35 +20,55 @@ frappe.ui.form.on("Sales Order", {
         render_activity_details(frm);
 
         if (frm.doc.docstatus === 1) {
-            // Remove any standard or previously rendered button under the 'Create' menu
-            frm.page.remove_inner_button(__('Project Waybill'), __('Create'));
+        // Remove any standard or previously rendered button under the 'Create' menu
+        frm.page.remove_inner_button(__('Project Waybill'), __('Create'));
 
-            frm.add_custom_button(__('Project Waybill'), function () {
+        frm.add_custom_button(__('Project Waybill'), function () {
+            // Clear cached copy in locals to guarantee fresh server data
+            if (locals[frm.doctype] && locals[frm.doctype][frm.doc.name]) {
+                delete locals[frm.doctype][frm.doc.name];
+            }
+
+            // Fetch fresh document state directly from the database
+            frappe.db.get_doc(frm.doctype, frm.doc.name).then(fresh_doc => {
+                // 1. Filter out routes where is_waybill is checked
+                const raw_route_rows = fresh_doc.custom_route_details || [];
+                const route_rows = raw_route_rows.filter(r => !cint(r.is_waybill || r.custom_is_waybill));
+
+                // Guard: Stop execution if all routes are already converted
+                if (raw_route_rows.length > 0 && route_rows.length === 0) {
+                    frappe.msgprint({
+                        title: __('Cannot Create Waybill'),
+                        indicator: 'orange',
+                        message: __('All route details in this document have already been converted to Waybills.')
+                    });
+                    return;
+                }
+
                 frappe.model.with_doctype('Project Waybill', function () {
                     let waybill = frappe.model.get_new_doc('Project Waybill');
 
-                    // 1. Map Parent Fields
-                    waybill.customer = frm.doc.customer;
-                    waybill.company = frm.doc.company;
-                    waybill.project = frm.doc.custom_booking_project || frm.doc.project || "";
-                    waybill.customer_po = frm.doc.custom_order_number_or_cro_number || frm.doc.po_no || "";
-                    waybill.posting_date = frm.doc.transaction_date || frappe.datetime.now_date();
-                    waybill.booking_number = frm.doc.name
+                    // 2. Map Parent Fields from fresh_doc
+                    waybill.customer = fresh_doc.customer;
+                    waybill.company = fresh_doc.company;
+                    waybill.project = fresh_doc.custom_booking_project || fresh_doc.project || "";
+                    waybill.customer_po = fresh_doc.custom_order_number_or_cro_number || fresh_doc.po_no || "";
+                    waybill.posting_date = fresh_doc.transaction_date || frappe.datetime.now_date();
+                    waybill.booking_number = fresh_doc.name;
 
                     // Totals
-                    waybill.container_qty = cint(frm.doc.custom_container_qty || frm.doc.container_qty || 0);
-                    waybill.total_trip_km = flt(frm.doc.custom_total_trip_km || frm.doc.total_trip_km || 0);
-                    waybill.total_diesel_cost = flt(frm.doc.custom_total_diesel_cost || frm.doc.total_diesel_cost || 0);
-                    waybill.total_trip_amount = flt(frm.doc.custom_total_trip_amount || frm.doc.total_trip_amount || 0);
-                    waybill.legs = flt(frm.doc.custom_legs || frm.doc.legs || 0);
+                    waybill.container_qty = cint(fresh_doc.custom_container_qty || fresh_doc.container_qty || 0);
+                    waybill.total_trip_km = flt(fresh_doc.custom_total_trip_km || fresh_doc.total_trip_km || 0);
+                    waybill.total_diesel_cost = flt(fresh_doc.custom_total_diesel_cost || fresh_doc.total_diesel_cost || 0);
+                    waybill.total_trip_amount = flt(fresh_doc.custom_total_trip_amount || fresh_doc.total_trip_amount || 0);
+                    waybill.legs = flt(fresh_doc.custom_legs || fresh_doc.legs || 0);
 
-                    // 2. Map Route Details Child Table
-                    const route_rows = frm.doc.custom_route_details || [];
+                    // 3. Map Route Details Child Table (Filtered)
+                    waybill.route_details = [];
                     if (route_rows.length > 0) {
                         waybill.loading_location = route_rows[0].loading || "";
                         waybill.delivery_location = route_rows[route_rows.length - 1].off_loading || "";
 
-                        waybill.route_details = [];
                         route_rows.forEach(r => {
                             let child = frappe.model.add_child(waybill, 'Route Details', 'route_details');
                             child.route_master = r.project_route || r.route_master;
@@ -66,12 +86,17 @@ frappe.ui.form.on("Sales Order", {
                             child.trip_amount = flt(r.trip_amount);
                             child.shipment_number = r.shipment_number || "";
                         });
+                    } else {
+                        waybill.loading_location = "";
+                        waybill.delivery_location = "";
                     }
 
-                    // 3. Map Containers Child Table
-                    const container_rows = frm.doc.custom_containers || [];
+                    // 4. Map Containers Child Table (Filtered)
+                    const raw_container_rows = fresh_doc.custom_containers || [];
+                    const container_rows = raw_container_rows.filter(c => !cint(c.is_waybill || c.custom_is_waybill));
+                    
+                    waybill.containers = [];
                     if (container_rows.length > 0) {
-                        waybill.containers = [];
                         container_rows.forEach(c => {
                             let child = frappe.model.add_child(waybill, 'Waybill Container', 'containers');
                             child.container_number = c.container_no || c.container_number || "";
@@ -80,16 +105,17 @@ frappe.ui.form.on("Sales Order", {
                         });
                     }
 
-                    if (frm.doc.custom_operation_template) {
-                        
-                            let child = frappe.model.add_child(waybill, 'Operations Table', 'operations');
-                            child.operation_template = frm.doc.custom_operation_template || "";
+                    // 5. Map Operations Table
+                    if (fresh_doc.custom_operation_template) {
+                        let child = frappe.model.add_child(waybill, 'Operations Table', 'operations');
+                        child.operation_template = fresh_doc.custom_operation_template || "";
                     }
 
                     frappe.set_route('Form', 'Project Waybill', waybill.name);
                 });
-            }, __('Create'));
-        }
+            });
+        }, __('Create'));
+    }
 
         if (frm.doc.docstatus === 0) {
             let html_field_name = 'custom_order_number';
@@ -248,6 +274,8 @@ frappe.ui.form.on("Sales Order", {
                 });
             });
         }
+
+        render_waybill_activity_progress(frm);
     },
 
     custom_operation_template(frm) {
@@ -376,6 +404,13 @@ frappe.ui.form.on("Sales Order", {
     custom_transporter(frm) {
         calculate_booking_route_totals(frm);
     },
+    custom_total_routes(frm) {
+        render_route_progress_bar(frm);
+    },
+    
+    custom_completed_routes(frm) {
+        render_route_progress_bar(frm);
+    }
 });
 
 frappe.ui.form.on("Booking Route Details", {
@@ -653,4 +688,190 @@ function set_fleet_queries(frm) {
 			filters: { project: frm.doc.custom_booking_project },
 		};
 	});
+}
+
+async function render_waybill_activity_progress(frm) {
+    const booking_no = frm.doc.booking_number || frm.doc.name;
+    const route_details = frm.doc.custom_route_details || [];
+
+    // Base items from the child table
+    const items = route_details
+        .filter(r => r.project_route || r.route_name || r.activity)
+        .map(r => ({
+            route: r.route_name || r.project_route || '-',
+            activity: r.activity || '-',
+            waybill_id: null,
+            status: 'Pending',
+            docstatus: 0,
+            driver_name: '-',
+            vehicle: '-',
+            transporter: '-',
+            container_qty: 0,
+            containers: []
+        }));
+
+    let waybills = [];
+
+    // 1. Fetch non-cancelled Waybills via Python API (bypasses permission locks)
+    if (!frm.is_new() && booking_no) {
+        try {
+            const response = await frappe.call({
+                method: 'fleeto.api.project_booking.get_waybill_progress_details', // <-- UPDATE YOUR PYTHON PATH HERE
+                args: {
+                    booking_number: booking_no
+                }
+            });
+
+            waybills = response.message || [];
+
+            // 2. Map fetched waybills to child table rows by sequence
+            items.forEach((item, idx) => {
+                const matchedWb = waybills[idx];
+                if (matchedWb) {
+                    item.waybill_id = matchedWb.name;
+                    item.status = matchedWb.status || (matchedWb.docstatus === 1 ? 'Submitted' : 'Draft');
+                    item.docstatus = matchedWb.docstatus;
+                    item.driver_name = matchedWb.driver_name || '-';
+                    item.vehicle = matchedWb.vehicle || '-';
+                    item.transporter = matchedWb.transporter || '-';
+                    item.container_qty = matchedWb.container_qty || 0;
+                    item.containers = matchedWb.containers || [];
+                }
+            });
+        } catch (e) {
+            console.error('Error fetching Project Waybills:', e);
+        }
+    }
+
+    // 3. Count completion ONLY when status is explicitly 'Delivered'
+    const total = items.length;
+    const completed = items.filter(item => {
+        const st = (item.status || '').trim().toLowerCase();
+        return st === 'delivered';
+    }).length;
+
+    let percent = 0;
+    if (total > 0) {
+        percent = Math.min(100, Math.round((completed / total) * 100));
+    }
+
+    // 4. Determine overall status matching backend logic
+    let barColor = "#8d99a6"; // Default Pending (Grey)
+    let statusLabel = "Pending";
+
+    if (total > 0 && completed >= total) {
+        barColor = "#28a745"; // Delivered / Completed (Green)
+        statusLabel = "Delivered";
+    } else if (waybills.length > 0 || completed > 0) {
+        barColor = "#ffa00a"; // Work In Progress (Orange)
+        statusLabel = "Work In Progress";
+    }
+
+    // Status badge styling helper
+    const getBadgeStyle = (status) => {
+        const st = (status || '').toLowerCase();
+        if (st === 'delivered') {
+            return { bg: '#eaf7ed', color: '#28a745', border: '#c3e6cb' }; // Green
+        } else if (['in transit', 'wip', 'work in progress', 'open', 'submitted'].includes(st)) {
+            return { bg: '#fff8e6', color: '#ffa00a', border: '#ffeeba' }; // Orange
+        } else if (['cancelled', 'rejected'].includes(st)) {
+            return { bg: '#fde8e8', color: '#e24c4c', border: '#f5c6cb' }; // Red
+        }
+        return { bg: '#f0f4f8', color: '#6c757d', border: '#d1d8dd' }; // Neutral / Draft / Pending
+    };
+
+    // 5. Build HTML table rows
+    let rowsHtml = items.map((item, idx) => {
+        const badge = getBadgeStyle(item.status);
+        const waybillCell = item.waybill_id
+            ? `<a href="/app/project-waybill/${encodeURIComponent(item.waybill_id)}" style="font-weight: 600; text-decoration: none;">${frappe.utils.escape_html(item.waybill_id)}</a>`
+            : `<span style="color: var(--text-muted); font-style: italic;">Not Generated</span>`;
+
+        // Render Container Badges (Number + Type)
+        const containersHtml = item.containers.length > 0
+            ? item.containers.map(c => {
+                const label = c.type ? `${c.number} (${c.type})` : c.number;
+                return `<span style="display: inline-block; font-size: 10px; margin: 1px 2px; padding: 2px 6px; border-radius: 3px; background: #eef2f7; border: 1px solid #d8e2ec; white-space: nowrap;">${frappe.utils.escape_html(label)}</span>`;
+            }).join(' ')
+            : '<span style="color: var(--text-muted);">-</span>';
+
+        return `
+            <tr style="border-bottom: 1px solid var(--border-color, #ebeff2);">
+                <td style="padding: 6px 8px; text-align: center; color: var(--text-muted); width: 30px;">${idx + 1}</td>
+                <td style="padding: 6px 8px; font-weight: 500;">${frappe.utils.escape_html(item.route)}</td>
+                <td style="padding: 6px 8px; color: var(--text-color); font-weight: 500;">
+                    <span style="display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 3px; background: var(--bg-light-gray, #f0f4f8); border: 1px solid var(--border-color, #d1d8dd);">
+                        ${frappe.utils.escape_html(item.activity)}
+                    </span>
+                </td>
+                <td style="padding: 6px 8px;">${waybillCell}</td>
+                <td style="padding: 6px 8px;">${frappe.utils.escape_html(item.driver_name)}</td>
+                <td style="padding: 6px 8px;">${frappe.utils.escape_html(item.vehicle)}</td>
+                <td style="padding: 6px 8px;">${frappe.utils.escape_html(item.transporter)}</td>
+                <td style="padding: 6px 8px; text-align: center; width: 60px;">${item.waybill_id ? item.container_qty : '-'}</td>
+                <td style="padding: 6px 8px; max-width: 180px;">${containersHtml}</td>
+                <td style="padding: 6px 8px; width: 110px;">
+                    <span style="display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 4px; background: ${badge.bg}; color: ${badge.color}; border: 1px solid ${badge.border}; font-weight: 600;">
+                        ${frappe.utils.escape_html(item.status)}
+                    </span>
+                </td>
+            </tr>
+        `;
+    }).join('');
+
+    // 6. Render Full Component
+    const html = `
+        <div style="margin: 8px 0; font-family: inherit;">
+            <!-- Progress Bar -->
+            <div style="display: flex; justify-content: space-between; margin-bottom: 6px; font-weight: 500; font-size: 13px;">
+                <span>Activity Progress: <b>${completed}</b> / <b>${total}</b> Delivered</span>
+                <span style="color: ${barColor}; font-weight: 600;">${percent}% (${statusLabel})</span>
+            </div>
+            <div style="background-color: #ebf0f5; border-radius: 6px; height: 10px; width: 100%; overflow: hidden; box-shadow: inset 0 1px 2px rgba(0,0,0,0.05); margin-bottom: 10px;">
+                <div style="background-color: ${barColor}; width: ${percent}%; height: 100%; transition: width 0.4s ease; border-radius: 6px;"></div>
+            </div>
+
+            <!-- Table -->
+            ${items.length ? `
+                <div style="max-height: 260px; overflow-y: auto; overflow-x: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 6px;">
+                    <table style="width: 100%; min-width: 900px; font-size: 12px; border-collapse: collapse;">
+                        <thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
+                            <tr style="border-bottom: 1px solid var(--border-color, #d1d8dd);">
+                                <th style="padding: 6px 8px; text-align: center; width: 30px;">#</th>
+                                <th style="padding: 6px 8px; text-align: left;">Route</th>
+                                <th style="padding: 6px 8px; text-align: left;">Activity</th>
+                                <th style="padding: 6px 8px; text-align: left;">Project Waybill ID</th>
+                                <th style="padding: 6px 8px; text-align: left;">Driver</th>
+                                <th style="padding: 6px 8px; text-align: left;">Vehicle</th>
+                                <th style="padding: 6px 8px; text-align: left;">Transporter</th>
+                                <th style="padding: 6px 8px; text-align: center; width: 60px;">Qty</th>
+                                <th style="padding: 6px 8px; text-align: left;">Containers (Type)</th>
+                                <th style="padding: 6px 8px; text-align: left; width: 110px;">Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>${rowsHtml}</tbody>
+                    </table>
+                </div>
+            ` : `
+                <div style="padding: 8px; text-align: center; color: var(--text-muted); font-size: 12px; border: 1px dashed var(--border-color, #d1d8dd); border-radius: 4px;">
+                    No routes found in Route Details.
+                </div>
+            `}
+        </div>
+    `;
+
+    const htmlField = frm.get_field('custom_route_progress_html') || frm.get_field('custom_activity_details');
+    if (htmlField) {
+        htmlField.$wrapper.html(html);
+    }
+
+    // 7. Update Dashboard Headline
+    frm.dashboard.clear_headline();
+    if (total > 0) {
+        const indicatorColor = (completed >= total) ? "green" : (waybills.length > 0 ? "orange" : "gray");
+        frm.dashboard.set_headline(
+            `<b>Activity Progress:</b> ${completed}/${total} delivered (${percent}%)`,
+            indicatorColor
+        );
+    }
 }

@@ -1421,7 +1421,6 @@ function set_driver_from_vehicle(frm) {
 
 function setup_sales_order_search(frm) {
     const html_field_name = 'order_number_or_booking_number_search';
-    
     if (!frm.fields_dict[html_field_name]) return;
     
     const field_wrapper = frm.fields_dict[html_field_name].$wrapper;
@@ -1449,15 +1448,13 @@ function setup_sales_order_search(frm) {
 
     frappe.db.get_list('Sales Order', {
         fields: ['name', 'custom_order_number_or_cro_number', 'customer', 'project', 'custom_booking_project'],
-        filters: [
-            ['docstatus', '!=', 2]
-        ],
+        filters: [['docstatus', '!=', 2]],
         order_by: 'creation desc',
         limit: 50
     }).then(records => {
         function renderList(query = '') {
             $list.empty();
-            query = query.toLowerCase().trim();
+            query = (query || '').toLowerCase().trim();
 
             let filtered = (records || []).filter(r => {
                 let so_name = (r.name || '').toLowerCase();
@@ -1491,15 +1488,13 @@ function setup_sales_order_search(frm) {
             $list.show();
         }
 
-        $input.on('focus click', function() {
+        $input.off('focus click input').on('focus click', function() {
+            renderList($(this).val());
+        }).on('input', function() {
             renderList($(this).val());
         });
 
-        $input.on('input', function() {
-            renderList($(this).val());
-        });
-
-        $list.on('click', 'a.dropdown-item:not(.disabled)', function(e) {
+        $list.off('click').on('click', 'a.dropdown-item:not(.disabled)', function(e) {
             e.preventDefault();
             let selected_so = $(this).data('so');
             let selected_cro = $(this).data('cro');
@@ -1507,88 +1502,103 @@ function setup_sales_order_search(frm) {
             $input.val(selected_so + (selected_cro ? ` (${selected_cro})` : ''));
             $list.hide();
 
-            frappe.model.with_doc('Sales Order', selected_so, function() {
-                let so = frappe.get_doc('Sales Order', selected_so);
+            // Call server method for calculation
+            frappe.call({
+                method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_pending_so_details", // Adjust module path if different
+                args: {
+                    sales_order: selected_so,
+                    current_waybill: frm.doc.name
+                },
+                freeze: true,
+                freeze_message: __("Calculating pending routes & containers..."),
+                callback: function(r) {
+                    if (!r.message) return;
+                    const data = r.message;
+                    const so = data.so;
+                    const pending_routes = data.pending_routes || [];
+                    const pending_containers = data.pending_containers || [];
 
-                // 1. Parent Fields
-                frm.set_value({
-                    'customer': so.customer || '',
-                    'company': so.company || '',
-                    'project': so.custom_booking_project || so.project || '',
-                    'customer_po': so.custom_order_number_or_cro_number || so.po_no || '',
-                    'container_qty': cint(so.custom_container_qty || so.container_qty || 0),
-                    'total_trip_km': cint(so.custom_total_trip_km || so.total_trip_km || 0),
-                    'total_diesel_cost': flt(so.custom_total_diesel_cost || so.total_diesel_cost || 0),
-                    'total_trip_amount': flt(so.custom_total_trip_amount || so.total_trip_amount || 0),
-                    'legs': flt(so.custom_legs || so.legs || 0)
-                });
-
-                if (frm.fields_dict['booking_number']) {
-                    frm.set_value('booking_number', so.name);
-                }
-
-                // 2. Route Details Child Table
-                const route_rows = so.custom_route_details || [];
-                frm.clear_table('route_details');
-
-                if (route_rows.length > 0) {
-                    frm.set_value('loading_location', route_rows[0].loading || '');
-                    frm.set_value('delivery_location', route_rows[route_rows.length - 1].off_loading || '');
-
-                    route_rows.forEach(r => {
-                        let row = frm.add_child('route_details');
-                        row.route_master = r.project_route || r.route_master || '';
-                        row.route_name = r.route_name || '';
-                        row.activity = r.activity || '';
-                        row.loading = r.loading || '';
-                        row.off_loading = r.off_loading || '';
-                        row.route_type = r.route_type || '';
-                        row.required_time = flt(r.required_time);
-                        row.km = flt(r.km);
-                        row.fuel_average = flt(r.fuel_average);
-                        row.diesel_liters = flt(r.diesel_liters);
-                        row.diesel_price = flt(r.diesel_price);
-                        row.diesel_amount = flt(r.diesel_amount);
-                        row.trip_amount = flt(r.trip_amount);
-                        row.shipment_number = r.shipment_number || '';
+                    // 1. Set Parent Fields
+                    frm.set_value({
+                        'customer': so.customer || '',
+                        'company': so.company || '',
+                        'project': so.project || '',
+                        'customer_po': so.customer_po || '',
+                        'total_trip_km': cint(so.total_trip_km || 0),
+                        'total_diesel_cost': flt(so.total_diesel_cost || 0),
+                        'total_trip_amount': flt(so.total_trip_amount || 0),
+                        'legs': flt(so.legs || 0)
                     });
-                }
-                frm.refresh_field('route_details');
 
-                // 3. Containers Child Table
-                const container_rows = so.custom_containers || [];
-                frm.clear_table('containers');
+                    if (frm.fields_dict['booking_number']) {
+                        frm.set_value('booking_number', selected_so);
+                    }
 
-                if (container_rows.length > 0) {
-                    container_rows.forEach(c => {
+                    // 2. Set Containers Child Table
+                    frm.clear_table('containers');
+                    pending_containers.forEach(c => {
                         let row = frm.add_child('containers');
-                        row.container_number = c.container_no || c.container_number || '';
+                        row.container_number = c.container_number;
                         row.container_type = c.container_type || '20DC';
                         row.container_weight = cint(c.container_weight || 1000);
                     });
+                    frm.refresh_field('containers');
+                    frm.set_value('container_qty', pending_containers.length);
+
+                    // 3. Set Route Details Child Table
+                    frm.clear_table('route_details');
+                    if (pending_routes.length > 0) {
+                        frm.set_value('loading_location', pending_routes[0].loading || '');
+                        frm.set_value('delivery_location', pending_routes[pending_routes.length - 1].off_loading || '');
+
+                        pending_routes.forEach(r => {
+                            let row = frm.add_child('route_details');
+                            row.route_master = r.project_route || r.route_master || '';
+                            row.route_name = r.route_name || '';
+                            row.activity = r.activity || '';
+                            row.loading = r.loading || '';
+                            row.off_loading = r.off_loading || '';
+                            row.route_type = r.route_type || '';
+                            row.required_time = flt(r.required_time);
+                            row.km = flt(r.km);
+                            row.fuel_average = flt(r.fuel_average);
+                            row.diesel_liters = flt(r.diesel_liters);
+                            row.diesel_price = flt(r.diesel_price);
+                            row.diesel_amount = flt(r.diesel_amount);
+                            row.trip_amount = flt(r.trip_amount);
+                            row.shipment_number = r.shipment_number || '';
+                        });
+                    } else {
+                        frm.set_value('loading_location', '');
+                        frm.set_value('delivery_location', '');
+                    }
+                    frm.refresh_field('route_details');
+
+                    // 4. Operations
+                    if (so.custom_operation_template && frm.fields_dict['operations']) {
+                        frm.clear_table('operations');
+                        let op_row = frm.add_child('operations');
+                        op_row.operation_template = so.custom_operation_template;
+                        frm.refresh_field('operations');
+                    }
+
+                    if (pending_routes.length === 0) {
+                        frappe.msgprint({
+                            title: __('All Routes Completed'),
+                            message: __('All routes for Sales Order <b>{0}</b> have been completed.', [selected_so]),
+                            indicator: 'orange'
+                        });
+                    } else {
+                        frappe.show_alert({
+                            message: __('Loaded {0} pending route(s) and {1} container(s)', [pending_routes.length, pending_containers.length]),
+                            indicator: 'green'
+                        });
+                    }
                 }
-                frm.refresh_field('containers');
-
-                // 4. Operations Table
-                if (so.custom_operation_template && frm.fields_dict['operations']) {
-                    frm.clear_table('operations');
-                    let op_row = frm.add_child('operations');
-                    op_row.operation_template = so.custom_operation_template;
-                    frm.refresh_field('operations');
-                }
-
-                // Reset validation flags on import
-                frm.flags.route_validation_done = false;
-                frm.flags.container_validation_done = false;
-
-                frappe.show_alert({
-                    message: __('Sales Order {0} details populated successfully', [selected_so]),
-                    indicator: 'green'
-                });
             });
         });
 
-        $(document).on('click.pwb_so_search', function(e) {
+        $(document).off('click.pwb_so_search').on('click.pwb_so_search', function(e) {
             if (!$(e.target).closest(field_wrapper).length) {
                 $list.hide();
             }
