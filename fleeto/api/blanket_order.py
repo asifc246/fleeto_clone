@@ -200,3 +200,48 @@ def get_waybill_items_for_blanket_order(customer, project, from_date, to_date, b
 
     bo_doc.save()
     return {"status": "success", "rows_updated": len(bo_doc.items)}
+
+from frappe.model.mapper import get_mapped_doc
+
+@frappe.whitelist()
+def make_sales_invoice(source_name, target_doc=None):
+    def set_missing_values(source, target):
+        target.run_method("set_missing_values")
+        target.run_method("calculate_taxes_and_totals")
+
+    doclist = get_mapped_doc(
+        "Blanket Order",
+        source_name,
+        {
+            "Blanket Order": {
+                "doctype": "Sales Invoice",
+                "field_map": {
+                    "customer": "customer",
+                    "company": "company",
+                    "custom_project": "project"
+                },
+                "validation": {
+                    "docstatus": ["in", [0, 1]]  # Allows both Draft and Submitted Blanket Orders
+                }
+            },
+            "Blanket Order Item": {
+                "doctype": "Sales Invoice Item",
+                "field_map": {
+                    "name": "blanket_order_item",
+                    "parent": "blanket_order",
+                    "item_code": "item_code",
+                    "item_name": "item_name",
+                    "qty": "qty",
+                    "rate": "rate",
+                    "custom_uom": "uom",
+                    "custom_operation_price_rule_template": "custom_operation_price_rule_template",
+                    "custom_waybills": "custom_waybills"
+                },
+                "condition": lambda doc: doc.qty > 0  # Filters out 0-qty items
+            }
+        },
+        target_doc,
+        set_missing_values
+    )
+
+    return doclist
