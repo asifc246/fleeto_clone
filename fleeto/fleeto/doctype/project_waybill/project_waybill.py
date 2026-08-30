@@ -441,33 +441,6 @@ class ProjectWaybill(Document):
 			update_modified=True
 		)
 
-	# def update_sales_order_route_details(self, is_waybill_status):
-	# 	"""Updates the is_waybill flag on the linked Sales Order child table."""
-	# 	# Replace 'sales_order' and 'route_details' if your field names differ
-	# 	if not getattr(self, "booking_number", None):
-	# 		return
-
-	# 	routes = getattr(self, "route_details", []) or getattr(self, "routes", [])
-	# 	if not routes:
-	# 		return
-
-	# 	for row in routes:
-	# 		conditions = ["parent = %s", "project_route = %s"]
-	# 		values = [self.booking_number, row.route_master]
-
-	# 		if getattr(row, "shipment_number", None):
-	# 			conditions.append("shipment_number = %s")
-	# 			values.append(row.shipment_number)
-
-	# 		if getattr(row, "activity", None):
-	# 			conditions.append("activity = %s")
-	# 			values.append(row.activity)
-
-	# 		frappe.db.sql(f"""
-	# 			UPDATE `tabBooking Route Details`
-	# 			SET is_waybill = %s
-	# 			WHERE {' AND '.join(conditions)}
-	# 		""", [is_waybill_status] + values)
 
 	from frappe.utils import cint
 
@@ -692,6 +665,7 @@ def get_pending_so_details(sales_order, current_waybill=None):
             "total_trip_amount": so.get("custom_total_trip_amount") or so.get("total_trip_amount") or 0,
             "legs": so.get("custom_legs") or so.get("legs") or 0,
             "custom_operation_template": so.get("custom_operation_template") or "",
+			"custom_operation_type": so.get("custom_operation_type") or "",
         },
         "pending_routes": pending_routes,
         "pending_containers": pending_containers,

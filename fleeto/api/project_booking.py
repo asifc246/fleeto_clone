@@ -411,12 +411,14 @@ def get_booking_items(customer=None):
     )
     return items
 
+import frappe
+
 @frappe.whitelist()
 def get_waybill_progress_details(booking_number):
     if not booking_number:
         return []
 
-    # 1. Fetch non-cancelled Project Waybills
+    # 1. Fetch active Project Waybills with invoicing_status
     waybills = frappe.get_all(
         "Project Waybill",
         filters={
@@ -424,16 +426,17 @@ def get_waybill_progress_details(booking_number):
             "docstatus": ["!=", 2]
         },
         fields=[
-            "name", 
-            "status", 
-            "docstatus", 
+            "name",
+            "status",
+            "invoicing_status",
+            "docstatus",
             "creation",
-            "driver_name", 
-            "vehicle", 
-            "transporter", 
+            "driver_name",
+            "vehicle",
+            "transporter",
             "container_qty"
         ],
-        order_by="creation asc",
+        order_by="creation desc",
         ignore_permissions=True
     )
 
@@ -442,7 +445,28 @@ def get_waybill_progress_details(booking_number):
 
     waybill_names = [wb["name"] for wb in waybills]
 
-    # 2. Fetch Container Child Table records (replace 'Waybill Container' with your exact child doctype name)
+    # 2. Fetch Route Details child table records
+    route_details = frappe.get_all(
+        "Route Details",
+        filters={
+            "parent": ["in", waybill_names],
+            "parenttype": "Project Waybill"
+        },
+        fields=[
+            "parent",
+            "route_master",
+            "route_name",
+            "loading",
+            "off_loading",
+            "activity",
+            "shipment_number",
+            "km"
+        ],
+        order_by="idx asc",
+        ignore_permissions=True
+    )
+
+    # 3. Fetch Waybill Container child table records
     containers = frappe.get_all(
         "Waybill Container",
         filters={
@@ -450,10 +474,18 @@ def get_waybill_progress_details(booking_number):
             "parenttype": "Project Waybill"
         },
         fields=["parent", "container_number", "container_type"],
+        order_by="idx asc",
         ignore_permissions=True
     )
 
-    # 3. Group containers by parent Waybill ID
+    # 4. Map children to Parent Waybills
+    route_map = {}
+    for r in route_details:
+        parent = r.get("parent")
+        if parent not in route_map:
+            route_map[parent] = []
+        route_map[parent].append(r)
+
     container_map = {}
     for c in containers:
         parent = c.get("parent")
@@ -464,8 +496,8 @@ def get_waybill_progress_details(booking_number):
             "type": c.get("container_type") or ""
         })
 
-    # 4. Attach containers to corresponding waybills
     for wb in waybills:
+        wb["routes"] = route_map.get(wb["name"], [])
         wb["containers"] = container_map.get(wb["name"], [])
 
     return waybills

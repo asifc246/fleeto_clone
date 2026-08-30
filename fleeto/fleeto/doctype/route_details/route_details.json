@@ -112,13 +112,13 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Activity",
-   "options": "\nEmpty Collection\nEmpty Delivery\nFull Receive\nFull Collection\nFull Delivery\nPort Shuttling"
+   "options": "\nEmpty Collection\nEmpty Delivery\nFull Receive\nFull Collection\nFull Delivery\nPort Shuttling\nPull Out"
   }
  ],
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-08-25 10:35:24.976331",
+ "modified": "2026-08-30 23:51:16.155703",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Route Details",

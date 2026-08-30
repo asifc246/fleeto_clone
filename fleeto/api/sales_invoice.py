@@ -1,7 +1,7 @@
 import frappe
 
 def on_submit_sales_invoice(doc, method=None):
-    """Link Sales Invoice and update status to 'Invoiced' on submitted Project Waybills."""
+    """Link Sales Invoice and set invoicing_status to 'Invoiced' on submitted Project Waybills."""
     waybill_names = get_linked_waybills(doc)
     if not waybill_names:
         return
@@ -10,28 +10,28 @@ def on_submit_sales_invoice(doc, method=None):
         wb_data = frappe.db.get_value(
             "Project Waybill",
             wb_name,
-            ["status", "docstatus"],
+            ["docstatus", "status"],
             as_dict=True
         )
 
         if not wb_data:
             continue
 
-        # Only update submitted and delivered waybills
-        if wb_data.docstatus == 1 and wb_data.status == "Delivered":
+        # Check docstatus (and optionally ensure it is in a valid state like 'Delivered')
+        if wb_data.docstatus == 1:
             frappe.db.set_value(
                 "Project Waybill",
                 wb_name,
                 {
-                    "status": "Invoiced",
-                    "sales_invoice": doc.name  # Use custom_sales_invoice if created via Customize Form
+                    "invoicing_status": "Invoiced",  # Use custom_invoicing_status if added via UI
+                    "sales_invoice": doc.name
                 },
                 update_modified=True
             )
 
 
 def on_cancel_sales_invoice(doc, method=None):
-    """Clear Sales Invoice link and revert status to 'Delivered' upon cancellation."""
+    """Clear Sales Invoice link and reset invoicing_status upon cancellation."""
     waybill_names = get_linked_waybills(doc)
     if not waybill_names:
         return
@@ -40,20 +40,20 @@ def on_cancel_sales_invoice(doc, method=None):
         wb_data = frappe.db.get_value(
             "Project Waybill",
             wb_name,
-            ["status", "sales_invoice"],
+            ["invoicing_status", "sales_invoice"],
             as_dict=True
         )
 
         if not wb_data:
             continue
 
-        # Revert only if it is linked to this specific cancelled invoice
-        if wb_data.status == "Invoiced" and wb_data.sales_invoice == doc.name:
+        # Revert only if linked to this specific cancelled invoice
+        if wb_data.sales_invoice == doc.name:
             frappe.db.set_value(
                 "Project Waybill",
                 wb_name,
                 {
-                    "status": "Delivered",
+                    "invoicing_status": "Uninvoiced",  # or None / "Pending" based on your options
                     "sales_invoice": None
                 },
                 update_modified=True

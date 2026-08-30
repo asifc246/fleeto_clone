@@ -1,6 +1,5 @@
 frappe.ui.form.on('Blanket Order', {
     setup(frm) {
-        // Set the filter on the custom_project Link field
         frm.set_query('custom_project', function(doc) {
             return {
                 filters: {
@@ -11,43 +10,30 @@ frappe.ui.form.on('Blanket Order', {
     },
 
     customer(frm) {
-        // Clear custom_project if the customer changes to prevent invalid selection
         if (frm.doc.custom_project) {
             frm.set_value('custom_project', '');
         }
     },
 
     refresh: function(frm) {
-        
         if (!frm.is_new() && frm.doc.docstatus === 0 && frm.doc.blanket_order_type === 'Selling') {
-            frm.add_custom_button(__('Get Items From Waybill'), () => {
-                if (!frm.doc.customer || !frm.doc.custom_project || !frm.doc.from_date || !frm.doc.to_date) {
-                    frappe.msgprint(__('Please ensure Customer, Project, From Date, and To Date are populated.'));
+            frm.add_custom_button(__('Project Waybill'), () => {
+                if (!frm.doc.customer || !frm.doc.custom_project) {
+                    frappe.msgprint(__('Please ensure Customer and Project are selected.'));
                     return;
                 }
 
-                frappe.call({
-                    method: 'fleeto.api.blanket_order.get_waybill_items_for_blanket_order',
-                    args: {
-                        customer: frm.doc.customer,
-                        project: frm.doc.custom_project,
-                        from_date: frm.doc.from_date,
-                        to_date: frm.doc.to_date,
-                        blanket_order: frm.doc.name
-                    },
-                    freeze: true,
-                    freeze_message: __('Scanning Waybill Routes and Matching Templates...'),
-                    callback: function(r) {
-                        if (r.message && r.message.status === 'success') {
-                            frm.reload_doc();
-                            frappe.show_alert({
-                                message: __('{0} Items generated from waybills.', [r.message.rows_added]),
-                                indicator: 'green'
-                            });
-                        }
-                    }
-                });
-            }, __('Get Items'));
+                const has_templates = (frm.doc.items || []).some(
+                    row => Boolean(row.custom_operation_price_rule_template)
+                );
+
+                if (!has_templates) {
+                    frappe.msgprint(__('Please select at least one Operation Pricing Rule Template in the Items table first.'));
+                    return;
+                }
+
+                show_waybill_selector_dialog(frm);
+            }, __('Get Items From'));
         }
 
         if (frm.doc.docstatus === 1 && frm.doc.blanket_order_type === 'Selling') {
@@ -73,17 +59,13 @@ frappe.ui.form.on('Blanket Order Item', {
             return;
         }
 
-        // Fetch template and child table records
         frappe.db.get_doc('Operation Pricing Rule Template', row.custom_operation_price_rule_template)
             .then(template => {
-                // 1. Update the row values
                 frappe.model.set_value(cdt, cdn, {
                     item_code: template.item_code,
                     rate: template.rate,
                     custom_uom: template.uom
                 });
-
-                // 2. Re-render the HTML field
                 render_pricing_html(frm);
             });
     },
@@ -93,13 +75,218 @@ frappe.ui.form.on('Blanket Order Item', {
     }
 });
 
-// Helper function to build and render the HTML table
+
+function show_waybill_selector_dialog(frm) {
+    let d = new frappe.ui.Dialog({
+        title: __('Select Project Waybill'),
+        size: 'large',
+        fields: [
+            {
+                fieldname: 'customer',
+                label: __('Customer'),
+                fieldtype: 'Link',
+                options: 'Customer',
+                default: frm.doc.customer,
+                read_only: 1
+            },
+            {
+                fieldname: 'project',
+                label: __('Project'),
+                fieldtype: 'Link',
+                options: 'Project',
+                default: frm.doc.custom_project,
+                read_only: 1
+            },
+            {
+                fieldname: 'col_break_1',
+                fieldtype: 'Column Break'
+            },
+            {
+                fieldname: 'from_date',
+                label: __('From Date'),
+                fieldtype: 'Date',
+                default: frm.doc.from_date || '',
+                onchange: () => load_waybills()
+            },
+            {
+                fieldname: 'to_date',
+                label: __('To Date'),
+                fieldtype: 'Date',
+                default: frm.doc.to_date || '',
+                onchange: () => load_waybills()
+            },
+            {
+                fieldname: 'sec_break_options',
+                fieldtype: 'Section Break'
+            },
+            {
+                fieldname: 'fetch_automatically',
+                label: __('Fetch Automatically'),
+                fieldtype: 'Check',
+                default: 0,
+                onchange: function() {
+                    let auto = d.get_value('fetch_automatically');
+                    d.get_field('waybills_html').$wrapper.toggle(!auto);
+                    d.get_field('search_term').$wrapper.toggle(!auto);
+                }
+            },
+            {
+                fieldname: 'include_non_delivered',
+                label: __('Include Project Waybill status other than Delivered'),
+                fieldtype: 'Check',
+                default: 0,
+                onchange: () => load_waybills()
+            },
+            {
+                fieldname: 'sec_break_list',
+                fieldtype: 'Section Break',
+                label: __('Matched Project Waybills')
+            },
+            {
+                fieldname: 'search_term',
+                label: __('Search'),
+                fieldtype: 'Data',
+                placeholder: __('Search Waybill name or operation...'),
+                onchange: () => filter_table()
+            },
+            {
+                fieldname: 'waybills_html',
+                fieldtype: 'HTML'
+            }
+        ],
+        primary_action_label: __('Get Items'),
+        primary_action(values) {
+            let selected_waybills = [];
+
+            if (!values.fetch_automatically) {
+                d.$wrapper.find('.waybill-check:checked').each(function() {
+                    selected_waybills.push($(this).data('name'));
+                });
+
+                if (selected_waybills.length === 0) {
+                    frappe.msgprint(__('Please select at least one Project Waybill or enable "Fetch Automatically".'));
+                    return;
+                }
+            }
+
+            frappe.call({
+                method: 'fleeto.api.blanket_order.get_waybill_items_for_blanket_order',
+                args: {
+                    blanket_order: frm.doc.name,
+                    customer: values.customer,
+                    project: values.project,
+                    from_date: values.from_date,
+                    to_date: values.to_date,
+                    waybills: selected_waybills,
+                    fetch_automatically: values.fetch_automatically ? 1 : 0,
+                    include_non_delivered: values.include_non_delivered ? 1 : 0
+                },
+                freeze: true,
+                freeze_message: __('Generating Items from Waybills...'),
+                callback: function(r) {
+                    if (r.message && r.message.status === 'success') {
+                        d.hide();
+                        frm.reload_doc();
+                        frappe.show_alert({
+                            message: __('{0} Items updated from waybills.', [r.message.rows_added || 0]),
+                            indicator: 'green'
+                        });
+                    }
+                }
+            });
+        }
+    });
+
+    let waybill_records = [];
+
+    function load_waybills() {
+        d.fields_dict.waybills_html.$wrapper.html(
+            '<div class="text-center text-muted p-3"><i class="fa fa-spinner fa-spin"></i> Finding matching Project Waybills...</div>'
+        );
+
+        frappe.call({
+            method: 'fleeto.api.blanket_order.get_waybills_for_dialog',
+            args: {
+                blanket_order: frm.doc.name,
+                customer: frm.doc.customer,
+                project: frm.doc.custom_project,
+                from_date: d.get_value('from_date'),
+                to_date: d.get_value('to_date'),
+                include_non_delivered: d.get_value('include_non_delivered') ? 1 : 0
+            },
+            callback: function(r) {
+                waybill_records = r.message || [];
+                render_table(waybill_records);
+            }
+        });
+    }
+
+    function render_table(list) {
+        let html = `
+            <div style="max-height: 260px; overflow-y: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px;">
+                <table class="table table-bordered table-hover table-sm" style="margin-bottom: 0;">
+                    <thead style="position: sticky; top: 0; background: var(--bg-light-gray, #f8f9fa); z-index: 1;">
+                        <tr>
+                            <th width="40px" class="text-center"><input type="checkbox" id="select-all-waybills"></th>
+                            <th>${__('Waybill')}</th>
+                            <th>${__('Posting Date')}</th>
+                            <th>${__('Operation Type')}</th>
+                            <th>${__('Status')}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+        `;
+
+        if (!list.length) {
+            html += `<tr><td colspan="5" class="text-center text-muted p-3">${__('No Project Waybills matched the selected items templates')}</td></tr>`;
+        } else {
+            list.forEach(row => {
+                let status_class = row.status === 'Delivered' ? 'green' : 'orange';
+                html += `
+                    <tr>
+                        <td class="text-center">
+                            <input type="checkbox" class="waybill-check" data-name="${frappe.utils.escape_html(row.name)}">
+                        </td>
+                        <td><strong>${frappe.utils.escape_html(row.name)}</strong></td>
+                        <td>${frappe.datetime.str_to_user(row.posting_date) || ''}</td>
+                        <td>${frappe.utils.escape_html(row.operation_type || '')}</td>
+                        <td><span class="indicator-pill ${status_class}">${frappe.utils.escape_html(row.status || '')}</span></td>
+                    </tr>
+                `;
+            });
+        }
+
+        html += `</tbody></table></div>`;
+        d.fields_dict.waybills_html.$wrapper.html(html);
+
+        d.$wrapper.find('#select-all-waybills').on('change', function() {
+            d.$wrapper.find('.waybill-check').prop('checked', $(this).is(':checked'));
+        });
+    }
+
+    function filter_table() {
+        let term = (d.get_value('search_term') || '').toLowerCase().trim();
+        if (!term) {
+            render_table(waybill_records);
+            return;
+        }
+        let filtered = waybill_records.filter(w => 
+            (w.name && w.name.toLowerCase().includes(term)) ||
+            (w.operation_type && w.operation_type.toLowerCase().includes(term))
+        );
+        render_table(filtered);
+    }
+
+    d.show();
+    load_waybills();
+}
+
+
 function render_pricing_html(frm) {
     const templates = (frm.doc.items || [])
         .map(row => row.custom_operation_price_rule_template)
         .filter(Boolean);
 
-    // Clear HTML if no templates are linked
     if (!templates.length) {
         frm.fields_dict.custom_operation_pricing_html && 
         frm.fields_dict.custom_operation_pricing_html.$wrapper.html(
@@ -108,7 +295,6 @@ function render_pricing_html(frm) {
         return;
     }
 
-    // Fetch details for all linked templates
     Promise.all(templates.map(tpl => frappe.db.get_doc('Operation Pricing Rule Template', tpl)))
         .then(docs => {
             let html = `

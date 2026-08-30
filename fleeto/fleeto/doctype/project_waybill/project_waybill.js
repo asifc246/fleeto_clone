@@ -1527,7 +1527,8 @@ function setup_sales_order_search(frm) {
                         'total_trip_km': cint(so.total_trip_km || 0),
                         'total_diesel_cost': flt(so.total_diesel_cost || 0),
                         'total_trip_amount': flt(so.total_trip_amount || 0),
-                        'legs': flt(so.legs || 0)
+                        'legs': flt(so.legs || 0),
+						'operation_type': so.custom_operation_type ? so.custom_operation_type.toUpperCase() : null
                     });
 
                     if (frm.fields_dict['booking_number']) {

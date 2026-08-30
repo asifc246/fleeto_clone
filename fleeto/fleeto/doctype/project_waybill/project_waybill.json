@@ -23,6 +23,7 @@
   "containers",
   "operation_type",
   "sales_invoice",
+  "invoicing_status",
   "section_break_fleet",
   "driver",
   "driver_name",
@@ -227,6 +228,7 @@
    "read_only": 1
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "bayan_document_no",
    "fieldtype": "Data",
    "label": "Bayan Document No.",
@@ -365,10 +367,12 @@
    "fieldtype": "Column Break"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "attach_image_bnpp",
    "fieldtype": "Attach Image"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "attach_unmn",
    "fieldtype": "Attach"
   },
@@ -381,11 +385,13 @@
    "fieldtype": "Column Break"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "bayan",
    "fieldtype": "Attach",
    "label": "Bayan"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "fasah",
    "fieldtype": "Attach",
    "label": "Fasah"
@@ -438,11 +444,13 @@
    "label": "Posting Date"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "fash",
    "fieldtype": "Data",
    "label": "Fasah NO"
   },
   {
+   "allow_on_submit": 1,
    "default": "0",
    "fieldname": "provided_by_customer",
    "fieldtype": "Check",
@@ -488,13 +496,19 @@
    "label": "Sales Invoice",
    "options": "Sales Invoice",
    "read_only": 1
+  },
+  {
+   "fieldname": "invoicing_status",
+   "fieldtype": "Select",
+   "label": "Invoicing Status",
+   "options": "Uninvoiced\nInvoiced"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-08-28 00:27:11.315187",
+ "modified": "2026-08-31 00:41:35.098707",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",
@@ -543,7 +557,6 @@
   }
  ],
  "row_format": "Dynamic",
- "rows_threshold_for_grid_search": 20,
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [
