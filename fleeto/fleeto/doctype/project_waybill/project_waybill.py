@@ -30,12 +30,14 @@ class ProjectWaybill(Document):
 		self._clear_branch_deliveries_if_disabled()
 		self._round_trip_totals()
 		self._validate_containers()
+		self.apply_auto_route_container_filter()
 		self._validate_duplicate_route_activities()
 		if int(self.docstatus or 0) == 0:
 			self.truck_driver_assign = None
 		self._validate_truck_driver_assign()
 		validate_way_bill_status_transition(self)
 		apply_way_bill_status_timestamps(self)
+		
 
 	def before_update_after_submit(self):
 		validate_way_bill_status_transition(self)
@@ -544,6 +546,139 @@ class ProjectWaybill(Document):
 			frappe.db.set_value(child_doctype, row.name, "is_waybill", new_status, update_modified=False)
 
 		frappe.db.commit()
+
+
+	def apply_auto_route_container_filter(self):
+		
+		if  not self.booking_number:
+			return
+
+		routes = self.get("route_details") or []
+		containers = self.get("containers") or []
+
+		auto_filter_containers = (len(routes) == 1 and len(containers) > 1)
+		auto_filter_routes = (len(containers) == 1 and len(routes) > 1)
+
+		if not (auto_filter_containers or auto_filter_routes):
+			return
+
+		completed_pairs = self._get_completed_booking_combos()
+
+		# CASE 1: Exactly 1 Route -> Auto-remove already billed containers for this route
+		if auto_filter_containers:
+			single_route = routes[0]
+			r_key = self._get_normalized_route_key(single_route)
+
+			valid_containers = []
+			for c in containers:
+				c_no = (c.get("container_number") or "").strip().upper()
+				if (r_key, c_no) not in completed_pairs:
+					valid_containers.append(c)
+
+			if not valid_containers:
+				frappe.throw(
+					_("All containers in this booking have already been processed for Route {0} ({1}).").format(
+						single_route.get("route_name") or single_route.get("route_master"),
+						single_route.get("activity"),
+					),
+					title=_("All Containers Processed"),
+				)
+
+			if len(valid_containers) != len(containers):
+				self.set("containers", valid_containers)
+				self.container_qty = len(valid_containers)
+
+		# CASE 2: Exactly 1 Container -> Auto-remove already billed routes for this container
+		elif auto_filter_routes:
+			single_container = containers[0]
+			c_no = (single_container.get("container_number") or "").strip().upper()
+
+			valid_routes = []
+			for r in routes:
+				r_key = self._get_normalized_route_key(r)
+				if (r_key, c_no) not in completed_pairs:
+					valid_routes.append(r)
+
+			if not valid_routes:
+				frappe.throw(
+					_("All routes in this booking have already been processed for Container {0}.").format(
+						single_container.get("container_number")
+					),
+					title=_("All Routes Processed"),
+				)
+
+			if len(valid_routes) != len(routes):
+				self.set("route_details", valid_routes)
+				self._recalculate_route_totals()
+
+	def _get_completed_booking_combos(self):
+		"""Fetches set of ((route_master, activity, loading, off_loading), container_number) from existing active waybills."""
+		completed_combos = set()
+		filters = {
+			"booking_number": self.booking_number,
+			"docstatus": ["!=", 2],
+		}
+		if self.name:
+			filters["name"] = ["!=", self.name]
+
+		existing_pwbs = frappe.get_all("Project Waybill", filters=filters, pluck="name")
+		if not existing_pwbs:
+			return completed_combos
+
+		child_route_doctype = self.meta.get_field("route_details").options or "Route Details"
+		existing_routes = frappe.get_all(
+			child_route_doctype,
+			filters={"parent": ["in", existing_pwbs], "parenttype": "Project Waybill"},
+			fields=["parent", "route_master", "activity", "loading", "off_loading"],
+		)
+
+		child_container_doctype = self.meta.get_field("containers").options or "Waybill Container"
+		existing_containers = frappe.get_all(
+			child_container_doctype,
+			filters={"parent": ["in", existing_pwbs], "parenttype": "Project Waybill"},
+			fields=["parent", "container_number"],
+		)
+
+		wb_containers_map = {}
+		for c in existing_containers:
+			c_no = (c.get("container_number") or "").strip().upper()
+			if c_no:
+				wb_containers_map.setdefault(c.get("parent"), set()).add(c_no)
+
+		for r in existing_routes:
+			r_key = self._get_normalized_route_key(r)
+			wb_c_set = wb_containers_map.get(r.get("parent"), set())
+			if wb_c_set:
+				for c_no in wb_c_set:
+					completed_combos.add((r_key, c_no))
+			else:
+				completed_combos.add((r_key, None))
+
+		return completed_combos
+
+	@staticmethod
+	def _get_normalized_route_key(doc_or_dict):
+		return (
+			(doc_or_dict.get("route_master") or "").strip().upper(),
+			(doc_or_dict.get("activity") or "").strip().upper(),
+			(doc_or_dict.get("loading") or "").strip().upper(),
+			(doc_or_dict.get("off_loading") or "").strip().upper(),
+		)
+
+	def _recalculate_route_totals(self):
+		routes = self.get("route_details") or []
+		total_km = sum(flt(r.get("km")) for r in routes)
+		total_diesel = sum(flt(r.get("diesel_amount")) for r in routes)
+		total_trip = sum(flt(r.get("trip_amount")) for r in routes)
+
+		self.total_trip_km = cint(total_km)
+		self.total_diesel_cost = flt(total_diesel, 2)
+		self.total_trip_amount = flt(total_trip, 2)
+		self.legs = len(routes)
+
+		if routes:
+			self.loading_location = routes[0].get("loading") or ""
+			self.delivery_location = routes[-1].get("off_loading") or ""
 
 
 

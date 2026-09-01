@@ -48,6 +48,15 @@
   "actual_delivery_duration",
   "total_billable_hours",
   "pod_attachment",
+  "goods_details_section",
+  "to_type",
+  "voy",
+  "column_break_gigt",
+  "shipping_line",
+  "pol",
+  "column_break_lawq",
+  "vessel",
+  "plant",
   "section_break_expenses",
   "trip_expenses_html",
   "section_break_klpk",
@@ -502,13 +511,62 @@
    "fieldtype": "Select",
    "label": "Invoicing Status",
    "options": "Uninvoiced\nInvoiced"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "goods_details_section",
+   "fieldtype": "Section Break",
+   "label": "Goods Details"
+  },
+  {
+   "fieldname": "to_type",
+   "fieldtype": "Select",
+   "label": "TO Type",
+   "options": "\nExport\nImport"
+  },
+  {
+   "fieldname": "voy",
+   "fieldtype": "Date",
+   "label": "VOY"
+  },
+  {
+   "fieldname": "column_break_gigt",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "shipping_line",
+   "fieldtype": "Link",
+   "label": "Shipping Line",
+   "options": "Project Shipping Line"
+  },
+  {
+   "fieldname": "pol",
+   "fieldtype": "Link",
+   "label": "POL",
+   "options": "Project POL"
+  },
+  {
+   "fieldname": "column_break_lawq",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "vessel",
+   "fieldtype": "Link",
+   "label": "Vessel",
+   "options": "Project Vessel"
+  },
+  {
+   "fieldname": "plant",
+   "fieldtype": "Link",
+   "label": "PLant",
+   "options": "Project Plant"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-08-31 00:41:35.098707",
+ "modified": "2026-08-31 16:51:25.652457",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",

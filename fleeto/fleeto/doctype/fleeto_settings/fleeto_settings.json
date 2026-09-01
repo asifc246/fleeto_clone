@@ -1,11 +1,13 @@
 {
  "actions": [],
- "creation": "2026-06-24 10:00:00.000000",
+ "creation": "2026-06-24 10:00:00",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
   "section_break_expense_accrual",
-  "expense_accrual_mappings"
+  "expense_accrual_mappings",
+  "section_break_secl",
+  "waybill_route_container_filter"
  ],
  "fields": [
   {
@@ -20,12 +22,22 @@
    "label": "Expense Accrual Mappings",
    "options": "Fleeto Expense Accrual Mapping",
    "reqd": 1
+  },
+  {
+   "fieldname": "section_break_secl",
+   "fieldtype": "Section Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "waybill_route_container_filter",
+   "fieldtype": "Check",
+   "label": "Waybill Route Container Filter"
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-06-24 12:00:00.000000",
+ "modified": "2026-08-31 16:02:42.241904",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleeto Settings",
@@ -35,10 +47,8 @@
    "create": 1,
    "delete": 1,
    "email": 1,
-   "export": 1,
    "print": 1,
    "read": 1,
-   "report": 1,
    "role": "System Manager",
    "share": 1,
    "write": 1
@@ -46,35 +56,29 @@
   {
    "create": 1,
    "email": 1,
-   "export": 1,
    "print": 1,
    "read": 1,
-   "report": 1,
    "role": "Accounts Manager",
    "share": 1,
    "write": 1
   },
   {
    "email": 1,
-   "export": 1,
    "print": 1,
    "read": 1,
-   "report": 1,
    "role": "Fleeto User",
    "share": 1
   },
   {
    "create": 1,
    "email": 1,
-   "export": 1,
    "print": 1,
    "read": 1,
-   "report": 1,
    "role": "Fleeto Manager",
    "share": 1,
    "write": 1
   }
-],
+ ],
  "row_format": "Dynamic",
  "sort_field": "modified",
  "sort_order": "DESC",
