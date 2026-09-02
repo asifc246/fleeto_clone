@@ -24,6 +24,7 @@
   "operation_type",
   "sales_invoice",
   "invoicing_status",
+  "remarks",
   "section_break_fleet",
   "driver",
   "driver_name",
@@ -427,7 +428,6 @@
    "label": "Container Qty"
   },
   {
-   "depends_on": "eval:doc.container_qty > 0",
    "fieldname": "containers",
    "fieldtype": "Table",
    "label": "Containers",
@@ -525,11 +525,6 @@
    "options": "\nExport\nImport"
   },
   {
-   "fieldname": "voy",
-   "fieldtype": "Date",
-   "label": "VOY"
-  },
-  {
    "fieldname": "column_break_gigt",
    "fieldtype": "Column Break"
   },
@@ -560,13 +555,23 @@
    "fieldtype": "Link",
    "label": "PLant",
    "options": "Project Plant"
+  },
+  {
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Remarks"
+  },
+  {
+   "fieldname": "voy",
+   "fieldtype": "Data",
+   "label": "VOY"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-08-31 16:51:25.652457",
+ "modified": "2026-09-01 16:18:24.960480",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",

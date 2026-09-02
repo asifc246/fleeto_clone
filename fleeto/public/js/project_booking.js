@@ -56,6 +56,14 @@ frappe.ui.form.on("Sales Order", {
                     waybill.posting_date = fresh_doc.transaction_date || frappe.datetime.now_date();
                     waybill.booking_number = fresh_doc.name;
                     waybill.operation_type = fresh_doc.custom_operation_type ? fresh_doc.custom_operation_type.toUpperCase() : null;
+                    waybill.remarks = fresh_doc.custom_remarks;
+                    waybill.to_type  = fresh_doc.custom_to_type
+                    waybill.shipping_line  = fresh_doc.custom_shipping_line;
+                    waybill.vessel  = fresh_doc.custom_vessel;
+                    waybill.voy  = fresh_doc.custom_voy;
+                    waybill.pol  = fresh_doc.custom_pol;
+                    waybill.plant  = fresh_doc.custom_plant;
+
 
                     // Totals
                     waybill.container_qty = cint(fresh_doc.custom_container_qty || fresh_doc.container_qty || 0);
@@ -121,6 +129,20 @@ frappe.ui.form.on("Sales Order", {
         setup_cro_search_autocomplete(frm)
 
         render_waybill_activity_progress(frm);
+
+        if (frm.doc.docstatus === 1) {
+            // Allow adding new rows, but hide deletion controls on child grids
+            ['custom_containers', 'custom_route_details'].forEach((fieldname) => {
+                const grid = frm.get_field(fieldname)?.grid;
+                if (grid) {
+                    // Prevent deleting rows
+                    grid.cannot_delete_rows = true;
+                    grid.wrapper.find('.grid-remove-rows').hide();
+                    grid.wrapper.find('.grid-delete-row').hide();
+                    grid.refresh();
+                }
+            });
+        }
     },
 
     custom_operation_template(frm) {
@@ -520,9 +542,9 @@ async function render_activity_details(frm) {
 }
 
 function set_fleet_queries(frm) {
-	if (frm.doc.docstatus === 1) {
-		return;
-	}
+	// if (frm.doc.docstatus === 1) {
+	// 	return;
+	// }
 
 	frm.set_query("project_route", "custom_route_details", () => {
 		if (!frm.doc.custom_booking_project) {
@@ -534,192 +556,6 @@ function set_fleet_queries(frm) {
 		};
 	});
 }
-
-// async function render_waybill_activity_progress(frm) {
-//     const booking_no = frm.doc.booking_number || frm.doc.name;
-//     const route_details = frm.doc.custom_route_details || [];
-
-//     // Base items from the child table
-//     const items = route_details
-//         .filter(r => r.project_route || r.route_name || r.activity)
-//         .map(r => ({
-//             route: r.route_name || r.project_route || '-',
-//             activity: r.activity || '-',
-//             waybill_id: null,
-//             status: 'Pending',
-//             docstatus: 0,
-//             driver_name: '-',
-//             vehicle: '-',
-//             transporter: '-',
-//             container_qty: 0,
-//             containers: []
-//         }));
-
-//     let waybills = [];
-
-//     // 1. Fetch non-cancelled Waybills via Python API (bypasses permission locks)
-//     if (!frm.is_new() && booking_no) {
-//         try {
-//             const response = await frappe.call({
-//                 method: 'fleeto.api.project_booking.get_waybill_progress_details', // <-- UPDATE YOUR PYTHON PATH HERE
-//                 args: {
-//                     booking_number: booking_no
-//                 }
-//             });
-
-//             waybills = response.message || [];
-
-//             // 2. Map fetched waybills to child table rows by sequence
-//             items.forEach((item, idx) => {
-//                 const matchedWb = waybills[idx];
-//                 if (matchedWb) {
-//                     item.waybill_id = matchedWb.name;
-//                     item.status = matchedWb.status || (matchedWb.docstatus === 1 ? 'Submitted' : 'Draft');
-//                     item.docstatus = matchedWb.docstatus;
-//                     item.driver_name = matchedWb.driver_name || '-';
-//                     item.vehicle = matchedWb.vehicle || '-';
-//                     item.transporter = matchedWb.transporter || '-';
-//                     item.container_qty = matchedWb.container_qty || 0;
-//                     item.containers = matchedWb.containers || [];
-//                 }
-//             });
-//         } catch (e) {
-//             console.error('Error fetching Project Waybills:', e);
-//         }
-//     }
-
-//     // 3. Count completion ONLY when status is explicitly 'Delivered'
-//     const total = items.length;
-//     const completed = items.filter(item => {
-//         const st = (item.status || '').trim().toLowerCase();
-//         return st === 'delivered';
-//     }).length;
-
-//     let percent = 0;
-//     if (total > 0) {
-//         percent = Math.min(100, Math.round((completed / total) * 100));
-//     }
-
-//     // 4. Determine overall status matching backend logic
-//     let barColor = "#8d99a6"; // Default Pending (Grey)
-//     let statusLabel = "Pending";
-
-//     if (total > 0 && completed >= total) {
-//         barColor = "#28a745"; // Delivered / Completed (Green)
-//         statusLabel = "Delivered";
-//     } else if (waybills.length > 0 || completed > 0) {
-//         barColor = "#ffa00a"; // Work In Progress (Orange)
-//         statusLabel = "Work In Progress";
-//     }
-
-//     // Status badge styling helper
-//     const getBadgeStyle = (status) => {
-//         const st = (status || '').toLowerCase();
-//         if (st === 'delivered') {
-//             return { bg: '#eaf7ed', color: '#28a745', border: '#c3e6cb' }; // Green
-//         } else if (['in transit', 'wip', 'work in progress', 'open', 'submitted'].includes(st)) {
-//             return { bg: '#fff8e6', color: '#ffa00a', border: '#ffeeba' }; // Orange
-//         } else if (['cancelled', 'rejected'].includes(st)) {
-//             return { bg: '#fde8e8', color: '#e24c4c', border: '#f5c6cb' }; // Red
-//         }
-//         return { bg: '#f0f4f8', color: '#6c757d', border: '#d1d8dd' }; // Neutral / Draft / Pending
-//     };
-
-//     // 5. Build HTML table rows
-//     let rowsHtml = items.map((item, idx) => {
-//         const badge = getBadgeStyle(item.status);
-//         const waybillCell = item.waybill_id
-//             ? `<a href="/app/project-waybill/${encodeURIComponent(item.waybill_id)}" style="font-weight: 600; text-decoration: none;">${frappe.utils.escape_html(item.waybill_id)}</a>`
-//             : `<span style="color: var(--text-muted); font-style: italic;">Not Generated</span>`;
-
-//         // Render Container Badges (Number + Type)
-//         const containersHtml = item.containers.length > 0
-//             ? item.containers.map(c => {
-//                 const label = c.type ? `${c.number} (${c.type})` : c.number;
-//                 return `<span style="display: inline-block; font-size: 10px; margin: 1px 2px; padding: 2px 6px; border-radius: 3px; background: #eef2f7; border: 1px solid #d8e2ec; white-space: nowrap;">${frappe.utils.escape_html(label)}</span>`;
-//             }).join(' ')
-//             : '<span style="color: var(--text-muted);">-</span>';
-
-//         return `
-//             <tr style="border-bottom: 1px solid var(--border-color, #ebeff2);">
-//                 <td style="padding: 6px 8px; text-align: center; color: var(--text-muted); width: 30px;">${idx + 1}</td>
-//                 <td style="padding: 6px 8px; font-weight: 500;">${frappe.utils.escape_html(item.route)}</td>
-//                 <td style="padding: 6px 8px; color: var(--text-color); font-weight: 500;">
-//                     <span style="display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 3px; background: var(--bg-light-gray, #f0f4f8); border: 1px solid var(--border-color, #d1d8dd);">
-//                         ${frappe.utils.escape_html(item.activity)}
-//                     </span>
-//                 </td>
-//                 <td style="padding: 6px 8px;">${waybillCell}</td>
-//                 <td style="padding: 6px 8px;">${frappe.utils.escape_html(item.driver_name)}</td>
-//                 <td style="padding: 6px 8px;">${frappe.utils.escape_html(item.vehicle)}</td>
-//                 <td style="padding: 6px 8px;">${frappe.utils.escape_html(item.transporter)}</td>
-//                 <td style="padding: 6px 8px; text-align: center; width: 60px;">${item.waybill_id ? item.container_qty : '-'}</td>
-//                 <td style="padding: 6px 8px; max-width: 180px;">${containersHtml}</td>
-//                 <td style="padding: 6px 8px; width: 110px;">
-//                     <span style="display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 4px; background: ${badge.bg}; color: ${badge.color}; border: 1px solid ${badge.border}; font-weight: 600;">
-//                         ${frappe.utils.escape_html(item.status)}
-//                     </span>
-//                 </td>
-//             </tr>
-//         `;
-//     }).join('');
-
-//     // 6. Render Full Component
-//     const html = `
-//         <div style="margin: 8px 0; font-family: inherit;">
-//             <!-- Progress Bar -->
-//             <div style="display: flex; justify-content: space-between; margin-bottom: 6px; font-weight: 500; font-size: 13px;">
-//                 <span>Activity Progress: <b>${completed}</b> / <b>${total}</b> Delivered</span>
-//                 <span style="color: ${barColor}; font-weight: 600;">${percent}% (${statusLabel})</span>
-//             </div>
-//             <div style="background-color: #ebf0f5; border-radius: 6px; height: 10px; width: 100%; overflow: hidden; box-shadow: inset 0 1px 2px rgba(0,0,0,0.05); margin-bottom: 10px;">
-//                 <div style="background-color: ${barColor}; width: ${percent}%; height: 100%; transition: width 0.4s ease; border-radius: 6px;"></div>
-//             </div>
-
-//             <!-- Table -->
-//             ${items.length ? `
-//                 <div style="max-height: 260px; overflow-y: auto; overflow-x: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 6px;">
-//                     <table style="width: 100%; min-width: 900px; font-size: 12px; border-collapse: collapse;">
-//                         <thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
-//                             <tr style="border-bottom: 1px solid var(--border-color, #d1d8dd);">
-//                                 <th style="padding: 6px 8px; text-align: center; width: 30px;">#</th>
-//                                 <th style="padding: 6px 8px; text-align: left;">Route</th>
-//                                 <th style="padding: 6px 8px; text-align: left;">Activity</th>
-//                                 <th style="padding: 6px 8px; text-align: left;">Project Waybill ID</th>
-//                                 <th style="padding: 6px 8px; text-align: left;">Driver</th>
-//                                 <th style="padding: 6px 8px; text-align: left;">Vehicle</th>
-//                                 <th style="padding: 6px 8px; text-align: left;">Transporter</th>
-//                                 <th style="padding: 6px 8px; text-align: center; width: 60px;">Qty</th>
-//                                 <th style="padding: 6px 8px; text-align: left;">Containers (Type)</th>
-//                                 <th style="padding: 6px 8px; text-align: left; width: 110px;">Status</th>
-//                             </tr>
-//                         </thead>
-//                         <tbody>${rowsHtml}</tbody>
-//                     </table>
-//                 </div>
-//             ` : `
-//                 <div style="padding: 8px; text-align: center; color: var(--text-muted); font-size: 12px; border: 1px dashed var(--border-color, #d1d8dd); border-radius: 4px;">
-//                     No routes found in Route Details.
-//                 </div>
-//             `}
-//         </div>
-//     `;
-
-//     const htmlField = frm.get_field('custom_route_progress_html') || frm.get_field('custom_activity_details');
-//     if (htmlField) {
-//         htmlField.$wrapper.html(html);
-//     }
-
-//     // 7. Update Dashboard Headline
-//     frm.dashboard.clear_headline();
-//     if (total > 0) {
-//         const indicatorColor = (completed >= total) ? "green" : (waybills.length > 0 ? "orange" : "gray");
-//         frm.dashboard.set_headline(
-//             `<b>Activity Progress:</b> ${completed}/${total} delivered (${percent}%)`,
-//             indicatorColor
-//         );
-//     }
-// }
 
 async function render_waybill_activity_progress(frm) {
     const booking_no = frm.doc.booking_number || frm.doc.name;
@@ -906,7 +742,6 @@ frappe.ui.form.on('Sales Order', {
     }
 });
 
-// 1. CRO Autocomplete & Document Populate Function
 function setup_cro_search_autocomplete(frm) {
     if (frm.doc.docstatus !== 0) return;
 
@@ -971,16 +806,41 @@ function setup_cro_search_autocomplete(frm) {
             $list.show();
         }
 
-        $input.on('focus click', function() {
-            renderList($(this).val());
-        });
+        // Only trigger on explicit user click (ignores initial autofocus)
+        $input.off('click input keydown')
+            .on('click', function() {
+                renderList($(this).val());
+            })
+            .on('input', function() {
+                let val = $(this).val();
+                if (val.trim().length > 0) {
+                    renderList(val);
+                } else {
+                    $list.hide();
+                }
+            })
+            .on('keydown', function(e) {
+                if (e.key === 'Tab' || e.keyCode === 9) {
+                    $list.hide();
 
-        $input.on('input', function() {
-            renderList($(this).val());
-        });
+                    // Find all focusable form controls in the current Frappe layout
+                    const form_elements = $(frm.$wrapper).find('input:visible, select:visible, textarea:visible, button:visible').filter(':not([disabled]):not([readonly])');
+                    const current_index = form_elements.index(this);
+
+                    if (current_index > -1) {
+                        const target_index = e.shiftKey ? current_index - 1 : current_index + 1;
+                        if (target_index >= 0 && target_index < form_elements.length) {
+                            e.preventDefault();
+                            $(form_elements[target_index]).focus();
+                        }
+                    }
+                } else if (e.key === 'Escape' || e.keyCode === 27) {
+                    $list.hide();
+                }
+            });
 
         // On dropdown item click
-        $list.on('click', 'a.dropdown-item:not(.disabled)', function(e) {
+        $list.off('click').on('click', 'a.dropdown-item:not(.disabled)', function(e) {
             e.preventDefault();
             let selectedVal = $(this).data('val');
             let selectedDocName = $(this).data('name');
@@ -1004,7 +864,14 @@ function setup_cro_search_autocomplete(frm) {
                         'custom_operation_type': source_doc.custom_operation_type,
                         'custom_container_type': source_doc.custom_container_type,
                         'custom_container_qty': source_doc.custom_container_qty,
-                        'custom_transporter': source_doc.custom_transporter
+                        'custom_transporter': source_doc.custom_transporter,
+                        'custom_remarks':source_doc.custom_remarks,
+                        'custom_to_type':source_doc.custom_to_type,
+                        'custom_shipping_line':source_doc.custom_shipping_line,
+                        'custom_vessel':source_doc.custom_vessel,
+                        'custom_voy':source_doc.custom_voy,
+                        'custom_pol':source_doc.custom_pol,
+                        'custom_plant':source_doc.custom_plant
                     });
 
                     // 2. Populate Route Details Child Table
@@ -1071,7 +938,8 @@ function setup_cro_search_autocomplete(frm) {
             });
         });
 
-        $(document).on('click', function(e) {
+        // Close dropdown when clicking outside
+        $(document).off('click.cro_search').on('click.cro_search', function(e) {
             if (!$(e.target).closest(field_wrapper).length) {
                 $list.hide();
             }

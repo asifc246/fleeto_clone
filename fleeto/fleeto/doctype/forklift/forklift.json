@@ -1,0 +1,278 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-09-01 14:21:17.785899",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "basic_details_section",
+  "forklift_id",
+  "forklift_name",
+  "status",
+  "warehouse",
+  "operator",
+  "cb_basic",
+  "make",
+  "model",
+  "serial_no",
+  "manufacturing_year",
+  "tech_specs_section",
+  "fuel_type",
+  "capacity_kg",
+  "lift_height_mm",
+  "mast_type",
+  "cb_tech",
+  "tire_type",
+  "battery_specs",
+  "unladen_weight",
+  "usage_section",
+  "hour_meter_reading",
+  "last_meter_date",
+  "cb_usage",
+  "odometer_reading",
+  "financials_section",
+  "asset",
+  "purchase_date",
+  "cb_financials",
+  "supplier",
+  "warranty_expiry_date",
+  "compliance_section",
+  "safety_cert_expiry",
+  "insurance_expiry",
+  "cb_compliance",
+  "next_service_hours",
+  "next_service_date"
+ ],
+ "fields": [
+  {
+   "fieldname": "basic_details_section",
+   "fieldtype": "Section Break",
+   "label": "Basic Details"
+  },
+  {
+   "fieldname": "forklift_id",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Forklift ID",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "forklift_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Forklift Name"
+  },
+  {
+   "default": "Available",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Available\nIn Use\nUnder Maintenance\nDecommissioned",
+   "reqd": 1
+  },
+  {
+   "fieldname": "warehouse",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Current Warehouse",
+   "options": "Warehouse"
+  },
+  {
+   "fieldname": "operator",
+   "fieldtype": "Link",
+   "label": "Primary Operator",
+   "options": "Employee"
+  },
+  {
+   "fieldname": "cb_basic",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "make",
+   "fieldtype": "Data",
+   "label": "Make / Manufacturer"
+  },
+  {
+   "fieldname": "model",
+   "fieldtype": "Data",
+   "label": "Model"
+  },
+  {
+   "fieldname": "serial_no",
+   "fieldtype": "Data",
+   "label": "Serial Number"
+  },
+  {
+   "fieldname": "manufacturing_year",
+   "fieldtype": "Int",
+   "label": "Manufacturing Year"
+  },
+  {
+   "fieldname": "tech_specs_section",
+   "fieldtype": "Section Break",
+   "label": "Technical Specifications"
+  },
+  {
+   "default": "Electric",
+   "fieldname": "fuel_type",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Fuel / Power Type",
+   "options": "Electric\nDiesel\nLPG\nCNG\nManual"
+  },
+  {
+   "fieldname": "capacity_kg",
+   "fieldtype": "Float",
+   "label": "Rated Capacity (kg)"
+  },
+  {
+   "fieldname": "lift_height_mm",
+   "fieldtype": "Float",
+   "label": "Max Lift Height (mm)"
+  },
+  {
+   "fieldname": "mast_type",
+   "fieldtype": "Select",
+   "label": "Mast Type",
+   "options": "Simplex\nDuplex\nTriplex\nQuad"
+  },
+  {
+   "fieldname": "cb_tech",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "tire_type",
+   "fieldtype": "Select",
+   "label": "Tire Type",
+   "options": "Solid/Cushion\nPneumatic\nPolyurethane"
+  },
+  {
+   "depends_on": "eval:doc.fuel_type==='Electric'",
+   "fieldname": "battery_specs",
+   "fieldtype": "Data",
+   "label": "Battery Voltage / Ah"
+  },
+  {
+   "fieldname": "unladen_weight",
+   "fieldtype": "Float",
+   "label": "Unladen Weight (kg)"
+  },
+  {
+   "fieldname": "usage_section",
+   "fieldtype": "Section Break",
+   "label": "Usage & Telemetry"
+  },
+  {
+   "default": "0.0",
+   "fieldname": "hour_meter_reading",
+   "fieldtype": "Float",
+   "label": "Current Hour Meter"
+  },
+  {
+   "fieldname": "last_meter_date",
+   "fieldtype": "Date",
+   "label": "Last Meter Reading Date"
+  },
+  {
+   "fieldname": "cb_usage",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0.0",
+   "fieldname": "odometer_reading",
+   "fieldtype": "Float",
+   "label": "Odometer (km)"
+  },
+  {
+   "fieldname": "financials_section",
+   "fieldtype": "Section Break",
+   "label": "Financials & ERP Links"
+  },
+  {
+   "fieldname": "asset",
+   "fieldtype": "Link",
+   "label": "Linked Fixed Asset",
+   "options": "Asset"
+  },
+  {
+   "fetch_from": "asset.purchase_date",
+   "fieldname": "purchase_date",
+   "fieldtype": "Date",
+   "label": "Purchase Date"
+  },
+  {
+   "fieldname": "cb_financials",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Supplier",
+   "options": "Supplier"
+  },
+  {
+   "fieldname": "warranty_expiry_date",
+   "fieldtype": "Date",
+   "label": "Warranty Expiry"
+  },
+  {
+   "fieldname": "compliance_section",
+   "fieldtype": "Section Break",
+   "label": "Compliance & Maintenance"
+  },
+  {
+   "fieldname": "safety_cert_expiry",
+   "fieldtype": "Date",
+   "label": "Safety Inspection Expiry"
+  },
+  {
+   "fieldname": "insurance_expiry",
+   "fieldtype": "Date",
+   "label": "Insurance Expiry Date"
+  },
+  {
+   "fieldname": "cb_compliance",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "next_service_hours",
+   "fieldtype": "Float",
+   "label": "Next Service Due (Hours)"
+  },
+  {
+   "fieldname": "next_service_date",
+   "fieldtype": "Date",
+   "label": "Next Service Due Date"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-09-01 14:21:17.785899",
+ "modified_by": "Administrator",
+ "module": "fleeto",
+ "name": "Forklift",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
