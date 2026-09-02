@@ -5,5 +5,5 @@
 from frappe.tests.utils import FrappeTestCase
 
 
-class TestYardGatePass(FrappeTestCase):
+class TestEIR(FrappeTestCase):
 	pass

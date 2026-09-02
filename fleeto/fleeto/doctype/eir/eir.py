@@ -4,7 +4,7 @@
 import frappe
 from frappe.model.document import Document
 
-class YardGatePass(Document):
+class EIR(Document):
     
     def before_submit(self):
         """Validate container status in the yard before allowing submission."""
@@ -29,28 +29,28 @@ class YardGatePass(Document):
             as_dict=True
         )
 
-        # 🌟 Mandatory type matching for both Entry and Exit 🌟
+        # 🌟 Mandatory type matching for both IN and OUT 🌟
         if serial_doc and serial_doc.item_code != self.container_type:
             frappe.throw(
                 f"Container number <b>{self.container_number}</b> is already registered in the system as "
                 f"<b>{serial_doc.item_code}</b>. Please correct the 'Container Type' to match the system record."
             )
 
-        if self.gate_pass_type == 'Entry':
+        if self.gate_pass_type == 'IN':
             if serial_doc:
                 if serial_doc.warehouse:
                     frappe.throw(
                         f"Sorry, container number <b>{self.container_number}</b> "
                         f"has already been received and is currently in yard: <b>{serial_doc.warehouse}</b>. "
-                        "An Exit pass must be registered first."
+                        "An OUT EIR must be registered first."
                     )
             else:
                 self.create_new_serial_number()
                 
-        elif self.gate_pass_type == 'Exit':
+        elif self.gate_pass_type == 'OUT':
             if not serial_doc or not serial_doc.warehouse:
                 frappe.throw(
-                    f"Sorry, an Exit pass cannot be created for container number <b>{self.container_number}</b> "
+                    f"Sorry, an OUT EIR cannot be created for container number <b>{self.container_number}</b> "
                     "because it is not currently located in any yard."
                 )
             if serial_doc.warehouse != self.yard:
@@ -85,12 +85,12 @@ class YardGatePass(Document):
     def create_stock_entry(self):
         if self.stock_entry_ref:
             frappe.throw(
-                f"A Stock Entry has already been created for this gate pass: "
+                f"A Stock Entry  has already been created for this gate pass: "
                 f"<b>{self.stock_entry_ref}</b>"
             )
 
-        if self.gate_pass_type not in ("Entry", "Exit"):
-            frappe.throw("Gate Pass Type must be either Entry or Exit.")
+        if self.gate_pass_type not in ("IN", "OUT"):
+            frappe.throw("Gate Pass Type must be either IN or OUT.")
 
         if not self.container_number or not self.yard:
             frappe.throw("Please specify both the Container Number and the Yard warehouse.")
@@ -99,11 +99,11 @@ class YardGatePass(Document):
         serial_company = frappe.db.get_value("Serial No", self.container_number, "company")
         company = serial_company or self.get("company") or frappe.defaults.get_user_default("Company")
         
-        stock_type = "Material Receipt" if self.gate_pass_type == "Entry" else "Material Issue"
+        stock_type = "Material Receipt" if self.gate_pass_type == "IN" else "Material Issue"
 
         # 🌟 Create Serial and Batch Bundle for v15 compatibility 🌟
-        bundle_type = "Inward" if self.gate_pass_type == "Entry" else "Outward"
-        bundle_qty = 1 if self.gate_pass_type == "Entry" else -1
+        bundle_type = "Inward" if self.gate_pass_type == "IN" else "Outward"
+        bundle_qty = 1 if self.gate_pass_type == "IN" else -1
 
         try:
             bundle = frappe.get_doc({
@@ -111,7 +111,7 @@ class YardGatePass(Document):
                 "item_code": self.container_type,
                 "warehouse": self.yard,
                 "type_of_transaction": bundle_type,
-                "voucher_type": "Stock Entry",
+                "voucher_type": "Stock Entry ",
                 "has_serial_no": 1,
                 "has_batch_no": 0,
                 "company": company,
@@ -128,7 +128,7 @@ class YardGatePass(Document):
         except Exception as e:
             frappe.throw(f"An error occurred while creating the Serial and Batch Bundle: {str(e)}")
 
-        # Create the Stock Entry and link it with the bundle
+        # Create the Stock Entry  and link it with the bundle
         stock_entry = frappe.new_doc("Stock Entry")
         stock_entry.company = company
         stock_entry.stock_entry_type = stock_type
@@ -146,7 +146,7 @@ class YardGatePass(Document):
         
         item_row.serial_and_batch_bundle = bundle.name
 
-        if self.gate_pass_type == "Entry":
+        if self.gate_pass_type == "IN":
             item_row.t_warehouse = self.yard
         else:
             item_row.s_warehouse = self.yard

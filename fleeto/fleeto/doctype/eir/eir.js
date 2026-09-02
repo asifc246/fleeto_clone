@@ -1,4 +1,4 @@
-frappe.ui.form.on('Yard Gate Pass', {
+frappe.ui.form.on('EIR', {
     // يعمل الكود عند اختيار بوليصة الشحن
     project_waybill: function(frm) {
         if (frm.doc.project_waybill) {
