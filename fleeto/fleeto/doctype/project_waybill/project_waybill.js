@@ -18,6 +18,7 @@ frappe.ui.form.on("Project Waybill", {
 			sync_allow_branch_deliveries_from_project(frm);
 			sync_custom_calculation_from_project(frm);
 		}
+		apply_project_field_visibility(frm);
 	},
 
 	refresh(frm) {
@@ -44,6 +45,7 @@ frappe.ui.form.on("Project Waybill", {
         if (frm.doc.docstatus === 0) {
             setup_sales_order_search(frm);
         }
+		apply_project_field_visibility(frm);
 	},
 
 	before_cancel(frm) {
@@ -150,6 +152,8 @@ frappe.ui.form.on("Project Waybill", {
 			sync_allow_branch_deliveries_from_project(frm);
 			sync_custom_calculation_from_project(frm);
 		});
+
+		apply_project_field_visibility(frm);
 	},
 
 	customer(frm) {
@@ -1444,225 +1448,279 @@ function set_driver_from_vehicle(frm) {
 
 function setup_sales_order_search(frm) {
 
-	const html_field_name = 'order_number_or_booking_number_search';
-	if (!frm.fields_dict[html_field_name]) return;
+    const html_field_name = 'order_number_or_booking_number_search';
+    if (!frm.fields_dict[html_field_name]) return;
 
-	const field_wrapper = frm.fields_dict[html_field_name].$wrapper;
-	field_wrapper.empty();
+    const field_wrapper = frm.fields_dict[html_field_name].$wrapper;
+    field_wrapper.empty();
 
-	const html = `
-		<div class="frappe-control" style="position: relative; margin-bottom: 15px;">
-			<div class="form-group">
-				<div class="clearfix">
-					<label class="control-label text-muted small">Search Sales Order / Booking / CRO Number</label>
-				</div>
-				<div class="control-input-wrapper">
-					<div class="control-input position-relative">
-						<input type="text" id="so_pwb_search_input" class="form-control font-size-sm" placeholder="Type or click to search Sales Order / CRO / Project..." autocomplete="off">
-						<ul id="so_pwb_suggestions" class="dropdown-menu shadow-sm" style="width: 100%; max-height: 240px; overflow-y: auto; display: none; position: absolute; z-index: 1000;"></ul>
-					</div>
-				</div>
-			</div>
-		</div>
-	`;
-	field_wrapper.html(html);
+    const html = `
+        <div class="frappe-control" style="position: relative; margin-bottom: 15px;">
+            <div class="form-group">
+                <div class="clearfix">
+                    <label class="control-label text-muted small">Search Sales Order / Booking / CRO Number</label>
+                </div>
+                <div class="control-input-wrapper">
+                    <div class="control-input position-relative">
+                        <input type="text" id="so_pwb_search_input" class="form-control font-size-sm" placeholder="Type or click to search Sales Order / CRO / Project..." autocomplete="off">
+                        <ul id="so_pwb_suggestions" class="dropdown-menu shadow-sm" style="width: 100%; max-height: 240px; overflow-y: auto; display: none; position: absolute; z-index: 1000;"></ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+    field_wrapper.html(html);
 
-	const $input = field_wrapper.find('#so_pwb_search_input');
-	const $list = field_wrapper.find('#so_pwb_suggestions');
+    const $input = field_wrapper.find('#so_pwb_search_input');
+    const $list = field_wrapper.find('#so_pwb_suggestions');
+    let currentFocus = -1;
 
-	frappe.db.get_list('Sales Order', {
-		fields: ['name', 'custom_order_number_or_cro_number', 'customer', 'project', 'custom_booking_project'],
-		filters: [['docstatus', '!=', 2]],
-		order_by: 'creation desc',
-		limit: 50
-	}).then(records => {
-		function renderList(query = '') {
-			$list.empty();
-			query = (query || '').toLowerCase().trim();
+    frappe.db.get_list('Sales Order', {
+        fields: ['name', 'custom_order_number_or_cro_number', 'customer', 'project', 'custom_booking_project'],
+        filters: [['docstatus', '!=', 2]],
+        order_by: 'creation desc',
+        limit: 50
+    }).then(records => {
+        function renderList(query = '') {
+            $list.empty();
+            currentFocus = -1;
+            query = (query || '').toLowerCase().trim();
 
-			let filtered = (records || []).filter(r => {
-				let so_name = (r.name || '').toLowerCase();
-				let cro_no = (r.custom_order_number_or_cro_number || '').toLowerCase();
-				let cust = (r.customer || '').toLowerCase();
-				let proj = (r.custom_booking_project || r.project || '').toLowerCase();
+            let filtered = (records || []).filter(r => {
+                let so_name = (r.name || '').toLowerCase();
+                let cro_no = (r.custom_order_number_or_cro_number || '').toLowerCase();
+                let cust = (r.customer || '').toLowerCase();
+                let proj = (r.custom_booking_project || r.project || '').toLowerCase();
 
-				return so_name.includes(query) || cro_no.includes(query) || cust.includes(query) || proj.includes(query);
-			});
+                return so_name.includes(query) || cro_no.includes(query) || cust.includes(query) || proj.includes(query);
+            });
 
-			if (!filtered.length) {
-				$list.append('<li class="dropdown-item text-muted disabled">No matching Sales Orders found</li>');
-			} else {
-				filtered.forEach(r => {
-					let cro_tag = r.custom_order_number_or_cro_number ? ` | CRO: <strong>${frappe.utils.escape_html(r.custom_order_number_or_cro_number)}</strong>` : '';
-					let cust_tag = r.customer ? `<span class="text-muted small">(${frappe.utils.escape_html(r.customer)})</span>` : '';
+            if (!filtered.length) {
+                $list.append('<li class="dropdown-item text-muted disabled">No matching Sales Orders found</li>');
+            } else {
+                filtered.forEach(r => {
+                    let cro_tag = r.custom_order_number_or_cro_number ? ` | CRO: <strong>${frappe.utils.escape_html(r.custom_order_number_or_cro_number)}</strong>` : '';
+                    let cust_tag = r.customer ? `<span class="text-muted small">(${frappe.utils.escape_html(r.customer)})</span>` : '';
 
-					$list.append(`
-						<li>
-							<a class="dropdown-item py-1" href="javascript:void(0);" 
-							data-so="${r.name}" 
-							data-cro="${frappe.utils.escape_html(r.custom_order_number_or_cro_number || '')}" 
-							style="display: flex; justify-content: space-between; align-items: center;">
-								<span><strong>${r.name}</strong>${cro_tag}</span>
-								${cust_tag}
-							</a>
-						</li>
-					`);
-				});
-			}
-			$list.show();
-		}
+                    $list.append(`
+                        <li>
+                            <a class="dropdown-item py-1" href="javascript:void(0);" 
+                            data-so="${r.name}" 
+                            data-cro="${frappe.utils.escape_html(r.custom_order_number_or_cro_number || '')}" 
+                            style="display: flex; justify-content: space-between; align-items: center;">
+                                <span><strong>${r.name}</strong>${cro_tag}</span>
+                                ${cust_tag}
+                            </a>
+                        </li>
+                    `);
+                });
+            }
+            $list.show();
+        }
 
-		// Only open on explicit user click (prevents auto-opening on form load focus)
-		$input.off('click input keydown')
-			.on('click', function() {
-				renderList($(this).val());
-			})
-			.on('input', function() {
-				let val = $(this).val();
-				if (val.trim().length > 0) {
-					renderList(val);
-				} else {
-					$list.hide();
-				}
-			})
-			.on('keydown', function(e) {
-				if (e.key === 'Tab' || e.keyCode === 9) {
-					$list.hide();
+        function setActiveItem(items) {
+            items.removeClass('active');
+            if (currentFocus >= 0 && currentFocus < items.length) {
+                let activeItem = $(items[currentFocus]);
+                activeItem.addClass('active');
 
-					// Find all focusable form controls in the standard Frappe layout
-					const form_elements = $(frm.$wrapper).find('input:visible, select:visible, textarea:visible, button:visible').filter(':not([disabled]):not([readonly])');
-					const current_index = form_elements.index(this);
+                // Keep highlighted element inside visible bounds of dropdown
+                let container = $list[0];
+                let elem = activeItem[0];
+                let offsetTop = elem.offsetTop;
+                let elemHeight = elem.offsetHeight;
+                let containerHeight = container.clientHeight;
 
-					if (current_index > -1) {
-						const target_index = e.shiftKey ? current_index - 1 : current_index + 1;
-						if (target_index >= 0 && target_index < form_elements.length) {
-							e.preventDefault();
-							$(form_elements[target_index]).focus();
-						}
-					}
-				} else if (e.key === 'Escape' || e.keyCode === 27) {
-					$list.hide();
-				}
-			});
+                if (offsetTop < container.scrollTop) {
+                    container.scrollTop = offsetTop;
+                } else if (offsetTop + elemHeight > container.scrollTop + containerHeight) {
+                    container.scrollTop = offsetTop + elemHeight - containerHeight;
+                }
+            }
+        }
 
-		$list.off('click').on('click', 'a.dropdown-item:not(.disabled)', function(e) {
-			e.preventDefault();
-			let selected_so = $(this).data('so');
-			let selected_cro = $(this).data('cro');
+        // Only open on explicit user click (prevents auto-opening on form load focus)
+        $input.off('click input keydown')
+            .on('click', function() {
+                renderList($(this).val());
+            })
+            .on('input', function() {
+                let val = $(this).val();
+                if (val.trim().length > 0) {
+                    renderList(val);
+                } else {
+                    $list.hide();
+                }
+            })
+            .on('keydown', function(e) {
+                let items = $list.find('a.dropdown-item:not(.disabled)');
 
-			$input.val(selected_so + (selected_cro ? ` (${selected_cro})` : ''));
-			$list.hide();
+                if ($list.is(':visible') && items.length > 0) {
+                    if (e.key === 'ArrowDown' || e.keyCode === 40) {
+                        e.preventDefault();
+                        currentFocus++;
+                        if (currentFocus >= items.length) currentFocus = 0;
+                        setActiveItem(items);
+                        return;
+                    } else if (e.key === 'ArrowUp' || e.keyCode === 38) {
+                        e.preventDefault();
+                        currentFocus--;
+                        if (currentFocus < 0) currentFocus = items.length - 1;
+                        setActiveItem(items);
+                        return;
+                    } else if (e.key === 'Enter' || e.keyCode === 13) {
+                        if (currentFocus > -1 && items[currentFocus]) {
+                            e.preventDefault();
+                            $(items[currentFocus]).trigger('click');
+                            return;
+                        }
+                    }
+                }
 
-			// Call server method for calculation
-			frappe.call({
-				method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_pending_so_details",
-				args: {
-					sales_order: selected_so,
-					current_waybill: frm.doc.name
-				},
-				freeze: true,
-				freeze_message: __("Calculating pending routes & containers..."),
-				callback: function(r) {
-					if (!r.message) return;
-					const data = r.message;
-					const so = data.so;
-					const pending_routes = data.pending_routes || [];
-					const pending_containers = data.pending_containers || [];
+                if (e.key === 'Tab' || e.keyCode === 9) {
+                    $list.hide();
 
-					// 1. Set Parent Fields
-					frm.set_value({
-						'customer': so.customer || '',
-						'company': so.company || '',
-						'project': so.project || '',
-						'customer_po': so.customer_po || '',
-						'total_trip_km': cint(so.total_trip_km || 0),
-						'total_diesel_cost': flt(so.total_diesel_cost || 0),
-						'total_trip_amount': flt(so.total_trip_amount || 0),
-						'legs': flt(so.legs || 0),
-						'operation_type': so.custom_operation_type ? so.custom_operation_type.toUpperCase() : null,
-						'remarks':so.custom_remarks,
-                        'to_type':so.custom_to_type,
-                        'shipping_line':so.custom_shipping_line,
-                        'vessel':so.custom_vessel,
-                        'voy':so.custom_voy,
-                        'pol':so.custom_pol,
-                        'plant':so.custom_plant
-					});
+                    const form_elements = $(frm.$wrapper).find('input:visible, select:visible, textarea:visible, button:visible').filter(':not([disabled]):not([readonly])');
+                    const current_index = form_elements.index(this);
 
-					if (frm.fields_dict['booking_number']) {
-						frm.set_value('booking_number', selected_so);
-					}
+                    if (current_index > -1) {
+                        const target_index = e.shiftKey ? current_index - 1 : current_index + 1;
+                        if (target_index >= 0 && target_index < form_elements.length) {
+                            e.preventDefault();
+                            $(form_elements[target_index]).focus();
+                        }
+                    }
+                } else if (e.key === 'Escape' || e.keyCode === 27) {
+                    $list.hide();
+                }
+            });
 
-					// 2. Set Containers Child Table
-					frm.clear_table('containers');
-					pending_containers.forEach(c => {
-						let row = frm.add_child('containers');
-						row.container_number = c.container_number;
-						row.container_type = c.container_type || '20DC';
-						row.container_weight = cint(c.container_weight || 1000);
-					});
-					frm.refresh_field('containers');
-					frm.set_value('container_qty', pending_containers.length);
+        // Hover synchronization with key navigation
+        $list.off('mouseenter', 'a.dropdown-item:not(.disabled)').on('mouseenter', 'a.dropdown-item:not(.disabled)', function() {
+            let items = $list.find('a.dropdown-item:not(.disabled)');
+            items.removeClass('active');
+            currentFocus = items.index(this);
+            $(this).addClass('active');
+        });
 
-					// 3. Set Route Details Child Table
-					frm.clear_table('route_details');
-					if (pending_routes.length > 0) {
-						frm.set_value('loading_location', pending_routes[0].loading || '');
-						frm.set_value('delivery_location', pending_routes[pending_routes.length - 1].off_loading || '');
+        $list.off('click').on('click', 'a.dropdown-item:not(.disabled)', function(e) {
+            e.preventDefault();
+            let selected_so = $(this).data('so');
+            let selected_cro = $(this).data('cro');
 
-						pending_routes.forEach(r => {
-							let row = frm.add_child('route_details');
-							row.route_master = r.project_route || r.route_master || '';
-							row.route_name = r.route_name || '';
-							row.activity = r.activity || '';
-							row.loading = r.loading || '';
-							row.off_loading = r.off_loading || '';
-							row.route_type = r.route_type || '';
-							row.required_time = flt(r.required_time);
-							row.km = flt(r.km);
-							row.fuel_average = flt(r.fuel_average);
-							row.diesel_liters = flt(r.diesel_liters);
-							row.diesel_price = flt(r.diesel_price);
-							row.diesel_amount = flt(r.diesel_amount);
-							row.trip_amount = flt(r.trip_amount);
-							row.shipment_number = r.shipment_number || '';
-						});
-					} else {
-						frm.set_value('loading_location', '');
-						frm.set_value('delivery_location', '');
-					}
-					frm.refresh_field('route_details');
+            $input.val(selected_so + (selected_cro ? ` (${selected_cro})` : ''));
+            $list.hide();
 
-					// 4. Operations
-					if (so.custom_operation_template && frm.fields_dict['operations']) {
-						frm.clear_table('operations');
-						let op_row = frm.add_child('operations');
-						op_row.operation_template = so.custom_operation_template;
-						frm.refresh_field('operations');
-					}
+            // Call server method for calculation
+            frappe.call({
+                method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_pending_so_details",
+                args: {
+                    sales_order: selected_so,
+                    current_waybill: frm.doc.name
+                },
+                freeze: true,
+                freeze_message: __("Calculating pending routes & containers..."),
+                callback: function(r) {
+                    if (!r.message) return;
+                    const data = r.message;
+                    const so = data.so;
+                    const pending_routes = data.pending_routes || [];
+                    const pending_containers = data.pending_containers || [];
 
-					if (pending_routes.length === 0) {
-						frappe.msgprint({
-							title: __('All Routes Completed'),
-							message: __('All routes for Sales Order <b>{0}</b> have been completed.', [selected_so]),
-							indicator: 'orange'
-						});
-					} else {
-						frappe.show_alert({
-							message: __('Loaded {0} pending route(s) and {1} container(s)', [pending_routes.length, pending_containers.length]),
-							indicator: 'green'
-						});
-					}
-				}
-			});
-		});
+                    // 1. Set Parent Fields
+                    frm.set_value({
+                        'customer': so.customer || '',
+                        'company': so.company || '',
+                        'project': so.project || '',
+                        'customer_po': so.customer_po || '',
+                        'total_trip_km': cint(so.total_trip_km || 0),
+                        'total_diesel_cost': flt(so.total_diesel_cost || 0),
+                        'total_trip_amount': flt(so.total_trip_amount || 0),
+                        'legs': flt(so.legs || 0),
+                        'operation_type': so.custom_operation_type ? so.custom_operation_type.toUpperCase() : null,
+                        'remarks': so.custom_remarks,
+                        'to_type': so.custom_to_type,
+                        'shipping_line': so.custom_shipping_line,
+                        'vessel': so.custom_vessel,
+                        'voy': so.custom_voy,
+                        'pol': so.custom_pol,
+                        'plant': so.custom_plant
+                    });
 
-		$(document).off('click.pwb_so_search').on('click.pwb_so_search', function(e) {
-			if (!$(e.target).closest(field_wrapper).length) {
-				$list.hide();
-			}
-		});
-	});
+                    if (frm.fields_dict['booking_number']) {
+                        frm.set_value('booking_number', selected_so);
+                    }
+
+                    // 2. Set Containers Child Table
+                    frm.clear_table('containers');
+                    pending_containers.forEach(c => {
+                        let row = frm.add_child('containers');
+                        row.container_number = c.container_number;
+                        row.container_type = c.container_type || '20DC';
+                        row.container_weight = cint(c.container_weight || 1000);
+                    });
+                    frm.refresh_field('containers');
+                    frm.set_value('container_qty', pending_containers.length);
+
+                    // 3. Set Route Details Child Table
+                    frm.clear_table('route_details');
+                    if (pending_routes.length > 0) {
+                        frm.set_value('loading_location', pending_routes[0].loading || '');
+                        frm.set_value('delivery_location', pending_routes[pending_routes.length - 1].off_loading || '');
+
+                        pending_routes.forEach(r => {
+                            let row = frm.add_child('route_details');
+                            row.route_master = r.project_route || r.route_master || '';
+                            row.route_name = r.route_name || '';
+                            row.activity = r.activity || '';
+                            row.loading = r.loading || '';
+                            row.off_loading = r.off_loading || '';
+                            row.route_type = r.route_type || '';
+                            row.required_time = flt(r.required_time);
+                            row.km = flt(r.km);
+                            row.fuel_average = flt(r.fuel_average);
+                            row.diesel_liters = flt(r.diesel_liters);
+                            row.diesel_price = flt(r.diesel_price);
+                            row.diesel_amount = flt(r.diesel_amount);
+                            row.trip_amount = flt(r.trip_amount);
+                            row.shipment_number = r.shipment_number || '';
+                        });
+                    } else {
+                        frm.set_value('loading_location', '');
+                        frm.set_value('delivery_location', '');
+                    }
+                    frm.refresh_field('route_details');
+
+                    // 4. Operations
+                    if (so.custom_operation_template && frm.fields_dict['operations']) {
+                        frm.clear_table('operations');
+                        let op_row = frm.add_child('operations');
+                        op_row.operation_template = so.custom_operation_template;
+                        frm.refresh_field('operations');
+                    }
+
+                    if (pending_routes.length === 0) {
+                        frappe.msgprint({
+                            title: __('All Routes Completed'),
+                            message: __('All routes for Sales Order <b>{0}</b> have been completed.', [selected_so]),
+                            indicator: 'orange'
+                        });
+                    } else {
+                        frappe.show_alert({
+                            message: __('Loaded {0} pending route(s) and {1} container(s)', [pending_routes.length, pending_containers.length]),
+                            indicator: 'green'
+                        });
+                    }
+                }
+            });
+        });
+
+        $(document).off('click.pwb_so_search').on('click.pwb_so_search', function(e) {
+            if (!$(e.target).closest(field_wrapper).length) {
+                $list.hide();
+            }
+        });
+    });
 }
 
 // --- Core Helper to Normalize Keys & Query History ---
@@ -2034,4 +2092,32 @@ function show_multi_route_and_container_selection_dialog(frm, routes, containers
 function update_container_qty(frm) {
     const count = (frm.doc.containers || []).length;
     frm.set_value("container_qty", count);
+}
+
+function apply_project_field_visibility(frm) {
+    reset_all_fields_visibility(frm);
+
+    if (!frm.doc.project) return;
+
+    frappe.db.get_doc('Project', frm.doc.project).then(project_doc => {
+        const rows = project_doc.custom_hidden_waybill_fields || [];
+        if (rows.length === 0) return;
+
+        // The 'field' key stores the fieldname directly because of field:field_name autoname
+        rows.forEach(row => {
+            const target_field = row.field;
+            if (frm.fields_dict[target_field]) {
+                frm.set_df_property(target_field, 'hidden', 1);
+            }
+        });
+    });
+}
+
+function reset_all_fields_visibility(frm) {
+    const meta = frappe.get_meta('Project Waybill');
+    meta.fields.forEach(df => {
+        if (!df.hidden) {
+            frm.set_df_property(df.fieldname, 'hidden', 0);
+        }
+    });
 }

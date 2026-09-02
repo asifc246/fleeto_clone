@@ -8,7 +8,8 @@
  "field_order": [
   "container_number",
   "container_type",
-  "container_weight"
+  "container_weight",
+  "is_submitted_record"
  ],
  "fields": [
   {
@@ -31,20 +32,26 @@
    "fieldtype": "Int",
    "in_list_view": 1,
    "label": "Container Weight"
+  },
+  {
+   "allow_on_submit": 1,
+   "default": "0",
+   "fieldname": "is_submitted_record",
+   "fieldtype": "Check",
+   "label": "Is Submitted Record"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-08-23 08:54:03.721232",
+ "modified": "2026-09-02 15:16:08.721693",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Booking Container",
  "owner": "Administrator",
  "permissions": [],
  "row_format": "Dynamic",
- "rows_threshold_for_grid_search": 20,
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": []
