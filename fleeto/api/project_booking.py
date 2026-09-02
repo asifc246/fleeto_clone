@@ -501,3 +501,29 @@ def get_waybill_progress_details(booking_number):
         wb["containers"] = container_map.get(wb["name"], [])
 
     return waybills
+
+@frappe.whitelist()
+def flag_submitted_child_records(docname, doctype):
+    """
+    Standalone function without 'self'.
+    Fetches the doc, flags existing child rows, and saves the flag in the database.
+    """
+    if not docname or not doctype:
+        frappe.throw(_("Missing required parameters: docname and doctype"))
+
+    doc = frappe.get_doc(doctype, docname)
+
+    if doc.docstatus != 1:
+        frappe.throw(_("This action is only allowed on submitted documents."))
+
+    tables = ['custom_containers', 'custom_route_details']
+
+    for table_name in tables:
+        child_rows = doc.get(table_name) or []
+        for row in child_rows:
+            if not row.is_submitted_record:
+                # Update DB directly for submitted child records
+                frappe.db.set_value(row.doctype, row.name, "is_submitted_record", 1)
+
+    frappe.db.commit()
+    return True

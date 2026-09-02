@@ -1,6 +1,7 @@
 frappe.ui.form.on("Sales Order", {
     onload(frm){
         set_fleet_queries(frm);
+        apply_project_field_visibility(frm);
     },
     setup(frm) {
         frm.set_query("custom_transporter", function () {
@@ -130,19 +131,30 @@ frappe.ui.form.on("Sales Order", {
 
         render_waybill_activity_progress(frm);
 
+        // if (frm.doc.docstatus === 1) {
+        //     // Allow adding new rows, but hide deletion controls on child grids
+        //     ['custom_containers', 'custom_route_details'].forEach((fieldname) => {
+        //         const grid = frm.get_field(fieldname)?.grid;
+        //         if (grid) {
+        //             // Prevent deleting rows
+        //             grid.cannot_delete_rows = true;
+        //             grid.wrapper.find('.grid-remove-rows').hide();
+        //             grid.wrapper.find('.grid-delete-row').hide();
+        //             grid.refresh();
+        //         }
+        //     });
+        // }
+
         if (frm.doc.docstatus === 1) {
-            // Allow adding new rows, but hide deletion controls on child grids
-            ['custom_containers', 'custom_route_details'].forEach((fieldname) => {
-                const grid = frm.get_field(fieldname)?.grid;
-                if (grid) {
-                    // Prevent deleting rows
-                    grid.cannot_delete_rows = true;
-                    grid.wrapper.find('.grid-remove-rows').hide();
-                    grid.wrapper.find('.grid-delete-row').hide();
-                    grid.refresh();
-                }
-            });
+            setup_unlock_button(frm)
+            apply_grid_controls(frm);
+            lock_submitted_child_rows(frm, 'custom_containers');
+            lock_submitted_child_rows(frm, 'custom_route_details'); // replace with your actual fieldname
         }
+
+        
+
+        apply_project_field_visibility(frm);
     },
 
     custom_operation_template(frm) {
@@ -194,6 +206,7 @@ frappe.ui.form.on("Sales Order", {
     },
 
     custom_booking_project(frm) {
+        apply_project_field_visibility(frm);
         if (frm.doc.custom_booking_project) {
             frappe.db.get_value('Project', frm.doc.custom_booking_project, 'customer')
                 .then(r => {
@@ -277,7 +290,7 @@ frappe.ui.form.on("Sales Order", {
     
     custom_completed_routes(frm) {
         render_route_progress_bar(frm);
-    }
+    },
 });
 
 frappe.ui.form.on("Booking Route Details", {
@@ -334,7 +347,7 @@ frappe.ui.form.on("Booking Route Details", {
 
     trip_amount(frm) {
         calculate_booking_route_totals(frm);
-    },
+    }
 });
 
 function apply_booking_rates_to_row(frm, cdt, cdn, rates) {
@@ -770,6 +783,7 @@ function setup_cro_search_autocomplete(frm) {
 
     let $input = field_wrapper.find('#cro_search_input');
     let $list = field_wrapper.find('#cro_suggestions');
+    let currentFocus = -1;
 
     frappe.db.get_list('Sales Order', {
         fields: ['name', 'custom_order_number_or_cro_number'],
@@ -782,6 +796,7 @@ function setup_cro_search_autocomplete(frm) {
     }).then(records => {
         function renderList(query = '') {
             $list.empty();
+            currentFocus = -1;
 
             let filtered = records.filter(r => {
                 let val = (r.custom_order_number_or_cro_number || '').toLowerCase();
@@ -806,7 +821,27 @@ function setup_cro_search_autocomplete(frm) {
             $list.show();
         }
 
-        // Only trigger on explicit user click (ignores initial autofocus)
+        function setActiveItem(items) {
+            items.removeClass('active');
+            if (currentFocus >= 0 && currentFocus < items.length) {
+                let activeItem = $(items[currentFocus]);
+                activeItem.addClass('active');
+
+                // Auto-scroll the dropdown container to keep highlighted item visible
+                let container = $list[0];
+                let elem = activeItem[0];
+                let offsetTop = elem.offsetTop;
+                let elemHeight = elem.offsetHeight;
+                let containerHeight = container.clientHeight;
+
+                if (offsetTop < container.scrollTop) {
+                    container.scrollTop = offsetTop;
+                } else if (offsetTop + elemHeight > container.scrollTop + containerHeight) {
+                    container.scrollTop = offsetTop + elemHeight - containerHeight;
+                }
+            }
+        }
+
         $input.off('click input keydown')
             .on('click', function() {
                 renderList($(this).val());
@@ -820,10 +855,33 @@ function setup_cro_search_autocomplete(frm) {
                 }
             })
             .on('keydown', function(e) {
+                let items = $list.find('a.dropdown-item:not(.disabled)');
+
+                if ($list.is(':visible') && items.length > 0) {
+                    if (e.key === 'ArrowDown' || e.keyCode === 40) {
+                        e.preventDefault();
+                        currentFocus++;
+                        if (currentFocus >= items.length) currentFocus = 0; // Wrap around to start
+                        setActiveItem(items);
+                        return;
+                    } else if (e.key === 'ArrowUp' || e.keyCode === 38) {
+                        e.preventDefault();
+                        currentFocus--;
+                        if (currentFocus < 0) currentFocus = items.length - 1; // Wrap around to end
+                        setActiveItem(items);
+                        return;
+                    } else if (e.key === 'Enter' || e.keyCode === 13) {
+                        if (currentFocus > -1 && items[currentFocus]) {
+                            e.preventDefault();
+                            $(items[currentFocus]).trigger('click');
+                            return;
+                        }
+                    }
+                }
+
                 if (e.key === 'Tab' || e.keyCode === 9) {
                     $list.hide();
 
-                    // Find all focusable form controls in the current Frappe layout
                     const form_elements = $(frm.$wrapper).find('input:visible, select:visible, textarea:visible, button:visible').filter(':not([disabled]):not([readonly])');
                     const current_index = form_elements.index(this);
 
@@ -839,6 +897,14 @@ function setup_cro_search_autocomplete(frm) {
                 }
             });
 
+        // Sync hover with keyboard index
+        $list.off('mouseenter', 'a.dropdown-item:not(.disabled)').on('mouseenter', 'a.dropdown-item:not(.disabled)', function() {
+            let items = $list.find('a.dropdown-item:not(.disabled)');
+            items.removeClass('active');
+            currentFocus = items.index(this);
+            $(this).addClass('active');
+        });
+
         // On dropdown item click
         $list.off('click').on('click', 'a.dropdown-item:not(.disabled)', function(e) {
             e.preventDefault();
@@ -851,7 +917,6 @@ function setup_cro_search_autocomplete(frm) {
             frappe.model.with_doc('Sales Order', selectedDocName, async function() {
                 let source_doc = frappe.get_doc('Sales Order', selectedDocName);
 
-                // Set flag to prevent populate_containers from wiping rows during set_value
                 frm.__is_populating_from_cro = true;
 
                 try {
@@ -865,13 +930,13 @@ function setup_cro_search_autocomplete(frm) {
                         'custom_container_type': source_doc.custom_container_type,
                         'custom_container_qty': source_doc.custom_container_qty,
                         'custom_transporter': source_doc.custom_transporter,
-                        'custom_remarks':source_doc.custom_remarks,
-                        'custom_to_type':source_doc.custom_to_type,
-                        'custom_shipping_line':source_doc.custom_shipping_line,
-                        'custom_vessel':source_doc.custom_vessel,
-                        'custom_voy':source_doc.custom_voy,
-                        'custom_pol':source_doc.custom_pol,
-                        'custom_plant':source_doc.custom_plant
+                        'custom_remarks': source_doc.custom_remarks,
+                        'custom_to_type': source_doc.custom_to_type,
+                        'custom_shipping_line': source_doc.custom_shipping_line,
+                        'custom_vessel': source_doc.custom_vessel,
+                        'custom_voy': source_doc.custom_voy,
+                        'custom_pol': source_doc.custom_pol,
+                        'custom_plant': source_doc.custom_plant
                     });
 
                     // 2. Populate Route Details Child Table
@@ -972,4 +1037,150 @@ function populate_containers(frm) {
     });
 
     frm.refresh_field("custom_containers");
+}
+
+function apply_project_field_visibility(frm) {
+    reset_sales_order_fields(frm);
+
+    if (!frm.doc.custom_booking_project) return;
+
+    frappe.db.get_doc('Project', frm.doc.custom_booking_project).then(project_doc => {
+        const rows = project_doc.custom_hidden_sales_order_fields || [];
+        if (rows.length === 0) return;
+
+        rows.forEach(row => {
+            const target_field = row.field;
+            if (frm.fields_dict[target_field]) {
+                frm.set_df_property(target_field, 'hidden', 1);
+            }
+        });
+    });
+}
+
+function reset_sales_order_fields(frm) {
+    const meta = frappe.get_meta('Sales Order');
+    meta.fields.forEach(df => {
+        if (!df.hidden) {
+            frm.set_df_property(df.fieldname, 'hidden', 0);
+        }
+    });
+}
+
+function setup_unlock_button(frm) {
+    if (frm.doc.docstatus !== 1) return;
+
+    frm.add_custom_button(__('Update & lock Tables'), () => {
+        frappe.confirm(
+            __('Lock existing rows and allow adding new rows?'),
+            () => {
+                frappe.call({
+                    // Replace with your actual app dotted path
+                    method: 'fleeto.api.project_booking.flag_submitted_child_records',
+                    args: {
+                        docname: frm.doc.name,
+                        doctype: frm.doc.doctype
+                    },
+                    freeze: true,
+                    freeze_message: __('Locking existing records...'),
+                    callback: function (r) {
+                        if (r.message) {
+                            frm.custom_tables_unlocked = true;
+                            frm.reload_doc().then(() => {
+                                apply_grid_controls(frm);
+                                frappe.show_alert({
+                                    message: __('Existing rows locked. Adding new rows enabled.'),
+                                    indicator: 'green'
+                                });
+                            });
+                        }
+                    }
+                });
+            }
+        );
+    }, __('Actions'));
+}
+
+function apply_grid_controls(frm) {
+    const tables = ['custom_containers', 'custom_route_details'];
+
+    tables.forEach((fieldname) => {
+        const grid = frm.get_field(fieldname)?.grid;
+        if (!grid) return;
+
+        // Hide Download and Upload buttons permanently
+        grid.wrapper.find('.grid-download').hide();
+        grid.wrapper.find('.grid-upload').hide();
+
+        const has_locked_rows = (frm.doc[fieldname] || []).some(row => row.is_submitted_record);
+
+        if (frm.custom_tables_unlocked || has_locked_rows) {
+            grid.cannot_add_rows = false;
+            // grid.cannot_delete_rows = false;
+            grid.static_rows = false;
+
+            grid.wrapper.find('.grid-add-row').show();
+            grid.wrapper.find('.grid-remove-rows').show();
+        } else {
+            grid.cannot_add_rows = true;
+            grid.cannot_delete_rows = true;
+
+            grid.wrapper.find('.grid-add-row').hide();
+            grid.wrapper.find('.grid-remove-rows').hide();
+        }
+
+        grid.refresh();
+        
+        // Re-hide after refresh in case Frappe re-renders footer elements
+        grid.wrapper.find('.grid-download').hide();
+        grid.wrapper.find('.grid-upload').hide();
+    });
+}
+
+function lock_submitted_child_rows(frm, table_fieldname) {
+    const grid = frm.fields_dict[table_fieldname]?.grid;
+    if (!grid) return;
+
+    function enforce_lock() {
+        grid.grid_rows.forEach(row => {
+            if (row.doc && cint(row.doc.is_submitted_record)) {
+                // 1. Permanently override the row's select method
+                row.select = function() {
+                    this.wrapper.removeClass('grid-row-selected');
+                    this.row.find('.grid-row-check').prop('checked', false);
+                    return false;
+                };
+
+                // 2. Uncheck and disable the UI element
+                const $check = row.row.find('.grid-row-check');
+                $check.prop('checked', false);
+                $check.prop('disabled', true);
+                $check.css({
+                    'pointer-events': 'none',
+                    'opacity': '0.3',
+                    'cursor': 'not-allowed'
+                });
+                row.wrapper.removeClass('grid-row-selected');
+            }
+        });
+
+        // 3. Keep Delete button hidden if no editable rows are selected
+        const valid_checked = grid.wrapper.find('.grid-row-check:checked:not(:disabled)').length;
+        if (valid_checked === 0) {
+            grid.wrapper.find('.grid-delete-row').hide();
+        }
+    }
+
+    // Intercept the Header "Select All" checkbox
+    grid.wrapper.off('change.lock_header').on('change.lock_header', '.grid-header .grid-row-check', function() {
+        setTimeout(enforce_lock, 0);
+    });
+
+    // Run whenever the grid re-renders rows
+    const original_refresh = grid.refresh.bind(grid);
+    grid.refresh = function() {
+        original_refresh();
+        enforce_lock();
+    };
+
+    enforce_lock();
 }
