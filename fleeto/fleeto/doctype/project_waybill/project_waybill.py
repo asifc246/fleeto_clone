@@ -7,6 +7,7 @@ from frappe.model.document import Document
 from frappe.utils import cint, flt
 
 from fleeto.api.project_waybill import apply_way_bill_status_timestamps, validate_way_bill_status_transition
+from fleeto.api.project_route import get_project_route_billing_amounts
 from fleeto.api.trip_expense import round_company_currency_amount
 from fleeto.api.truck_driver_assign import (
 	assert_allocation_available,
@@ -29,6 +30,7 @@ class ProjectWaybill(Document):
 		self._sync_allow_branch_deliveries()
 		self._clear_branch_deliveries_if_disabled()
 		self._round_trip_totals()
+		self._sync_route_billing_amounts()
 		self._validate_containers()
 		self.apply_auto_route_container_filter()
 		self._validate_duplicate_route_activities()
@@ -174,6 +176,31 @@ class ProjectWaybill(Document):
 
 		for row in self.route_branch_details or []:
 			row.diesel_amount = flt(row.diesel_amount, diesel_precision)
+
+	def _sync_route_billing_amounts(self):
+		if not self.project:
+			return
+
+		route_meta = frappe.get_meta("Route Details")
+		has_revenue = route_meta.has_field("revenue")
+		has_lolo = route_meta.has_field("lolo")
+		if not has_revenue and not has_lolo:
+			return
+
+		for row in self.route_details or []:
+			transport_route = (row.route_master or "").strip()
+			if not transport_route:
+				if has_revenue:
+					row.revenue = 0
+				if has_lolo:
+					row.lolo = 0
+				continue
+
+			amounts = get_project_route_billing_amounts(self.project, transport_route)
+			if has_revenue:
+				row.revenue = amounts["revenue"]
+			if has_lolo:
+				row.lolo = amounts["lolo"]
 
 	def _sync_allow_branch_deliveries(self):
 		if not self.project:
