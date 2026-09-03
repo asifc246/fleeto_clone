@@ -57,6 +57,8 @@ def _get_project_route_row_for_project(project: str, transport_route: str):
 			"trip_amount",
 			"route_type",
 			"required_time",
+			"revenue",
+			"lolo",
 		]
 		available = [field for field in fields if frappe.db.has_column("Fleet Route", field)]
 		filters = {
@@ -71,6 +73,17 @@ def _get_project_route_row_for_project(project: str, transport_route: str):
 		return frappe._dict(row) if row else None
 
 	return None
+
+
+def get_project_route_billing_amounts(project: str, transport_route: str) -> dict:
+	row = _get_project_route_row_for_project(project, transport_route)
+	if not row:
+		return {"revenue": 0, "lolo": 0}
+
+	return {
+		"revenue": flt(getattr(row, "revenue", None)),
+		"lolo": flt(getattr(row, "lolo", None)),
+	}
 
 
 def _project_route_payload(row, transport_route: str, custom_calculation: bool = False) -> dict:
@@ -109,6 +122,8 @@ def _project_route_payload(row, transport_route: str, custom_calculation: bool =
 		"fuel_average": flt(row.fuel_average),
 		"diesel_price": flt(row.diesel_price),
 		"trip_amount": flt(row.trip_amount),
+		"revenue": flt(getattr(row, "revenue", None)),
+		"lolo": flt(getattr(row, "lolo", None)),
 		"diesel_liters": diesel_liters,
 		"diesel_amount": diesel_amount,
 		"custom_calculation": cint(custom_calculation),
@@ -361,6 +376,8 @@ def get_operation_template_route_details(operation_template: str, project: str =
             "diesel_price": flt(route_payload.get("diesel_price")),
             "diesel_amount": flt(route_payload.get("diesel_amount")),
             "trip_amount": flt(route_payload.get("trip_amount")),
+            "revenue": flt(route_payload.get("revenue")),
+            "lolo": flt(route_payload.get("lolo")),
             "custom_calculation": route_payload.get("custom_calculation", 0),
         })
 

@@ -18,6 +18,7 @@ frappe.ui.form.on("Project Waybill", {
 			sync_allow_branch_deliveries_from_project(frm);
 			sync_custom_calculation_from_project(frm);
 		}
+		apply_project_field_visibility(frm);
 	},
 
 	refresh(frm) {
@@ -34,7 +35,7 @@ frappe.ui.form.on("Project Waybill", {
 		fleeto.way_bill.set_form_indicator(frm);
 		frm.toggle_display("truck_driver_assign", frm.doc.docstatus === 1);
 		render_trip_expenses_html(frm);
-		setup_container_row_limit(frm);
+		// setup_container_row_limit(frm);
 
 		frm.flags = frm.flags || {};
         frm.flags.route_validation_done = false;
@@ -44,6 +45,7 @@ frappe.ui.form.on("Project Waybill", {
         if (frm.doc.docstatus === 0) {
             setup_sales_order_search(frm);
         }
+		apply_project_field_visibility(frm);
 	},
 
 	before_cancel(frm) {
@@ -76,29 +78,37 @@ frappe.ui.form.on("Project Waybill", {
 		}
 	},
 
-	container_qty(frm) {
-		trim_containers_to_qty(frm);
-		setup_container_row_limit(frm);
-	},
+	// container_qty(frm) {
+		// trim_containers_to_qty(frm);
+		// setup_container_row_limit(frm);
+	// },
+
+	// containers_add(frm) {
+	// 	const qty = cint(frm.doc.container_qty);
+	// 	const rows = frm.doc.containers || [];
+	// 	if (qty <= 0 || rows.length > qty) {
+	// 		while ((frm.doc.containers || []).length > Math.max(qty, 0)) {
+	// 			frm.doc.containers.pop();
+	// 		}
+	// 		frm.refresh_field("containers");
+	// 		frappe.msgprint(
+	// 			__("Number of containers cannot exceed Container Qty ({0}).", [qty])
+	// 		);
+	// 	}
+	// 	setup_container_row_limit(frm);
+	// },
+
+	// containers_remove(frm) {
+	// 	setup_container_row_limit(frm);
+	// },
 
 	containers_add(frm) {
-		const qty = cint(frm.doc.container_qty);
-		const rows = frm.doc.containers || [];
-		if (qty <= 0 || rows.length > qty) {
-			while ((frm.doc.containers || []).length > Math.max(qty, 0)) {
-				frm.doc.containers.pop();
-			}
-			frm.refresh_field("containers");
-			frappe.msgprint(
-				__("Number of containers cannot exceed Container Qty ({0}).", [qty])
-			);
-		}
-		setup_container_row_limit(frm);
-	},
+        update_container_qty(frm);
+    },
 
-	containers_remove(frm) {
-		setup_container_row_limit(frm);
-	},
+    containers_remove(frm) {
+        update_container_qty(frm);
+    },
 
 	route_branch_details_add(frm) {
 		if (frm.doc.docstatus === 0) {
@@ -142,6 +152,8 @@ frappe.ui.form.on("Project Waybill", {
 			sync_allow_branch_deliveries_from_project(frm);
 			sync_custom_calculation_from_project(frm);
 		});
+
+		apply_project_field_visibility(frm);
 	},
 
 	customer(frm) {
@@ -265,34 +277,7 @@ frappe.ui.form.on("Route Details", {
 					}
 
 					frm._fleeto_custom_calculation = cint(rates.custom_calculation);
-
-					const fields = [
-						"route_name",
-						"loading",
-						"off_loading",
-						"route_type",
-						"required_time",
-						"km",
-						"fuel_average",
-						"diesel_price",
-						"trip_amount",
-						"diesel_liters",
-						"diesel_amount",
-					];
-					fields.forEach((fieldname) => {
-						if (!frappe.meta.has_field("Route Details", fieldname)) {
-							return;
-						}
-						const value = rates[fieldname];
-						row[fieldname] =
-							value == null || value === ""
-								? ["route_name", "loading", "off_loading", "route_type"].includes(
-										fieldname
-								  )
-									? ""
-									: 0
-								: value;
-					});
+					apply_project_route_rates_to_row(row, rates);
 					frm.refresh_field("route_details");
 
 					if (project_uses_custom_calculation(frm)) {
@@ -305,30 +290,7 @@ frappe.ui.form.on("Route Details", {
 				},
 			});
 		} else {
-			[
-				"route_name",
-				"loading",
-				"off_loading",
-				"route_type",
-				"required_time",
-				"km",
-				"fuel_average",
-				"diesel_price",
-				"trip_amount",
-				"diesel_liters",
-				"diesel_amount",
-			].forEach((fieldname) => {
-				if (frappe.meta.has_field("Route Details", fieldname)) {
-					frappe.model.set_value(
-						cdt,
-						cdn,
-						fieldname,
-						["route_name", "loading", "off_loading", "route_type"].includes(fieldname)
-							? ""
-							: 0
-					);
-				}
-			});
+			clear_project_route_rates_on_row(cdt, cdn);
 			if (frm.doc.docstatus === 0) {
 				calculate_trip_totals(frm);
 			}
@@ -387,6 +349,51 @@ function get_way_bill_field_precision(frm, fieldname, fallback = 2) {
 
 function project_uses_custom_calculation(frm) {
 	return cint(frm._fleeto_custom_calculation);
+}
+
+const PROJECT_ROUTE_RATE_FIELDS = [
+	"route_name",
+	"loading",
+	"off_loading",
+	"route_type",
+	"required_time",
+	"km",
+	"fuel_average",
+	"diesel_price",
+	"trip_amount",
+	"diesel_liters",
+	"diesel_amount",
+	"revenue",
+	"lolo",
+];
+
+function apply_project_route_rates_to_row(row, rates) {
+	PROJECT_ROUTE_RATE_FIELDS.forEach((fieldname) => {
+		if (!frappe.meta.has_field("Route Details", fieldname)) {
+			return;
+		}
+		const value = rates[fieldname];
+		row[fieldname] =
+			value == null || value === ""
+				? ["route_name", "loading", "off_loading", "route_type"].includes(fieldname)
+					? ""
+					: 0
+				: value;
+	});
+}
+
+function clear_project_route_rates_on_row(cdt, cdn) {
+	PROJECT_ROUTE_RATE_FIELDS.forEach((fieldname) => {
+		if (!frappe.meta.has_field("Route Details", fieldname)) {
+			return;
+		}
+		frappe.model.set_value(
+			cdt,
+			cdn,
+			fieldname,
+			["route_name", "loading", "off_loading", "route_type"].includes(fieldname) ? "" : 0
+		);
+	});
 }
 
 function sync_custom_calculation_from_project(frm, callback) {
@@ -526,23 +533,23 @@ function trim_containers_to_qty(frm) {
 	});
 }
 
-function setup_container_row_limit(frm) {
-	if (!frm.fields_dict.containers) {
-		return;
-	}
-	const qty = get_container_qty_limit(frm);
-	const at_limit = qty <= 0 || (frm.doc.containers || []).length >= qty;
-	frm.set_df_property("containers", "cannot_add_rows", at_limit);
-	if (frm.fields_dict.containers.grid) {
-		frm.fields_dict.containers.grid.cannot_add_rows = at_limit;
-		const $add = frm.fields_dict.containers.grid.wrapper.find(".grid-add-row");
-		if (at_limit) {
-			$add.hide();
-		} else {
-			$add.show();
-		}
-	}
-}
+// function setup_container_row_limit(frm) {
+// 	if (!frm.fields_dict.containers) {
+// 		return;
+// 	}
+// 	const qty = get_container_qty_limit(frm);
+// 	const at_limit = qty <= 0 || (frm.doc.containers || []).length >= qty;
+// 	frm.set_df_property("containers", "cannot_add_rows", at_limit);
+// 	if (frm.fields_dict.containers.grid) {
+// 		frm.fields_dict.containers.grid.cannot_add_rows = at_limit;
+// 		const $add = frm.fields_dict.containers.grid.wrapper.find(".grid-add-row");
+// 		if (at_limit) {
+// 			$add.hide();
+// 		} else {
+// 			$add.show();
+// 		}
+// 	}
+// }
 
 function render_trip_expenses_html(frm) {
 	const html_field = frm.get_field("trip_expenses_html");
@@ -1432,9 +1439,10 @@ function set_driver_from_vehicle(frm) {
 }
 
 function setup_sales_order_search(frm) {
+
     const html_field_name = 'order_number_or_booking_number_search';
     if (!frm.fields_dict[html_field_name]) return;
-    
+
     const field_wrapper = frm.fields_dict[html_field_name].$wrapper;
     field_wrapper.empty();
 
@@ -1457,6 +1465,7 @@ function setup_sales_order_search(frm) {
 
     const $input = field_wrapper.find('#so_pwb_search_input');
     const $list = field_wrapper.find('#so_pwb_suggestions');
+    let currentFocus = -1;
 
     frappe.db.get_list('Sales Order', {
         fields: ['name', 'custom_order_number_or_cro_number', 'customer', 'project', 'custom_booking_project'],
@@ -1466,6 +1475,7 @@ function setup_sales_order_search(frm) {
     }).then(records => {
         function renderList(query = '') {
             $list.empty();
+            currentFocus = -1;
             query = (query || '').toLowerCase().trim();
 
             let filtered = (records || []).filter(r => {
@@ -1487,9 +1497,9 @@ function setup_sales_order_search(frm) {
                     $list.append(`
                         <li>
                             <a class="dropdown-item py-1" href="javascript:void(0);" 
-                               data-so="${r.name}" 
-                               data-cro="${frappe.utils.escape_html(r.custom_order_number_or_cro_number || '')}" 
-                               style="display: flex; justify-content: space-between; align-items: center;">
+                            data-so="${r.name}" 
+                            data-cro="${frappe.utils.escape_html(r.custom_order_number_or_cro_number || '')}" 
+                            style="display: flex; justify-content: space-between; align-items: center;">
                                 <span><strong>${r.name}</strong>${cro_tag}</span>
                                 ${cust_tag}
                             </a>
@@ -1500,10 +1510,89 @@ function setup_sales_order_search(frm) {
             $list.show();
         }
 
-        $input.off('focus click input').on('focus click', function() {
-            renderList($(this).val());
-        }).on('input', function() {
-            renderList($(this).val());
+        function setActiveItem(items) {
+            items.removeClass('active');
+            if (currentFocus >= 0 && currentFocus < items.length) {
+                let activeItem = $(items[currentFocus]);
+                activeItem.addClass('active');
+
+                // Keep highlighted element inside visible bounds of dropdown
+                let container = $list[0];
+                let elem = activeItem[0];
+                let offsetTop = elem.offsetTop;
+                let elemHeight = elem.offsetHeight;
+                let containerHeight = container.clientHeight;
+
+                if (offsetTop < container.scrollTop) {
+                    container.scrollTop = offsetTop;
+                } else if (offsetTop + elemHeight > container.scrollTop + containerHeight) {
+                    container.scrollTop = offsetTop + elemHeight - containerHeight;
+                }
+            }
+        }
+
+        // Only open on explicit user click (prevents auto-opening on form load focus)
+        $input.off('click input keydown')
+            .on('click', function() {
+                renderList($(this).val());
+            })
+            .on('input', function() {
+                let val = $(this).val();
+                if (val.trim().length > 0) {
+                    renderList(val);
+                } else {
+                    $list.hide();
+                }
+            })
+            .on('keydown', function(e) {
+                let items = $list.find('a.dropdown-item:not(.disabled)');
+
+                if ($list.is(':visible') && items.length > 0) {
+                    if (e.key === 'ArrowDown' || e.keyCode === 40) {
+                        e.preventDefault();
+                        currentFocus++;
+                        if (currentFocus >= items.length) currentFocus = 0;
+                        setActiveItem(items);
+                        return;
+                    } else if (e.key === 'ArrowUp' || e.keyCode === 38) {
+                        e.preventDefault();
+                        currentFocus--;
+                        if (currentFocus < 0) currentFocus = items.length - 1;
+                        setActiveItem(items);
+                        return;
+                    } else if (e.key === 'Enter' || e.keyCode === 13) {
+                        if (currentFocus > -1 && items[currentFocus]) {
+                            e.preventDefault();
+                            $(items[currentFocus]).trigger('click');
+                            return;
+                        }
+                    }
+                }
+
+                if (e.key === 'Tab' || e.keyCode === 9) {
+                    $list.hide();
+
+                    const form_elements = $(frm.$wrapper).find('input:visible, select:visible, textarea:visible, button:visible').filter(':not([disabled]):not([readonly])');
+                    const current_index = form_elements.index(this);
+
+                    if (current_index > -1) {
+                        const target_index = e.shiftKey ? current_index - 1 : current_index + 1;
+                        if (target_index >= 0 && target_index < form_elements.length) {
+                            e.preventDefault();
+                            $(form_elements[target_index]).focus();
+                        }
+                    }
+                } else if (e.key === 'Escape' || e.keyCode === 27) {
+                    $list.hide();
+                }
+            });
+
+        // Hover synchronization with key navigation
+        $list.off('mouseenter', 'a.dropdown-item:not(.disabled)').on('mouseenter', 'a.dropdown-item:not(.disabled)', function() {
+            let items = $list.find('a.dropdown-item:not(.disabled)');
+            items.removeClass('active');
+            currentFocus = items.index(this);
+            $(this).addClass('active');
         });
 
         $list.off('click').on('click', 'a.dropdown-item:not(.disabled)', function(e) {
@@ -1516,7 +1605,7 @@ function setup_sales_order_search(frm) {
 
             // Call server method for calculation
             frappe.call({
-                method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_pending_so_details", // Adjust module path if different
+                method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_pending_so_details",
                 args: {
                     sales_order: selected_so,
                     current_waybill: frm.doc.name
@@ -1540,7 +1629,14 @@ function setup_sales_order_search(frm) {
                         'total_diesel_cost': flt(so.total_diesel_cost || 0),
                         'total_trip_amount': flt(so.total_trip_amount || 0),
                         'legs': flt(so.legs || 0),
-						'operation_type': so.custom_operation_type ? so.custom_operation_type.toUpperCase() : null
+                        'operation_type': so.custom_operation_type ? so.custom_operation_type.toUpperCase() : null,
+                        'remarks': so.custom_remarks,
+                        'to_type': so.custom_to_type,
+                        'shipping_line': so.custom_shipping_line,
+                        'vessel': so.custom_vessel,
+                        'voy': so.custom_voy,
+                        'pol': so.custom_pol,
+                        'plant': so.custom_plant
                     });
 
                     if (frm.fields_dict['booking_number']) {
@@ -1982,5 +2078,38 @@ function show_multi_route_and_container_selection_dialog(frm, routes, containers
         });
 
         d.show();
+    });
+}
+
+function update_container_qty(frm) {
+    const count = (frm.doc.containers || []).length;
+    frm.set_value("container_qty", count);
+}
+
+function apply_project_field_visibility(frm) {
+    reset_all_fields_visibility(frm);
+
+    if (!frm.doc.project) return;
+
+    frappe.db.get_doc('Project', frm.doc.project).then(project_doc => {
+        const rows = project_doc.custom_hidden_waybill_fields || [];
+        if (rows.length === 0) return;
+
+        // The 'field' key stores the fieldname directly because of field:field_name autoname
+        rows.forEach(row => {
+            const target_field = row.field;
+            if (frm.fields_dict[target_field]) {
+                frm.set_df_property(target_field, 'hidden', 1);
+            }
+        });
+    });
+}
+
+function reset_all_fields_visibility(frm) {
+    const meta = frappe.get_meta('Project Waybill');
+    meta.fields.forEach(df => {
+        if (!df.hidden) {
+            frm.set_df_property(df.fieldname, 'hidden', 0);
+        }
     });
 }
