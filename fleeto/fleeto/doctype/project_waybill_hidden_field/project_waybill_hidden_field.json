@@ -12,6 +12,7 @@
   {
    "fieldname": "field",
    "fieldtype": "Link",
+   "in_list_view": 1,
    "label": "Field",
    "options": "Project Waybill Field"
   }
@@ -20,7 +21,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-09-02 12:53:43.098867",
+ "modified": "2026-09-03 09:52:31.080250",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill Hidden Field",
