@@ -277,37 +277,7 @@ frappe.ui.form.on("Route Details", {
 					}
 
 					frm._fleeto_custom_calculation = cint(rates.custom_calculation);
-
-					const fields = [
-						"route_name",
-						"loading",
-						"off_loading",
-						"route_type",
-						"required_time",
-						"km",
-						"fuel_average",
-						"diesel_price",
-						"trip_amount",
-						"diesel_liters",
-						"diesel_amount",
-					];function update_container_qty(frm) {
-    const count = (frm.doc.containers || []).length;
-    frm.set_value("container_qty", count);
-}
-					fields.forEach((fieldname) => {
-						if (!frappe.meta.has_field("Route Details", fieldname)) {
-							return;
-						}
-						const value = rates[fieldname];
-						row[fieldname] =
-							value == null || value === ""
-								? ["route_name", "loading", "off_loading", "route_type"].includes(
-										fieldname
-								  )
-									? ""
-									: 0
-								: value;
-					});
+					apply_project_route_rates_to_row(row, rates);
 					frm.refresh_field("route_details");
 
 					if (project_uses_custom_calculation(frm)) {
@@ -320,30 +290,7 @@ frappe.ui.form.on("Route Details", {
 				},
 			});
 		} else {
-			[
-				"route_name",
-				"loading",
-				"off_loading",
-				"route_type",
-				"required_time",
-				"km",
-				"fuel_average",
-				"diesel_price",
-				"trip_amount",
-				"diesel_liters",
-				"diesel_amount",
-			].forEach((fieldname) => {
-				if (frappe.meta.has_field("Route Details", fieldname)) {
-					frappe.model.set_value(
-						cdt,
-						cdn,
-						fieldname,
-						["route_name", "loading", "off_loading", "route_type"].includes(fieldname)
-							? ""
-							: 0
-					);
-				}
-			});
+			clear_project_route_rates_on_row(cdt, cdn);
 			if (frm.doc.docstatus === 0) {
 				calculate_trip_totals(frm);
 			}
@@ -402,6 +349,51 @@ function get_way_bill_field_precision(frm, fieldname, fallback = 2) {
 
 function project_uses_custom_calculation(frm) {
 	return cint(frm._fleeto_custom_calculation);
+}
+
+const PROJECT_ROUTE_RATE_FIELDS = [
+	"route_name",
+	"loading",
+	"off_loading",
+	"route_type",
+	"required_time",
+	"km",
+	"fuel_average",
+	"diesel_price",
+	"trip_amount",
+	"diesel_liters",
+	"diesel_amount",
+	"revenue",
+	"lolo",
+];
+
+function apply_project_route_rates_to_row(row, rates) {
+	PROJECT_ROUTE_RATE_FIELDS.forEach((fieldname) => {
+		if (!frappe.meta.has_field("Route Details", fieldname)) {
+			return;
+		}
+		const value = rates[fieldname];
+		row[fieldname] =
+			value == null || value === ""
+				? ["route_name", "loading", "off_loading", "route_type"].includes(fieldname)
+					? ""
+					: 0
+				: value;
+	});
+}
+
+function clear_project_route_rates_on_row(cdt, cdn) {
+	PROJECT_ROUTE_RATE_FIELDS.forEach((fieldname) => {
+		if (!frappe.meta.has_field("Route Details", fieldname)) {
+			return;
+		}
+		frappe.model.set_value(
+			cdt,
+			cdn,
+			fieldname,
+			["route_name", "loading", "off_loading", "route_type"].includes(fieldname) ? "" : 0
+		);
+	});
 }
 
 function sync_custom_calculation_from_project(frm, callback) {

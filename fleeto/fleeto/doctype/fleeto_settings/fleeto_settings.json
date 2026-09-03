@@ -6,6 +6,8 @@
  "field_order": [
   "section_break_expense_accrual",
   "expense_accrual_mappings",
+  "section_break_customer_invoicing",
+  "customer_invoice_account_mappings",
   "section_break_secl",
   "waybill_route_container_filter"
  ],
@@ -22,6 +24,18 @@
    "label": "Expense Accrual Mappings",
    "options": "Fleeto Expense Accrual Mapping",
    "reqd": 1
+  },
+  {
+   "fieldname": "section_break_customer_invoicing",
+   "fieldtype": "Section Break",
+   "label": "Customer Invoicing Accounts"
+  },
+  {
+   "description": "Debit and credit accounts used when invoicing customers.",
+   "fieldname": "customer_invoice_account_mappings",
+   "fieldtype": "Table",
+   "label": "Customer Invoice Account Mappings",
+   "options": "Fleeto Customer Invoice Account Mapping"
   },
   {
    "fieldname": "section_break_secl",
