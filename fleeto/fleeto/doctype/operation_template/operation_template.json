@@ -7,6 +7,7 @@
  "engine": "InnoDB",
  "field_order": [
   "title",
+  "project",
   "routes"
  ],
  "fields": [
@@ -23,12 +24,18 @@
    "fieldtype": "Table",
    "label": "Routes",
    "options": "Operation Template Table"
+  },
+  {
+   "fieldname": "project",
+   "fieldtype": "Link",
+   "label": "Project",
+   "options": "Project"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-08-20 15:36:32.103341",
+ "modified": "2026-09-03 12:56:29.913545",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Operation Template",
@@ -49,7 +56,6 @@
   }
  ],
  "row_format": "Dynamic",
- "rows_threshold_for_grid_search": 20,
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": []
