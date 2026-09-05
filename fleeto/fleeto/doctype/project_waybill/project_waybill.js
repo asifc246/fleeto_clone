@@ -246,7 +246,54 @@ frappe.ui.form.on("Project Waybill", {
 					}
 				});
 		}
-	}
+	},
+	operation_template(frm) {
+        if (!frm.doc.operation_template) {
+            frm.clear_table("route_details");
+            frm.refresh_field("route_details");
+            calculate_booking_route_totals(frm);
+            // render_activity_details(frm);
+            return;
+        }
+
+        const project_val = frm.doc.custom_booking_project || frm.doc.project || "";
+
+        frappe.call({
+            method: "fleeto.api.project_booking.get_operation_template_route_details",
+            args: {
+                operation_template: frm.doc.operation_template,
+                project: project_val,
+                custom_booking_project: project_val,
+            },
+            freeze: true,
+            freeze_message: __("Loading routes from Operation Template..."),
+            callback(r) {
+                const routes = r.message || [];
+                frm.clear_table("route_details");
+
+                routes.forEach((route) => {
+                    const row = frm.add_child("route_details");
+                    row.route_master = route.project_route;
+                    row.route_name = route.route_name;
+                    row.activity = route.activity || "";
+                    row.loading = route.loading;
+                    row.off_loading = route.off_loading;
+                    row.route_type = route.route_type;
+                    row.required_time = flt(route.required_time);
+                    row.km = flt(route.km);
+                    row.fuel_average = flt(route.fuel_average);
+                    row.diesel_liters = flt(route.diesel_liters);
+                    row.diesel_price = flt(route.diesel_price);
+                    row.diesel_amount = flt(route.diesel_amount);
+                    row.trip_amount = flt(route.trip_amount);
+                });
+
+                frm.refresh_field("route_details");
+                calculate_booking_route_totals(frm);
+                // render_activity_details(frm);
+            },
+        });
+    }
 });
 
 frappe.ui.form.on("Route Details", {
@@ -1341,6 +1388,14 @@ function set_fleet_queries(frm) {
 			current_driver: frm.doc.driver || "",
 		},
 	}));
+
+	frm.set_query('operation_template', function(doc) {
+            return {
+                filters: {
+                    project: doc.project || ' '
+                }
+            };
+        });
 }
 
 function apply_fleet_sync_result(frm, data, source_field) {
@@ -2112,4 +2167,53 @@ function reset_all_fields_visibility(frm) {
             frm.set_df_property(df.fieldname, 'hidden', 0);
         }
     });
+}
+
+function calculate_booking_route_totals(frm) {
+    const set_field_value = (fieldname, value) => {
+        if (frm.fields_dict[fieldname]) {
+            frm.set_value(fieldname, value);
+        }
+    };
+
+    if (frm.doc.transporter) {
+        set_field_value("custom_total_trip_km", 0);
+        set_field_value("total_trip_km", 0);
+
+        set_field_value("custom_total_diesel_cost", 0);
+        set_field_value("total_diesel_cost", 0);
+
+        set_field_value("custom_total_trip_amount", 0);
+        set_field_value("total_trip_amount", 0);
+
+        set_field_value("custom_legs", 0);
+        set_field_value("legs", 0);
+        return;
+    }
+
+    let total_km = 0;
+    let total_diesel_amount = 0;
+    let total_trip_sum = 0;
+    const rows = frm.doc.route_details || [];
+
+    rows.forEach((row, index) => {
+        row.idx = index + 1;
+        total_km += flt(row.km);
+        total_diesel_amount += flt(row.diesel_amount);
+        total_trip_sum += flt(row.trip_amount);
+    });
+
+    frm.refresh_field("route_details");
+
+    set_field_value("custom_total_trip_km", total_km);
+    set_field_value("total_trip_km", total_km);
+
+    set_field_value("custom_total_diesel_cost", flt(total_diesel_amount, 2));
+    set_field_value("total_diesel_cost", flt(total_diesel_amount, 2));
+
+    set_field_value("custom_total_trip_amount", flt(total_trip_sum, 2));
+    set_field_value("total_trip_amount", flt(total_trip_sum, 2));
+
+    set_field_value("custom_legs", rows.length);
+    set_field_value("legs", rows.length);
 }
