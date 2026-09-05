@@ -1389,13 +1389,15 @@ function set_fleet_queries(frm) {
 		},
 	}));
 
-	frm.set_query('operation_template', function(doc) {
-            return {
-                filters: {
-                    project: doc.project || ' '
-                }
-            };
-        });
+	frm.set_query("operation_template", () => {
+        if (!frm.doc.project) {
+            return { filters: { name: ["in", []] } };
+        }
+        return {
+            query: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_project_operation_templates",
+            filters: { project: frm.doc.project },
+        };
+    });
 }
 
 function apply_fleet_sync_result(frm, data, source_field) {

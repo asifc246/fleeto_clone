@@ -832,3 +832,26 @@ def get_pending_so_details(sales_order, current_waybill=None):
         "pending_routes": pending_routes,
         "pending_containers": pending_containers,
     }
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def get_project_operation_templates(doctype, txt, searchfield, start, page_len, filters):
+	project = filters.get("project")
+	if not project:
+		return []
+
+	# Match against the child table's operation_template field
+	return frappe.db.sql("""
+		SELECT DISTINCT child.operation_template
+		FROM `tabOperations Table` child
+		WHERE child.parent = %(project)s
+		AND child.parenttype = 'Project'
+		AND child.operation_template LIKE %(txt)s
+		ORDER BY child.operation_template ASC
+		LIMIT %(page_len)s OFFSET %(start)s
+	""", {
+		"project": project,
+		"txt": f"%{txt}%",
+		"start": start,
+		"page_len": page_len
+	})
