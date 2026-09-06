@@ -7,6 +7,14 @@ frappe.ui.form.on('Blanket Order', {
                 }
             };
         });
+
+        frm.set_query('custom_operation_price_rule_template', 'items', function(doc, cdt, cdn) {
+        return {
+            filters: {
+                project: doc.custom_project || ' '
+            }
+        };
+    });
     },
 
     customer(frm) {
