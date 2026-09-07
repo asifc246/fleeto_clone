@@ -1398,6 +1398,13 @@ function set_fleet_queries(frm) {
             filters: { project: frm.doc.project },
         };
     });
+
+	frm.set_query("transporter", () => ({
+		filters: {
+			is_transporter: 1,
+			supplier_group: "Subcontractors & Transport",
+		},
+	}));
 }
 
 function apply_fleet_sync_result(frm, data, source_field) {
