@@ -1693,7 +1693,9 @@ function setup_sales_order_search(frm) {
                         'vessel': so.custom_vessel,
                         'voy': so.custom_voy,
                         'pol': so.custom_pol,
-                        'plant': so.custom_plant
+                        'plant': so.custom_plant,
+						'vessel_departure_date':so.custom_vessel_departure_date
+
                     });
 
                     if (frm.fields_dict['booking_number']) {

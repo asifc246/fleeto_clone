@@ -64,6 +64,7 @@ frappe.ui.form.on("Sales Order", {
                     waybill.voy  = fresh_doc.custom_voy;
                     waybill.pol  = fresh_doc.custom_pol;
                     waybill.plant  = fresh_doc.custom_plant;
+                    waybill.custom_vessel_departure_date = fresh_doc.custom_vessel_departure_date;
 
 
                     // Totals
@@ -946,7 +947,8 @@ function setup_cro_search_autocomplete(frm) {
                         'custom_vessel': source_doc.custom_vessel,
                         'custom_voy': source_doc.custom_voy,
                         'custom_pol': source_doc.custom_pol,
-                        'custom_plant': source_doc.custom_plant
+                        'custom_plant': source_doc.custom_plant,
+                        'custom_vessel_departure_date':source_doc.custom_vessel_departure_date
                     });
 
                     // 2. Populate Route Details Child Table
