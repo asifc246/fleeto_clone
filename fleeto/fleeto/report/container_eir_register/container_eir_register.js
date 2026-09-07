@@ -3,6 +3,12 @@
 frappe.query_reports["Container EIR Register"] = {
     "filters": [
         {
+            "fieldname": "project",
+            "label": __("Project"),
+            "fieldtype": "Link",
+            "options": "Project"
+        },
+        {
             "fieldname": "customer",
             "label": __("Customer"),
             "fieldtype": "Link",
@@ -13,6 +19,12 @@ frappe.query_reports["Container EIR Register"] = {
             "label": __("Waybill"),
             "fieldtype": "Link",
             "options": "Project Waybill"
+        },
+        {
+            "fieldname": "yard",
+            "label": __("Yard"),
+            "fieldtype": "Link",
+            "options": "Warehouse"
         }
     ]
 };

@@ -1,9 +1,6 @@
 # Copyright (c) 2026, atta and contributors
 # For license information, please see license.txt
 
-# Copyright (c) 2026, atta and contributors
-# For license information, please see license.txt
-
 import frappe
 from frappe.utils import date_diff, cstr
 
@@ -39,6 +36,9 @@ def get_data(filters):
             conditions += f" AND w.customer = '{filters.get('customer')}'"
         if filters.get("project_waybill"):
             conditions += f" AND w.name = '{filters.get('project_waybill')}'"
+        # إضافة فلتر المشروع إلى بوليصة الشحن
+        if filters.get("project"):
+            conditions += f" AND w.project = '{filters.get('project')}'"
 
     waybills_sql = f"""
         SELECT
@@ -56,18 +56,23 @@ def get_data(filters):
     """
     data = frappe.db.sql(waybills_sql, as_dict=True)
 
-    # إذا أردت ظهور مستندات EIR المحفوظة (المسودات) والمعتمدة معاً، غيّر 1 إلى ["in", [0, 1]]
+    # تجهيز فلاتر EIR
+    eir_filters = {"docstatus": 1} # يمكن تغييرها إلى ["in", [0, 1]] لظهور المسودات
+    
+    # إضافة فلتر الساحة (Yard) إذا تم اختياره
+    if filters and filters.get("yard"):
+        eir_filters["yard"] = filters.get("yard")
+
     eirs = frappe.db.get_all(
         "EIR",
-        filters={"docstatus": 1},
+        filters=eir_filters,
         fields=["project_waybill", "container_number", "gate_pass_type", "date_and_time"]
     )
 
     eir_map = {}
     for eir in eirs:
-        # استخدام cstr و strip لضمان إزالة أي مسافات زائدة تعيق التطابق
-        wb_key = cstr(eir.project_waybill).strip()
-        cnt_key = cstr(eir.container_number).strip()
+        wb_key = cstr(eir.project_waybill).strip().upper()
+        cnt_key = cstr(eir.container_number).strip().upper()
         key = (wb_key, cnt_key)
         
         if key not in eir_map:
@@ -75,6 +80,8 @@ def get_data(filters):
         
         eir_map[key][eir.gate_pass_type] = eir.date_and_time
 
+    final_data = []
+    
     for row in data:
         if row.operation_type == "EMPTY CONTAINER":
             row.is_empty = "E"
@@ -83,12 +90,15 @@ def get_data(filters):
         else:
             row.is_empty = "-"
 
-        # تنظيف مسافات البوليصة والحاوية هنا أيضاً لضمان التطابق 100%
-        wb_row = cstr(row.waybill).strip()
-        cnt_row = cstr(row.container_number).strip()
+        wb_row = cstr(row.waybill).strip().upper()
+        cnt_row = cstr(row.container_number).strip().upper()
         key = (wb_row, cnt_row)
         
         movement = eir_map.get(key, {})
+        
+        # إذا تم تفعيل فلتر الساحة، وهذه الحاوية لا تمتلك أي حركة في هذه الساحة، قم بتخطيها
+        if filters and filters.get("yard") and not movement:
+            continue
         
         gate_in = movement.get("IN")
         gate_out = movement.get("OUT")
@@ -105,5 +115,7 @@ def get_data(filters):
             row.no_days = date_diff(gate_out.date(), gate_in.date())
         else:
             row.no_days = 0
+            
+        final_data.append(row)
 
-    return data
+    return final_data
