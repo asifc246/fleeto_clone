@@ -45,13 +45,14 @@ app_license = "mit"
 
 # include js in doctype views
 doctype_js = {
-	"Project": "public/js/project.js",
-	"Project Waybill": [
-		"public/js/project_waybill_status.js",
-		"public/js/trip_expense_cap.js",
-	],
-	"Fleet Trip Expense": "public/js/trip_expense_cap.js",
-	"Vehicle": "public/js/vehicle.js",
+    "Project": "public/js/project.js",
+    "Project Waybill": [
+        "public/js/project_waybill_status.js",
+        "public/js/trip_expense_cap.js",
+        "public/js/waybill_eir_integration.js", # 
+    ],
+    "Fleet Trip Expense": "public/js/trip_expense_cap.js",
+    "Vehicle": "public/js/vehicle.js",
     "Sales Order": "public/js/project_booking.js",
     "Blanket Order": "public/js/blanket_order.js",
 }
