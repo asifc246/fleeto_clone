@@ -43,7 +43,16 @@ frappe.ui.form.on("Project", {
 		}
 
 		render_operations_route_details(frm);
+        init_project_trip_state(frm);
+        render_project_pricing_ui(frm);
 	},
+
+    before_save(frm) {
+        if (frm.project_trip_rules) {
+            frm.set_value('custom_trip_pricing_rules', JSON.stringify(frm.project_trip_rules));
+        }
+    }
+    
 });
 
 frappe.ui.form.on("Fleet Route", {
@@ -271,5 +280,490 @@ function render_operations_route_details(frm) {
 
         frm.set_df_property('custom_operations_route_details', 'options', html);
         frm.refresh_field('custom_operations_route_details');
+    });
+}
+
+function init_project_trip_state(frm) {
+    let raw = frm.doc.custom_trip_pricing_rules;
+    if (raw) {
+        try {
+            frm.project_trip_rules = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        } catch (e) {
+            frm.project_trip_rules = { round_trips: [], per_legs: [] };
+        }
+    }
+    
+    if (!frm.project_trip_rules || typeof frm.project_trip_rules !== 'object') {
+        frm.project_trip_rules = { round_trips: [], per_legs: [] };
+    }
+    if (!Array.isArray(frm.project_trip_rules.round_trips)) {
+        frm.project_trip_rules.round_trips = [];
+    }
+    if (!Array.isArray(frm.project_trip_rules.per_legs)) {
+        frm.project_trip_rules.per_legs = [];
+    }
+}
+
+function sync_project_trip_rules_to_doc(frm) {
+    frm.set_value('custom_trip_pricing_rules', JSON.stringify(frm.project_trip_rules));
+}
+
+function get_random_id() {
+    return Math.floor(1000 + Math.random() * 9000);
+}
+
+// Helper to sanitize tokens: removes leading/trailing spaces and replaces spaces with underscores
+function clean_token(val, fallback = '') {
+    let str = (val || fallback).toString().trim();
+    return str.replace(/\s+/g, '_');
+}
+
+// Single Leg: Loading-Offloading-OperationType-ContainerSize-ProjectName-RandomNumber (No spaces)
+function generate_single_leg_name(leg_obj, frm) {
+    let rand = get_random_id();
+    let p = clean_token(frm.doc.project_name || frm.doc.name, 'PROJECT');
+
+    let loading = clean_token(leg_obj.loading);
+    let offloading = clean_token(leg_obj.off_loading || leg_obj.offloading);
+    let route_str = (loading && offloading) ? `${loading}-${offloading}` : clean_token(leg_obj.leg, 'Leg');
+
+    let op = clean_token(leg_obj.operation_type, 'Full_Container');
+    let ctype = clean_token(leg_obj.container_type, 'ALL');
+
+    return `${route_str}-${op}-${ctype}-${p}-${rand}`;
+}
+
+// Round Trip Logic:
+// 1 Leg:  1st Leg Loading - 1st Leg Offloading
+// 2 Legs: 1st Leg Loading - 2nd Leg Offloading
+// 3+ Legs: 1st Leg Loading - 2nd Leg Loading - Last Leg Offloading
+function generate_round_trip_name(legs, frm) {
+    let rand = get_random_id();
+    let p = clean_token(frm.doc.project_name || frm.doc.name, 'PROJECT');
+
+    if (!legs || legs.length === 0) {
+        return `Round_Trip-${p}-${rand}`;
+    }
+
+    let locations = [];
+
+    if (legs.length === 1) {
+        let load = clean_token(legs[0].loading);
+        let offload = clean_token(legs[0].off_loading || legs[0].offloading);
+        if (load) locations.push(load);
+        if (offload) locations.push(offload);
+    } else if (legs.length === 2) {
+        let load1 = clean_token(legs[0].loading);
+        let offload2 = clean_token(legs[1].off_loading || legs[1].offloading);
+        if (load1) locations.push(load1);
+        if (offload2) locations.push(offload2);
+    } else {
+        // 3 or more legs
+        let load1 = clean_token(legs[0].loading);
+        let load2 = clean_token(legs[1].loading);
+        let last_offload = clean_token(legs[legs.length - 1].off_loading || legs[legs.length - 1].offloading);
+
+        if (load1) locations.push(load1);
+        if (load2) locations.push(load2);
+        if (last_offload) locations.push(last_offload);
+    }
+
+    let route_str = locations.length ? locations.join('-') : 'Round_Trip';
+    let op = clean_token(legs[0].operation_type, 'Full_Container');
+    let ctype = clean_token(legs[0].container_type, 'ALL');
+
+    return `${route_str}-${op}-${ctype}-Round_Trip-${p}-${rand}`;
+}
+
+async function get_routes_for_project(project) {
+    if (!project) return [];
+    return new Promise(resolve => {
+        frappe.call({
+            method: 'fleeto.api.sales_invoice.get_project_routes',
+            args: { project: project },
+            callback: (r) => resolve(r.message || []),
+            error: (err) => {
+                console.error("Failed to load routes:", err);
+                resolve([]);
+            }
+        });
+    });
+}
+
+// ==========================================
+// RENDER UI
+// ==========================================
+
+async function render_project_pricing_ui(frm) {
+    let field = frm.get_field('custom_trip_pricing_html') || frm.fields_dict.custom_trip_pricing_html;
+    if (!field || !field.$wrapper) return;
+
+    init_project_trip_state(frm);
+
+    frm._active_pricing_tab = frm._active_pricing_tab || 'round_trips';
+
+    let routes = await get_routes_for_project(frm.doc.name);
+
+    let route_options = `<option value="">Select Route Leg (${routes.length} available)...</option>` +
+        routes.map(r => `<option value="${frappe.utils.escape_html(r.name)}" data-loading="${frappe.utils.escape_html(r.loading || '')}" data-offloading="${frappe.utils.escape_html(r.off_loading || '')}">${frappe.utils.escape_html(r.route_name || r.name)}</option>`).join('');
+
+    const op_options = ['Full Container', 'Empty Container'].map(o => `<option value="${o}">${o}</option>`).join('');
+    const act_options = ['Empty Collection', 'Empty Delivery', 'Full Receive', 'Full Collection', 'Full Delivery', 'Port Shuttling', 'Pull Out'].map(a => `<option value="${a}">${a}</option>`).join('');
+    const ctype_options = ['ALL', '20DC', '40DC', '20HC', '40HC'].map(c => `<option value="${c}">${c === 'ALL' ? 'All Types' : c}</option>`).join('');
+
+    // 1. ROUND TRIP CARDS
+    let round_trip_cards = (frm.project_trip_rules.round_trips || []).map((rule, r_idx) => {
+        let leg_chips = (rule.legs || []).map((l, l_idx) => `
+            <div class="d-inline-flex align-items-center m-1 px-2.5 py-1.5 rounded" style="background:#ffffff; border:1px solid #94a3b8; box-shadow:0 1px 2px rgba(0,0,0,0.06);">
+                <div style="font-size:12px; font-weight:600; display:flex; align-items:center; gap:5px;">
+                    <span style="background-color:#007fff; color:#ffffff; padding:2px 8px; border-radius:4px;">${frappe.utils.escape_html(l.leg)}</span>
+                    <span style="background-color:#fef3c7; color:#854d0e; border:1px solid #facc15; padding:2px 6px; border-radius:4px;">${frappe.utils.escape_html(l.container_type || 'ALL')}</span>
+                    <span style="background-color:#f1f5f9; color:#1e293b; border:1px solid #cbd5e1; padding:2px 6px; border-radius:4px;">${frappe.utils.escape_html(l.operation_type || 'Full Container')}</span>
+                    <span style="background-color:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:2px 6px; border-radius:4px;">${frappe.utils.escape_html(l.activity || 'Activity')}</span>
+                </div>
+                <a href="javascript:void(0)" class="remove-rt-leg-btn text-danger font-weight-bold ml-2" data-rule="${r_idx}" data-leg="${l_idx}" style="font-size:16px; line-height:1; text-decoration:none;">&times;</a>
+            </div>
+        `).join('<span class="mx-2 font-weight-bold" style="color:#64748b; font-size:14px;">&rarr;</span>');
+
+        return `
+            <div class="trip-card mb-3 p-3 rounded" style="background:#ffffff; border:1px solid #cbd5e1; box-shadow:0 2px 4px rgba(0,0,0,0.08);">
+                <div class="d-flex justify-content-between align-items-center mb-2 pb-2" style="border-bottom:1px solid #e2e8f0;">
+                    <span class="badge" style="font-size:12px; font-weight:700; background-color:#e6f2ff; color:#007fff; border:1px solid #b3d9ff; padding:5px 10px; border-radius:6px;">
+                        Round Trip #${r_idx + 1}
+                    </span>
+                    <button type="button" class="btn btn-xs btn-outline-danger font-weight-bold delete-rt-btn" data-rule="${r_idx}">
+                        <i class="fa fa-trash mr-1"></i> Delete
+                    </button>
+                </div>
+                
+                <div class="mb-3">
+                    <label class="font-weight-bold text-uppercase mb-1" style="font-size:11px; color:#475569; letter-spacing:0.5px;">Sequence Legs</label>
+                    <div class="d-flex flex-wrap align-items-center p-2 mb-2 rounded" style="background:#f8fafc; border:1.5px dashed #94a3b8; min-height:48px;">
+                        ${leg_chips || '<span class="text-secondary small font-italic">No route legs added to this sequence yet.</span>'}
+                    </div>
+
+                    <div class="form-row align-items-center p-2 rounded" style="background:#f1f5f9; border:1px solid #cbd5e1;">
+                        <div class="col-sm-3">
+                            <label class="font-weight-bold mb-1" style="font-size:11px; color:#334155;">Route Leg</label>
+                            <select class="form-control form-control-sm select-rt-route-picker" data-rule="${r_idx}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8; font-weight:500;">${route_options}</select>
+                        </div>
+                        <div class="col-sm-2">
+                            <label class="font-weight-bold mb-1" style="font-size:11px; color:#334155;">Container Type</label>
+                            <select class="form-control form-control-sm select-rt-ctype-picker" data-rule="${r_idx}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8; font-weight:500;">${ctype_options}</select>
+                        </div>
+                        <div class="col-sm-3">
+                            <label class="font-weight-bold mb-1" style="font-size:11px; color:#334155;">Operation Type</label>
+                            <select class="form-control form-control-sm select-rt-op-picker" data-rule="${r_idx}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8; font-weight:500;">${op_options}</select>
+                        </div>
+                        <div class="col-sm-2">
+                            <label class="font-weight-bold mb-1" style="font-size:11px; color:#334155;">Activity</label>
+                            <select class="form-control form-control-sm select-rt-act-picker" data-rule="${r_idx}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8; font-weight:500;">${act_options}</select>
+                        </div>
+                        <div class="col-sm-2 text-right" style="margin-top:20px;">
+                            <button type="button" class="btn btn-sm btn-block font-weight-bold add-leg-to-rt-btn" data-rule="${r_idx}" style="background-color:#007fff; border-color:#007fff; color:#ffffff;">+ Add Leg</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="row">
+                    <div class="col-sm-6">
+                        <label class="font-weight-bold mb-1" style="font-size:11px; color:#334155;">Item / Service Name</label>
+                        <input type="text" class="form-control form-control-sm rt-name-input font-weight-bold" data-rule="${r_idx}" value="${frappe.utils.escape_html(rule.trip_name || '')}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8;">
+                    </div>
+                    <div class="col-sm-3">
+                        <label class="font-weight-bold mb-1" style="font-size:11px; color:#334155;">Rate (SAR)</label>
+                        <input type="number" step="0.01" class="form-control form-control-sm rt-rate-input text-right font-weight-bold" data-rule="${r_idx}" value="${rule.rate || 0}" style="background:#ffffff; color:#15803d; border:1px solid #94a3b8; font-size:13px;">
+                    </div>
+                    <div class="col-sm-3">
+                        <label class="font-weight-bold mb-1" style="font-size:11px; color:#334155;">UOM</label>
+                        <input type="text" class="form-control form-control-sm rt-uom-input text-center font-weight-bold" data-rule="${r_idx}" value="${frappe.utils.escape_html(rule.uom || 'Nos')}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8;">
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    // 2. PER LEG ROWS
+    let per_leg_rows = (frm.project_trip_rules.per_legs || []).map((rule, r_idx) => {
+        let route_select_options = `<option value="">Select Route Leg...</option>` + routes.map(r => 
+            `<option value="${frappe.utils.escape_html(r.name)}" data-loading="${frappe.utils.escape_html(r.loading || '')}" data-offloading="${frappe.utils.escape_html(r.off_loading || '')}" ${r.name === rule.leg ? 'selected' : ''}>${frappe.utils.escape_html(r.route_name || r.name)}</option>`
+        ).join('');
+
+        if (rule.leg && !routes.some(r => r.name === rule.leg)) {
+            route_select_options += `<option value="${frappe.utils.escape_html(rule.leg)}" data-loading="${frappe.utils.escape_html(rule.loading || '')}" data-offloading="${frappe.utils.escape_html(rule.off_loading || '')}" selected>${frappe.utils.escape_html(rule.leg)}</option>`;
+        }
+
+        return `
+            <tr style="border-bottom:1px solid #e2e8f0; background:#ffffff;">
+                <td width="22%" style="vertical-align:middle; padding:8px;">
+                    <select class="form-control form-control-sm pl-route-select font-weight-bold" data-rule="${r_idx}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8;">
+                        ${route_select_options}
+                    </select>
+                </td>
+                <td width="13%" style="vertical-align:middle; padding:8px;">
+                    <select class="form-control form-control-sm pl-ctype-select" data-rule="${r_idx}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8;">
+                        ${['ALL', '20DC', '40DC', '20HC', '40HC'].map(c => `<option value="${c}" ${(rule.container_type || 'ALL') === c ? 'selected' : ''}>${c === 'ALL' ? 'All Types' : c}</option>`).join('')}
+                    </select>
+                </td>
+                <td width="15%" style="vertical-align:middle; padding:8px;">
+                    <select class="form-control form-control-sm pl-op-select" data-rule="${r_idx}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8;">
+                        ${['Full Container', 'Empty Container'].map(o => `<option value="${o}" ${(rule.operation_type || 'Full Container') === o ? 'selected' : ''}>${o}</option>`).join('')}
+                    </select>
+                </td>
+                <td width="15%" style="vertical-align:middle; padding:8px;">
+                    <select class="form-control form-control-sm pl-act-select" data-rule="${r_idx}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8;">
+                        ${['Empty Collection', 'Empty Delivery', 'Full Receive', 'Full Collection', 'Full Delivery', 'Port Shuttling', 'Pull Out'].map(a => `<option value="${a}" ${(rule.activity || 'Empty Collection') === a ? 'selected' : ''}>${a}</option>`).join('')}
+                    </select>
+                </td>
+                <td style="vertical-align:middle; padding:8px;">
+                    <input type="text" class="form-control form-control-sm pl-name-input font-weight-bold" data-rule="${r_idx}" value="${frappe.utils.escape_html(rule.trip_name || '')}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8;">
+                </td>
+                <td width="10%" style="vertical-align:middle; padding:8px;">
+                    <input type="number" step="0.01" class="form-control form-control-sm pl-rate-input text-right font-weight-bold" data-rule="${r_idx}" value="${rule.rate || 0}" style="background:#ffffff; color:#15803d; border:1px solid #94a3b8; font-size:13px;">
+                </td>
+                <td width="7%" style="vertical-align:middle; padding:8px;">
+                    <input type="text" class="form-control form-control-sm pl-uom-input text-center font-weight-bold" data-rule="${r_idx}" value="${frappe.utils.escape_html(rule.uom || 'Nos')}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8;">
+                </td>
+                <td width="4%" class="text-center" style="vertical-align:middle; padding:8px;">
+                    <button type="button" class="btn btn-xs btn-outline-danger font-weight-bold delete-pl-btn" data-rule="${r_idx}"><i class="fa fa-trash"></i></button>
+                </td>
+            </tr>
+        `;
+    }).join('');
+
+    const is_rt = frm._active_pricing_tab === 'round_trips';
+
+    let wrapper_html = `
+        <div style="background-color:#007fff; border:1px solid #0066cc; border-radius:12px; padding:18px; color:#ffffff; margin-top:10px; box-shadow:0 4px 12px rgba(0,127,255,0.2);">
+            
+            <!-- HEADER & CONTROLS -->
+            <div class="d-flex justify-content-between align-items-center mb-3 pb-3 flex-wrap" style="border-bottom:1px solid rgba(255,255,255,0.25); gap:12px;">
+                <div>
+                    <h6 class="mb-0 font-weight-bold" style="color:#ffffff; font-size:16px; display:flex; align-items:center; gap:8px;">
+                        <i class="fa fa-sliders" style="color:#ffffff;"></i> Project Trip Pricing Engine
+                    </h6>
+                    <small style="color:#e0f2fe; font-weight:500;">Configure rate lookups and rules for automated Sales Invoicing</small>
+                </div>
+
+                <!-- CONTRAST TOGGLE CONTROLS -->
+                <div class="d-inline-flex p-1 rounded" style="background:rgba(255,255,255,0.2); border:1px solid rgba(255,255,255,0.3);">
+                    <button type="button" class="btn btn-xs btn-toggle-tab" data-tab="round_trips" 
+                        style="padding:6px 14px; font-weight:700; border-radius:6px; transition:all 0.15s ease; ${is_rt ? 'background:#ffffff; color:#007fff; box-shadow:0 2px 4px rgba(0,0,0,0.15); border:none;' : 'background:transparent; color:#ffffff; border:none;'}">
+                        <i class="fa fa-refresh mr-1"></i> Round Trips <span class="badge ml-1" style="background:${is_rt ? '#007fff' : 'rgba(255,255,255,0.3)'}; color:#ffffff;">${(frm.project_trip_rules.round_trips || []).length}</span>
+                    </button>
+                    <button type="button" class="btn btn-xs btn-toggle-tab" data-tab="per_legs" 
+                        style="padding:6px 14px; font-weight:700; border-radius:6px; transition:all 0.15s ease; ${!is_rt ? 'background:#ffffff; color:#007fff; box-shadow:0 2px 4px rgba(0,0,0,0.15); border:none;' : 'background:transparent; color:#ffffff; border:none;'}">
+                        <i class="fa fa-arrows-h mr-1"></i> Per Leg Rates <span class="badge ml-1" style="background:${!is_rt ? '#007fff' : 'rgba(255,255,255,0.3)'}; color:#ffffff;">${(frm.project_trip_rules.per_legs || []).length}</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- TAB 1: ROUND TRIPS -->
+            <div class="pricing-tab-pane" id="pane-round-trips" style="display: ${is_rt ? 'block' : 'none'};">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <span class="font-weight-bold text-uppercase" style="font-size:12px; color:#ffffff; letter-spacing:0.5px;">1. Multi-Leg / Round Trip Combinations</span>
+                    <button type="button" class="btn btn-sm font-weight-bold" id="ui-btn-add-rt" style="background:#ffffff; color:#007fff; box-shadow:0 2px 4px rgba(0,0,0,0.12); border:none;">
+                        <i class="fa fa-plus mr-1"></i> Add Round Trip
+                    </button>
+                </div>
+                ${round_trip_cards || '<div class="small p-4 rounded text-center" style="background:rgba(255,255,255,0.15); border:1.5px dashed rgba(255,255,255,0.4); color:#ffffff; font-weight:500;">No Round Trip rules configured yet. Click the button above to add one.</div>'}
+            </div>
+
+            <!-- TAB 2: PER LEG -->
+            <div class="pricing-tab-pane" id="pane-per-legs" style="display: ${!is_rt ? 'block' : 'none'};">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <span class="font-weight-bold text-uppercase" style="font-size:12px; color:#ffffff; letter-spacing:0.5px;">2. Per-Leg Fallback Rates</span>
+                    <button type="button" class="btn btn-sm font-weight-bold" id="ui-btn-add-pl" style="background:#ffffff; color:#007fff; box-shadow:0 2px 4px rgba(0,0,0,0.12); border:none;">
+                        <i class="fa fa-plus mr-1"></i> Add Per Leg
+                    </button>
+                </div>
+                ${per_leg_rows ? `
+                    <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; overflow:hidden; box-shadow:0 2px 6px rgba(0,0,0,0.08);">
+                        <table class="table table-sm mb-0" style="color:#0f172a;">
+                            <thead style="background:#f1f5f9; color:#334155; font-size:11px; font-weight:700; text-transform:uppercase; border-bottom:1.5px solid #cbd5e1;">
+                                <tr>
+                                    <th style="border-top:none; padding:10px 8px;">Route Leg</th>
+                                    <th style="border-top:none; padding:10px 8px;">Container Type</th>
+                                    <th style="border-top:none; padding:10px 8px;">Operation</th>
+                                    <th style="border-top:none; padding:10px 8px;">Activity</th>
+                                    <th style="border-top:none; padding:10px 8px;">Item Name</th>
+                                    <th class="text-right" style="border-top:none; padding:10px 8px;">Rate</th>
+                                    <th class="text-center" style="border-top:none; padding:10px 8px;">UOM</th>
+                                    <th style="border-top:none; padding:10px 8px;"></th>
+                                </tr>
+                            </thead>
+                            <tbody>${per_leg_rows}</tbody>
+                        </table>
+                    </div>
+                ` : '<div class="small p-4 rounded text-center" style="background:rgba(255,255,255,0.15); border:1.5px dashed rgba(255,255,255,0.4); color:#ffffff; font-weight:500;">No Per Leg rules configured yet. Click the button above to add one.</div>'}
+            </div>
+        </div>
+    `;
+
+    field.$wrapper.html(wrapper_html);
+
+    // TOGGLE EVENTS
+    field.$wrapper.find('.btn-toggle-tab').on('click', function(e) {
+        e.preventDefault();
+        frm._active_pricing_tab = $(this).data('tab');
+        render_project_pricing_ui(frm);
+    });
+
+    // ROUND TRIP LISTENERS
+    field.$wrapper.find('#ui-btn-add-rt').on('click', () => {
+        frm.project_trip_rules.round_trips.push({
+            trip_name: generate_round_trip_name([], frm),
+            rate: 1000,
+            uom: 'Nos',
+            legs: []
+        });
+        sync_project_trip_rules_to_doc(frm);
+        render_project_pricing_ui(frm);
+    });
+
+    field.$wrapper.find('.delete-rt-btn').on('click', function() {
+        let idx = parseInt($(this).data('rule'));
+        frm.project_trip_rules.round_trips.splice(idx, 1);
+        sync_project_trip_rules_to_doc(frm);
+        render_project_pricing_ui(frm);
+    });
+
+    field.$wrapper.find('.add-leg-to-rt-btn').on('click', function() {
+        let r_idx = parseInt($(this).data('rule'));
+        let sel_route = field.$wrapper.find(`.select-rt-route-picker[data-rule="${r_idx}"]`);
+        let val = sel_route.val();
+        if (!val) {
+            frappe.msgprint(__('Please choose a Route Leg first.'));
+            return;
+        }
+        let opt = sel_route.find('option:selected');
+        let rule = frm.project_trip_rules.round_trips[r_idx];
+
+        rule.legs.push({
+            leg: val,
+            loading: opt.data('loading') || '',
+            off_loading: opt.data('offloading') || '',
+            container_type: field.$wrapper.find(`.select-rt-ctype-picker[data-rule="${r_idx}"]`).val() || 'ALL',
+            operation_type: field.$wrapper.find(`.select-rt-op-picker[data-rule="${r_idx}"]`).val() || 'Full Container',
+            activity: field.$wrapper.find(`.select-rt-act-picker[data-rule="${r_idx}"]`).val() || 'Empty Collection'
+        });
+
+        rule.trip_name = generate_round_trip_name(rule.legs, frm);
+        sync_project_trip_rules_to_doc(frm);
+        render_project_pricing_ui(frm);
+    });
+
+    field.$wrapper.find('.remove-rt-leg-btn').on('click', function() {
+        let r_idx = parseInt($(this).data('rule'));
+        let l_idx = parseInt($(this).data('leg'));
+        let rule = frm.project_trip_rules.round_trips[r_idx];
+
+        rule.legs.splice(l_idx, 1);
+        rule.trip_name = generate_round_trip_name(rule.legs, frm);
+
+        sync_project_trip_rules_to_doc(frm);
+        render_project_pricing_ui(frm);
+    });
+
+    field.$wrapper.find('.rt-name-input').on('change', function() {
+        let idx = parseInt($(this).data('rule'));
+        frm.project_trip_rules.round_trips[idx].trip_name = $(this).val();
+        sync_project_trip_rules_to_doc(frm);
+    });
+    field.$wrapper.find('.rt-rate-input').on('change', function() {
+        let idx = parseInt($(this).data('rule'));
+        frm.project_trip_rules.round_trips[idx].rate = flt($(this).val());
+        sync_project_trip_rules_to_doc(frm);
+    });
+    field.$wrapper.find('.rt-uom-input').on('change', function() {
+        let idx = parseInt($(this).data('rule'));
+        frm.project_trip_rules.round_trips[idx].uom = $(this).val();
+        sync_project_trip_rules_to_doc(frm);
+    });
+
+    // PER LEG LISTENERS
+    field.$wrapper.find('#ui-btn-add-pl').on('click', () => {
+        let default_leg = (routes && routes.length > 0) ? routes[0] : null;
+        let new_leg = {
+            leg: default_leg ? default_leg.name : '',
+            loading: default_leg ? (default_leg.loading || '') : '',
+            off_loading: default_leg ? (default_leg.off_loading || '') : '',
+            container_type: 'ALL',
+            operation_type: 'Full Container',
+            activity: 'Empty Collection',
+            rate: 500,
+            uom: 'Nos'
+        };
+        new_leg.trip_name = generate_single_leg_name(new_leg, frm);
+
+        frm.project_trip_rules.per_legs.push(new_leg);
+        sync_project_trip_rules_to_doc(frm);
+        render_project_pricing_ui(frm);
+    });
+
+    field.$wrapper.find('.delete-pl-btn').on('click', function() {
+        let idx = parseInt($(this).data('rule'));
+        frm.project_trip_rules.per_legs.splice(idx, 1);
+        sync_project_trip_rules_to_doc(frm);
+        render_project_pricing_ui(frm);
+    });
+
+    field.$wrapper.find('.pl-route-select').on('change', function() {
+        let idx = parseInt($(this).data('rule'));
+        let val = $(this).val();
+        let opt = $(this).find('option:selected');
+        let leg_row = frm.project_trip_rules.per_legs[idx];
+
+        leg_row.leg = val;
+        leg_row.loading = opt.data('loading') || '';
+        leg_row.off_loading = opt.data('offloading') || '';
+        leg_row.trip_name = generate_single_leg_name(leg_row, frm);
+
+        sync_project_trip_rules_to_doc(frm);
+        render_project_pricing_ui(frm);
+    });
+
+    field.$wrapper.find('.pl-ctype-select').on('change', function() {
+        let idx = parseInt($(this).data('rule'));
+        let leg_row = frm.project_trip_rules.per_legs[idx];
+        leg_row.container_type = $(this).val();
+        leg_row.trip_name = generate_single_leg_name(leg_row, frm);
+
+        sync_project_trip_rules_to_doc(frm);
+        render_project_pricing_ui(frm);
+    });
+
+    field.$wrapper.find('.pl-op-select').on('change', function() {
+        let idx = parseInt($(this).data('rule'));
+        let leg_row = frm.project_trip_rules.per_legs[idx];
+        leg_row.operation_type = $(this).val();
+        leg_row.trip_name = generate_single_leg_name(leg_row, frm);
+
+        sync_project_trip_rules_to_doc(frm);
+        render_project_pricing_ui(frm);
+    });
+
+    field.$wrapper.find('.pl-act-select').on('change', function() {
+        let idx = parseInt($(this).data('rule'));
+        frm.project_trip_rules.per_legs[idx].activity = $(this).val();
+        sync_project_trip_rules_to_doc(frm);
+    });
+
+    field.$wrapper.find('.pl-name-input').on('change', function() {
+        let idx = parseInt($(this).data('rule'));
+        frm.project_trip_rules.per_legs[idx].trip_name = $(this).val();
+        sync_project_trip_rules_to_doc(frm);
+    });
+
+    field.$wrapper.find('.pl-rate-input').on('change', function() {
+        let idx = parseInt($(this).data('rule'));
+        frm.project_trip_rules.per_legs[idx].rate = flt($(this).val());
+        sync_project_trip_rules_to_doc(frm);
+    });
+
+    field.$wrapper.find('.pl-uom-input').on('change', function() {
+        let idx = parseInt($(this).data('rule'));
+        frm.project_trip_rules.per_legs[idx].uom = $(this).val();
+        sync_project_trip_rules_to_doc(frm);
     });
 }

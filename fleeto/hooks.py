@@ -55,6 +55,7 @@ doctype_js = {
     "Vehicle": "public/js/vehicle.js",
     "Sales Order": "public/js/project_booking.js",
     "Blanket Order": "public/js/blanket_order.js",
+    "Sales Invoice":"public/js/sales_invoice.js"
 }
 doctype_list_js = {
 	"Project Waybill": "public/js/project_waybill_status.js",
