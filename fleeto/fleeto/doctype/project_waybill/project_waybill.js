@@ -26,24 +26,7 @@ frappe.ui.form.on("Project Waybill", {
 			frm.set_value("status", "Create");
 		}
 
-		if (frm.doc.docstatus === 0) {
-            frm.add_custom_button(__('Filter Routes and Containers'), async function() {
-                if (!frm.doc.booking_number) {
-                    frappe.msgprint(__('Please set a Booking Number first.'));
-                    return;
-                }
-
-                let routes = frm.doc.route_details || [];
-                let containers = frm.doc.containers || [];
-
-                if (!routes.length && !containers.length) {
-                    frappe.msgprint(__('No routes or containers available on this document.'));
-                    return;
-                }
-
-                await run_route_and_container_dialog(frm, routes, containers);
-            }, __('Actions'));
-        }
+		
 		
 		if (frm.doc.docstatus === 0) {
 			calculate_trip_totals(frm);
@@ -57,9 +40,10 @@ frappe.ui.form.on("Project Waybill", {
 		render_trip_expenses_html(frm);
 		// setup_container_row_limit(frm);
 
-		// frm.flags = frm.flags || {};
-        // frm.flags.route_validation_done = false;
-        // frm.flags.container_validation_done = false;
+		frm.flags = frm.flags || {};
+        frm.flags.route_validation_done = false;
+        frm.flags.container_validation_done = false;
+        frm.flags.route_validation_in_progress = false;
 
         // Render Search dropdown if document is editable
         if (frm.doc.docstatus === 0) {
@@ -212,51 +196,42 @@ frappe.ui.form.on("Project Waybill", {
 		}
 		set_fleet_queries(frm);
 	},
-	// before_save: async function(frm) {
-    //     // Skip validation entirely during submission or cancellation
-    //     if (frm.doc.docstatus > 0 || frm.is_submitting) {
-    //         return;
-    //     }
 
+	before_save: function(frm) {
+        // Skip validation entirely during submission or cancellation
+        if (frm.doc.docstatus > 0 || frm.is_submitting) {
+            return;
+        }
 
+        frm.flags = frm.flags || {};
 
-    //     frm.flags = frm.flags || {};
+        if (frm.flags.route_validation_done) {
+            return;
+        }
 
-	// 	let routes = frm.doc.route_details || [];
-    //     let containers = frm.doc.containers || [];
+        frappe.validated = false;
 
-    //     if (frm.flags.route_validation_done) return;
+        if (frm.flags.route_validation_in_progress) {
+            return;
+        }
+        frm.flags.route_validation_in_progress = true;
 
-    //     frappe.validated = false; // Halt default save
-
-    //     try {
-    //         let is_enabled = await frappe.db.get_single_value('Fleeto Settings', 'waybill_route_container_filter');
-
-    //         if (!cint(is_enabled)) {
-    //             frm.flags.route_validation_done = true;
-    //             frm.save();
-    //             return;
-    //         }
-
-    //         // Execute automated/interactive selection
-    //         await handle_route_and_container_filtering(frm, routes, containers);
-    //     } catch (err) {
-    //         console.error("Error in waybill route/container filtering:", err);
-    //         frm.flags.route_validation_done = true;
-    //         frm.save();
-    //     }
-    // },
+        run_route_container_validation(frm).finally(() => {
+            frm.flags.route_validation_in_progress = false;
+        });
+    },
 
     before_submit: function(frm) {
         frm.flags = frm.flags || {};
         frm.flags.route_validation_done = true;
         frm.flags.container_validation_done = true;
     },
-	// setup: function(frm) {
-    //     frm.flags = frm.flags || {};
-    //     frm.flags.route_validation_done = false;
-    //     frm.flags.container_validation_done = false;
-    // },
+	setup: function(frm) {
+        frm.flags = frm.flags || {};
+        frm.flags.route_validation_done = false;
+        frm.flags.container_validation_done = false;
+        frm.flags.route_validation_in_progress = false;
+    },
 	vehicle(frm) {
 		if (frm.doc.vehicle && !frm.doc.transporter) {
 			frappe.db.get_value('Vehicle', frm.doc.vehicle, 'custom_transporter')
@@ -1844,58 +1819,7 @@ async function get_completed_pairs_for_booking(booking_number, current_docname) 
     return completed_pairs;
 }
 
-// function apply_records_to_form(frm, kept_routes, kept_containers) {
-//     // 1. Update Route Details
-//     frm.clear_table('route_details');
-//     let total_km = 0, total_diesel = 0, total_trip = 0;
-
-//     kept_routes.forEach(r => {
-//         let row = frm.add_child('route_details');
-//         row.route_master = r.route_master || r.project_route || '';
-//         row.route_name = r.route_name || '';
-//         row.activity = r.activity || '';
-//         row.loading = r.loading || '';
-//         row.off_loading = r.off_loading || '';
-//         row.route_type = r.route_type || '';
-//         row.required_time = flt(r.required_time);
-//         row.km = flt(r.km);
-//         row.fuel_average = flt(r.fuel_average);
-//         row.diesel_liters = flt(r.diesel_liters);
-//         row.diesel_price = flt(r.diesel_price);
-//         row.diesel_amount = flt(r.diesel_amount);
-//         row.trip_amount = flt(r.trip_amount);
-//         row.shipment_number = r.shipment_number || '';
-//         row.container_number = r.container_number || '';
-
-//         total_km += flt(r.km);
-//         total_diesel += flt(r.diesel_amount);
-//         total_trip += flt(r.trip_amount);
-//     });
-//     frm.refresh_field('route_details');
-
-//     if (kept_routes.length > 0) {
-//         frm.set_value('loading_location', kept_routes[0].loading || '');
-//         frm.set_value('delivery_location', kept_routes[kept_routes.length - 1].off_loading || '');
-//     }
-//     frm.set_value('total_trip_km', cint(total_km));
-//     frm.set_value('total_diesel_cost', flt(total_diesel, 2));
-//     frm.set_value('total_trip_amount', flt(total_trip, 2));
-//     frm.set_value('legs', kept_routes.length);
-
-//     // 2. Update Containers
-//     frm.clear_table('containers');
-//     kept_containers.forEach(c => {
-//         let row = frm.add_child('containers');
-//         row.container_number = c.container_number || c.container_no || '';
-//         row.container_type = c.container_type || '';
-//         row.container_weight = flt(c.container_weight || 0);
-//         row.shipment_number = c.shipment_number || '';
-//     });
-//     frm.refresh_field('containers');
-//     frm.set_value('container_qty', kept_containers.length);
-// }
-
-function apply_records_to_form(frm, kept_routes = [], kept_containers = []) {
+function apply_records_to_form(frm, kept_routes, kept_containers) {
     // 1. Update Route Details
     frm.clear_table('route_details');
     let total_km = 0, total_diesel = 0, total_trip = 0;
@@ -1924,6 +1848,15 @@ function apply_records_to_form(frm, kept_routes = [], kept_containers = []) {
     });
     frm.refresh_field('route_details');
 
+    if (kept_routes.length > 0) {
+        frm.set_value('loading_location', kept_routes[0].loading || '');
+        frm.set_value('delivery_location', kept_routes[kept_routes.length - 1].off_loading || '');
+    }
+    frm.set_value('total_trip_km', cint(total_km));
+    frm.set_value('total_diesel_cost', flt(total_diesel, 2));
+    frm.set_value('total_trip_amount', flt(total_trip, 2));
+    frm.set_value('legs', kept_routes.length);
+
     // 2. Update Containers
     frm.clear_table('containers');
     kept_containers.forEach(c => {
@@ -1934,296 +1867,34 @@ function apply_records_to_form(frm, kept_routes = [], kept_containers = []) {
         row.shipment_number = c.shipment_number || '';
     });
     frm.refresh_field('containers');
+    frm.set_value('container_qty', kept_containers.length);
+}
 
-    // 3. Batch Update Parent Doc Fields
-    frm.set_value({
-        loading_location: kept_routes.length ? (kept_routes[0].loading || '') : '',
-        delivery_location: kept_routes.length ? (kept_routes[kept_routes.length - 1].off_loading || '') : '',
-        total_trip_km: cint(total_km),
-        total_diesel_cost: flt(total_diesel, 2),
-        total_trip_amount: flt(total_trip, 2),
-        legs: kept_routes.length,
-        container_qty: kept_containers.length
-    });
 
-    // Mark the form dirty so standard Save detects modifications
-    frm.dirty();
+async function run_route_container_validation(frm) {
+    let routes = frm.doc.route_details || [];
+    let containers = frm.doc.containers || [];
+
+    try {
+        let is_enabled = await frappe.db.get_single_value('Fleeto Settings', 'waybill_route_container_filter');
+
+        if (!cint(is_enabled)) {
+            frm.flags.route_validation_done = true;
+            frm.save();
+            return;
+        }
+
+        // Execute automated/interactive selection
+        await handle_route_and_container_filtering(frm, routes, containers);
+    } catch (err) {
+        console.error("Error in waybill route/container filtering:", err);
+        frm.flags.route_validation_done = true;
+        frm.save();
+    }
 }
 
 // --- Automated Handler & Dialog Trigger ---
-// async function handle_route_and_container_filtering(frm, routes = [], containers = []) {
-//     routes = JSON.parse(JSON.stringify(Array.isArray(routes) ? routes : (frm.doc.route_details || [])));
-//     containers = JSON.parse(JSON.stringify(Array.isArray(containers) ? containers : (frm.doc.containers || [])));
-
-//     let completed_pairs = await get_completed_pairs_for_booking(frm.doc.booking_number, frm.doc.name);
-
-//     function is_pair_billed(r, c) {
-//         return completed_pairs.has(`${get_route_key(r)}||${get_container_key(c)}`);
-//     }
-
-//     // AUTO-FILTER CONDITION 1: Exactly 1 Route -> Automatically filter Containers
-//     if (routes.length === 1 && containers.length > 1) {
-//         let single_route = routes[0];
-//         let remaining_containers = containers.filter(c => !is_pair_billed(single_route, c));
-
-//         if (!remaining_containers.length) {
-//             frappe.throw(__('All containers have already been waybilled for this route.'));
-//             return;
-//         }
-
-//         containers = remaining_containers;
-//     }
-
-//     // AUTO-FILTER CONDITION 2: Exactly 1 Container -> Automatically filter Routes
-//     if (containers.length === 1 && routes.length > 1) {
-//         let single_container = containers[0];
-//         let remaining_routes = routes.filter(r => !is_pair_billed(r, single_container));
-
-//         if (!remaining_routes.length) {
-//             frappe.throw(__('All routes have already been waybilled for this container.'));
-//             return;
-//         }
-
-//         routes = remaining_routes;
-//     }
-
-//     // If reduced to 1-to-1 or single selection, apply automatically without popup
-//     if (routes.length <= 1 && containers.length <= 1) {
-//         apply_records_to_form(frm, routes, containers);
-//         frm.flags.route_validation_done = true;
-//         frm.save();
-//         return;
-//     }
-
-//     // If multiple options remain, open interactive selection dialog
-//     return show_multi_route_and_container_selection_dialog(frm, routes, containers, completed_pairs);
-// }
-
-// function show_multi_route_and_container_selection_dialog(frm, routes, containers, completed_pairs) {
-//     return new Promise((resolve) => {
-//         function is_pair_billed(r, c) {
-//             return completed_pairs.has(`${get_route_key(r)}||${get_container_key(c)}`);
-//         }
-
-//         let route_rows = routes.map((r, index) => {
-//             let route_name = frappe.utils.escape_html(r.route_name || r.route_master || `Route #${index + 1}`);
-//             let loading = frappe.utils.escape_html(r.loading || '-');
-//             let off_loading = frappe.utils.escape_html(r.off_loading || '-');
-//             let activity = frappe.utils.escape_html(r.activity || '-');
-//             let row_id = r.name || String(index);
-
-//             return `
-//                 <tr class="route-table-row" data-route-id="${row_id}">
-//                     <td style="text-align: center; vertical-align: middle;">
-//                         <input type="checkbox" class="route-select-chk" data-id="${row_id}" checked style="cursor: pointer; width: 16px; height: 16px;">
-//                     </td>
-//                     <td class="route-idx" style="text-align: center; vertical-align: middle;">${index + 1}</td>
-//                     <td style="font-weight: 500; vertical-align: middle;">${route_name}</td>
-//                     <td style="vertical-align: middle;">${loading} ➔ ${off_loading}</td>
-//                     <td style="vertical-align: middle;"><span class="badge badge-light border">${activity}</span></td>
-//                     <td style="text-align: right; vertical-align: middle;">${format_currency(flt(r.diesel_amount))}</td>
-//                     <td style="text-align: right; vertical-align: middle;">${format_currency(flt(r.trip_amount))}</td>
-//                 </tr>
-//             `;
-//         }).join('');
-
-//         let container_rows = containers.map((c, index) => {
-//             let container_no = frappe.utils.escape_html(c.container_number || c.container_no || '-');
-//             let container_type = frappe.utils.escape_html(c.container_type || '-');
-//             let row_id = c.name || String(index);
-
-//             return `
-//                 <tr class="container-table-row" data-container-id="${row_id}">
-//                     <td style="text-align: center; vertical-align: middle;">
-//                         <input type="checkbox" class="container-select-chk" data-id="${row_id}" checked style="cursor: pointer; width: 16px; height: 16px;">
-//                     </td>
-//                     <td class="container-idx" style="text-align: center; vertical-align: middle;">${index + 1}</td>
-//                     <td style="font-weight: 500; vertical-align: middle;">${container_no}</td>
-//                     <td style="vertical-align: middle;">${container_type}</td>
-//                     <td style="text-align: right; vertical-align: middle;">${cint(c.container_weight || 0)} KG</td>
-//                 </tr>
-//             `;
-//         }).join('');
-
-//         let combined_html = `
-//             <div class="alert alert-info py-2 px-3 mb-2" style="font-size: 12px;">
-//                 <strong>Booking:</strong> ${frappe.utils.escape_html(frm.doc.booking_number || '-')}
-//             </div>
-
-//             <div class="mb-3">
-//                 <div class="d-flex justify-content-between align-items-center mb-1">
-//                     <strong style="font-size: 13px;">${__('Routes')} (<span id="route_count_label">${routes.length}</span>)</strong>
-//                     <button type="button" class="btn btn-primary btn-xs" id="btn_filter_containers_by_selected_routes">
-//                         <i class="fa fa-filter"></i> ${__('Remove Billed Containers for Selected Route(s)')}
-//                     </button>
-//                 </div>
-//                 <div style="max-height: 180px; overflow-y: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px;">
-//                     <table class="table table-bordered table-sm table-hover" style="margin-bottom: 0; font-size: 12px;">
-//                         <thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
-//                             <tr>
-//                                 <th style="width: 35px; text-align: center;"><input type="checkbox" id="select_all_routes" checked style="cursor: pointer;"></th>
-//                                 <th style="width: 35px; text-align: center;">#</th>
-//                                 <th>Route Name</th>
-//                                 <th>Path (From ➔ To)</th>
-//                                 <th style="width: 110px;">Activity</th>
-//                                 <th style="width: 95px; text-align: right;">Diesel Amt</th>
-//                                 <th style="width: 95px; text-align: right;">Trip Amt</th>
-//                             </tr>
-//                         </thead>
-//                         <tbody id="routes_table_body">${route_rows || '<tr><td colspan="7" class="text-center text-muted">No routes available</td></tr>'}</tbody>
-//                     </table>
-//                 </div>
-//             </div>
-
-//             <div>
-//                 <div class="d-flex justify-content-between align-items-center mb-1">
-//                     <strong style="font-size: 13px;">${__('Containers')} (<span id="container_count_label">${containers.length}</span>)</strong>
-//                     <button type="button" class="btn btn-info btn-xs text-white" id="btn_filter_routes_by_selected_containers">
-//                         <i class="fa fa-filter"></i> ${__('Remove Billed Routes for Selected Container(s)')}
-//                     </button>
-//                 </div>
-//                 <div style="max-height: 170px; overflow-y: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px;">
-//                     <table class="table table-bordered table-sm table-hover" style="margin-bottom: 0; font-size: 12px;">
-//                         <thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
-//                             <tr>
-//                                 <th style="width: 35px; text-align: center;"><input type="checkbox" id="select_all_containers" checked style="cursor: pointer;"></th>
-//                                 <th style="width: 35px; text-align: center;">#</th>
-//                                 <th>Container Number</th>
-//                                 <th>Type</th>
-//                                 <th style="width: 100px; text-align: right;">Weight</th>
-//                             </tr>
-//                         </thead>
-//                         <tbody id="containers_table_body">${container_rows || '<tr><td colspan="5" class="text-center text-muted">No containers available</td></tr>'}</tbody>
-//                     </table>
-//                 </div>
-//             </div>
-//         `;
-
-//         let d = new frappe.ui.Dialog({
-//             title: __('Filter & Retain Routes / Containers'),
-//             size: 'large',
-//             fields: [{ fieldtype: 'HTML', fieldname: 'selection_tables', options: combined_html }],
-//             primary_action_label: __('Apply Selection'),
-//             primary_action() {
-//                 let selected_route_ids = [];
-//                 d.$wrapper.find('.route-select-chk:checked').each(function() {
-//                     selected_route_ids.push(String($(this).data('id')));
-//                 });
-
-//                 let selected_container_ids = [];
-//                 d.$wrapper.find('.container-select-chk:checked').each(function() {
-//                     selected_container_ids.push(String($(this).data('id')));
-//                 });
-
-//                 if (routes.length && !selected_route_ids.length) {
-//                     frappe.msgprint(__('Please select at least one route.'));
-//                     return;
-//                 }
-//                 if (containers.length && !selected_container_ids.length) {
-//                     frappe.msgprint(__('Please select at least one container.'));
-//                     return;
-//                 }
-
-//                 let kept_routes = routes.filter((r, idx) => selected_route_ids.includes(String(r.name || idx)));
-//                 let kept_containers = containers.filter((c, idx) => selected_container_ids.includes(String(c.name || idx)));
-
-//                 apply_records_to_form(frm, kept_routes, kept_containers);
-
-//                 d.hide();
-//                 frm.flags.route_validation_done = true;
-//                 frm.save();
-//                 resolve();
-//             }
-//         });
-
-//         function refresh_row_indices() {
-//             d.$wrapper.find('.route-table-row').each(function(i) { $(this).find('.route-idx').text(i + 1); });
-//             d.$wrapper.find('#route_count_label').text(d.$wrapper.find('.route-table-row').length);
-
-//             d.$wrapper.find('.container-table-row').each(function(i) { $(this).find('.container-idx').text(i + 1); });
-//             d.$wrapper.find('#container_count_label').text(d.$wrapper.find('.container-table-row').length);
-//         }
-
-//         d.$wrapper.on('change', '#select_all_routes', function() {
-//             d.$wrapper.find('.route-select-chk').prop('checked', $(this).is(':checked'));
-//         });
-
-//         d.$wrapper.on('change', '#select_all_containers', function() {
-//             d.$wrapper.find('.container-select-chk').prop('checked', $(this).is(':checked'));
-//         });
-
-//         d.$wrapper.on('click', '#btn_filter_containers_by_selected_routes', function() {
-//             let selected_route_ids = [];
-//             d.$wrapper.find('.route-select-chk:checked').each(function() {
-//                 selected_route_ids.push(String($(this).data('id')));
-//             });
-
-//             if (!selected_route_ids.length) {
-//                 frappe.msgprint(__('Please check at least one route first.'));
-//                 return;
-//             }
-
-//             let active_routes = routes.filter((r, idx) => selected_route_ids.includes(String(r.name || idx)));
-//             let removed_count = 0;
-
-//             d.$wrapper.find('.container-table-row').each(function() {
-//                 let $row = $(this);
-//                 let c_id = String($row.find('.container-select-chk').data('id'));
-//                 let container = containers.find((c, idx) => String(c.name || idx) === c_id);
-
-//                 if (container && active_routes.every(r => is_pair_billed(r, container))) {
-//                     $row.remove();
-//                     containers = containers.filter((c, idx) => String(c.name || idx) !== c_id);
-//                     removed_count++;
-//                 }
-//             });
-
-//             refresh_row_indices();
-//             frappe.show_alert({
-//                 message: __(`Removed ${removed_count} container(s) already waybilled for selected route(s)`),
-//                 indicator: removed_count ? 'orange' : 'green'
-//             }, 3);
-//         });
-
-//         d.$wrapper.on('click', '#btn_filter_routes_by_selected_containers', function() {
-//             let selected_container_ids = [];
-//             d.$wrapper.find('.container-select-chk:checked').each(function() {
-//                 selected_container_ids.push(String($(this).data('id')));
-//             });
-
-//             if (!selected_container_ids.length) {
-//                 frappe.msgprint(__('Please check at least one container first.'));
-//                 return;
-//             }
-
-//             let active_containers = containers.filter((c, idx) => selected_container_ids.includes(String(c.name || idx)));
-//             let removed_count = 0;
-
-//             d.$wrapper.find('.route-table-row').each(function() {
-//                 let $row = $(this);
-//                 let r_id = String($row.find('.route-select-chk').data('id'));
-//                 let route = routes.find((r, idx) => String(r.name || idx) === r_id);
-
-//                 if (route && active_containers.every(c => is_pair_billed(route, c))) {
-//                     $row.remove();
-//                     routes = routes.filter((r, idx) => String(r.name || idx) !== r_id);
-//                     removed_count++;
-//                 }
-//             });
-
-//             refresh_row_indices();
-//             frappe.show_alert({
-//                 message: __(`Removed ${removed_count} route(s) already waybilled for selected container(s)`),
-//                 indicator: removed_count ? 'orange' : 'green'
-//             }, 3);
-//         });
-
-//         d.show();
-//     });
-// }
-
-async function run_route_and_container_dialog(frm, routes = [], containers = []) {
-    // Deep copy to prevent live mutation before the user clicks apply
+async function handle_route_and_container_filtering(frm, routes = [], containers = []) {
     routes = JSON.parse(JSON.stringify(Array.isArray(routes) ? routes : (frm.doc.route_details || [])));
     containers = JSON.parse(JSON.stringify(Array.isArray(containers) ? containers : (frm.doc.containers || [])));
 
@@ -2233,263 +1904,267 @@ async function run_route_and_container_dialog(frm, routes = [], containers = [])
         return completed_pairs.has(`${get_route_key(r)}||${get_container_key(c)}`);
     }
 
-    // Auto-filter 1: If 1 route remains, filter container options
+    // AUTO-FILTER CONDITION 1: Exactly 1 Route -> Automatically filter Containers
     if (routes.length === 1 && containers.length > 1) {
         let single_route = routes[0];
         let remaining_containers = containers.filter(c => !is_pair_billed(single_route, c));
 
         if (!remaining_containers.length) {
-            frappe.msgprint(__('All containers have already been waybilled for this route.'));
+            frappe.throw(__('All containers have already been waybilled for this route.'));
             return;
         }
+
         containers = remaining_containers;
     }
 
-    // Auto-filter 2: If 1 container remains, filter route options
+    // AUTO-FILTER CONDITION 2: Exactly 1 Container -> Automatically filter Routes
     if (containers.length === 1 && routes.length > 1) {
         let single_container = containers[0];
         let remaining_routes = routes.filter(r => !is_pair_billed(r, single_container));
 
         if (!remaining_routes.length) {
-            frappe.msgprint(__('All routes have already been waybilled for this container.'));
+            frappe.throw(__('All routes have already been waybilled for this container.'));
             return;
         }
+
         routes = remaining_routes;
     }
 
-    // If already 1-to-1 or single choice, apply right away
+    // If reduced to 1-to-1 or single selection, apply automatically without popup
     if (routes.length <= 1 && containers.length <= 1) {
         apply_records_to_form(frm, routes, containers);
-        frappe.show_alert({ message: __('Records filtered and updated on the form.'), indicator: 'green' }, 4);
+        frm.flags.route_validation_done = true;
+        frm.save();
         return;
     }
 
-    // Show interactive selection dialog
-    open_selection_modal(frm, routes, containers, is_pair_billed);
+    // If multiple options remain, open interactive selection dialog
+    return show_multi_route_and_container_selection_dialog(frm, routes, containers, completed_pairs);
 }
 
-function open_selection_modal(frm, routes, containers, is_pair_billed) {
-    // Unique tracking IDs to avoid array re-indexing issues
-    routes.forEach((r, idx) => { r.__dialog_id = String(r.name || `route_${idx}`); });
-    containers.forEach((c, idx) => { c.__dialog_id = String(c.name || `container_${idx}`); });
+function show_multi_route_and_container_selection_dialog(frm, routes, containers, completed_pairs) {
+    return new Promise((resolve) => {
+        function is_pair_billed(r, c) {
+            return completed_pairs.has(`${get_route_key(r)}||${get_container_key(c)}`);
+        }
 
-    let route_rows = routes.map((r, index) => {
-        let route_name = frappe.utils.escape_html(r.route_name || r.route_master || `Route #${index + 1}`);
-        let loading = frappe.utils.escape_html(r.loading || '-');
-        let off_loading = frappe.utils.escape_html(r.off_loading || '-');
-        let activity = frappe.utils.escape_html(r.activity || '-');
+        let route_rows = routes.map((r, index) => {
+            let route_name = frappe.utils.escape_html(r.route_name || r.route_master || `Route #${index + 1}`);
+            let loading = frappe.utils.escape_html(r.loading || '-');
+            let off_loading = frappe.utils.escape_html(r.off_loading || '-');
+            let activity = frappe.utils.escape_html(r.activity || '-');
+            let row_id = r.name || String(index);
 
-        return `
-            <tr class="route-table-row" data-route-id="${r.__dialog_id}">
-                <td style="text-align: center; vertical-align: middle;">
-                    <input type="checkbox" class="route-select-chk" data-id="${r.__dialog_id}" checked style="cursor: pointer; width: 16px; height: 16px;">
-                </td>
-                <td class="route-idx" style="text-align: center; vertical-align: middle;">${index + 1}</td>
-                <td style="font-weight: 500; vertical-align: middle;">${route_name}</td>
-                <td style="vertical-align: middle;">${loading} ➔ ${off_loading}</td>
-                <td style="vertical-align: middle;"><span class="badge badge-light border">${activity}</span></td>
-                <td style="text-align: right; vertical-align: middle;">${format_currency(flt(r.diesel_amount))}</td>
-                <td style="text-align: right; vertical-align: middle;">${format_currency(flt(r.trip_amount))}</td>
-            </tr>
+            return `
+                <tr class="route-table-row" data-route-id="${row_id}">
+                    <td style="text-align: center; vertical-align: middle;">
+                        <input type="checkbox" class="route-select-chk" data-id="${row_id}" checked style="cursor: pointer; width: 16px; height: 16px;">
+                    </td>
+                    <td class="route-idx" style="text-align: center; vertical-align: middle;">${index + 1}</td>
+                    <td style="font-weight: 500; vertical-align: middle;">${route_name}</td>
+                    <td style="vertical-align: middle;">${loading} ➔ ${off_loading}</td>
+                    <td style="vertical-align: middle;"><span class="badge badge-light border">${activity}</span></td>
+                    <td style="text-align: right; vertical-align: middle;">${format_currency(flt(r.diesel_amount))}</td>
+                    <td style="text-align: right; vertical-align: middle;">${format_currency(flt(r.trip_amount))}</td>
+                </tr>
+            `;
+        }).join('');
+
+        let container_rows = containers.map((c, index) => {
+            let container_no = frappe.utils.escape_html(c.container_number || c.container_no || '-');
+            let container_type = frappe.utils.escape_html(c.container_type || '-');
+            let row_id = c.name || String(index);
+
+            return `
+                <tr class="container-table-row" data-container-id="${row_id}">
+                    <td style="text-align: center; vertical-align: middle;">
+                        <input type="checkbox" class="container-select-chk" data-id="${row_id}" checked style="cursor: pointer; width: 16px; height: 16px;">
+                    </td>
+                    <td class="container-idx" style="text-align: center; vertical-align: middle;">${index + 1}</td>
+                    <td style="font-weight: 500; vertical-align: middle;">${container_no}</td>
+                    <td style="vertical-align: middle;">${container_type}</td>
+                    <td style="text-align: right; vertical-align: middle;">${cint(c.container_weight || 0)} KG</td>
+                </tr>
+            `;
+        }).join('');
+
+        let combined_html = `
+            <div class="alert alert-info py-2 px-3 mb-2" style="font-size: 12px;">
+                <strong>Booking:</strong> ${frappe.utils.escape_html(frm.doc.booking_number || '-')}
+            </div>
+
+            <div class="mb-3">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <strong style="font-size: 13px;">${__('Routes')} (<span id="route_count_label">${routes.length}</span>)</strong>
+                    <button type="button" class="btn btn-primary btn-xs" id="btn_filter_containers_by_selected_routes">
+                        <i class="fa fa-filter"></i> ${__('Remove Billed Containers for Selected Route(s)')}
+                    </button>
+                </div>
+                <div style="max-height: 180px; overflow-y: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px;">
+                    <table class="table table-bordered table-sm table-hover" style="margin-bottom: 0; font-size: 12px;">
+                        <thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
+                            <tr>
+                                <th style="width: 35px; text-align: center;"><input type="checkbox" id="select_all_routes" checked style="cursor: pointer;"></th>
+                                <th style="width: 35px; text-align: center;">#</th>
+                                <th>Route Name</th>
+                                <th>Path (From ➔ To)</th>
+                                <th style="width: 110px;">Activity</th>
+                                <th style="width: 95px; text-align: right;">Diesel Amt</th>
+                                <th style="width: 95px; text-align: right;">Trip Amt</th>
+                            </tr>
+                        </thead>
+                        <tbody id="routes_table_body">${route_rows || '<tr><td colspan="7" class="text-center text-muted">No routes available</td></tr>'}</tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div>
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <strong style="font-size: 13px;">${__('Containers')} (<span id="container_count_label">${containers.length}</span>)</strong>
+                    <button type="button" class="btn btn-info btn-xs text-white" id="btn_filter_routes_by_selected_containers">
+                        <i class="fa fa-filter"></i> ${__('Remove Billed Routes for Selected Container(s)')}
+                    </button>
+                </div>
+                <div style="max-height: 170px; overflow-y: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px;">
+                    <table class="table table-bordered table-sm table-hover" style="margin-bottom: 0; font-size: 12px;">
+                        <thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
+                            <tr>
+                                <th style="width: 35px; text-align: center;"><input type="checkbox" id="select_all_containers" checked style="cursor: pointer;"></th>
+                                <th style="width: 35px; text-align: center;">#</th>
+                                <th>Container Number</th>
+                                <th>Type</th>
+                                <th style="width: 100px; text-align: right;">Weight</th>
+                            </tr>
+                        </thead>
+                        <tbody id="containers_table_body">${container_rows || '<tr><td colspan="5" class="text-center text-muted">No containers available</td></tr>'}</tbody>
+                    </table>
+                </div>
+            </div>
         `;
-    }).join('');
 
-    let container_rows = containers.map((c, index) => {
-        let container_no = frappe.utils.escape_html(c.container_number || c.container_no || '-');
-        let container_type = frappe.utils.escape_html(c.container_type || '-');
+        let d = new frappe.ui.Dialog({
+            title: __('Filter & Retain Routes / Containers'),
+            size: 'large',
+            fields: [{ fieldtype: 'HTML', fieldname: 'selection_tables', options: combined_html }],
+            primary_action_label: __('Apply Selection'),
+            primary_action() {
+                let selected_route_ids = [];
+                d.$wrapper.find('.route-select-chk:checked').each(function() {
+                    selected_route_ids.push(String($(this).data('id')));
+                });
 
-        return `
-            <tr class="container-table-row" data-container-id="${c.__dialog_id}">
-                <td style="text-align: center; vertical-align: middle;">
-                    <input type="checkbox" class="container-select-chk" data-id="${c.__dialog_id}" checked style="cursor: pointer; width: 16px; height: 16px;">
-                </td>
-                <td class="container-idx" style="text-align: center; vertical-align: middle;">${index + 1}</td>
-                <td style="font-weight: 500; vertical-align: middle;">${container_no}</td>
-                <td style="vertical-align: middle;">${container_type}</td>
-                <td style="text-align: right; vertical-align: middle;">${cint(c.container_weight || 0)} KG</td>
-            </tr>
-        `;
-    }).join('');
+                let selected_container_ids = [];
+                d.$wrapper.find('.container-select-chk:checked').each(function() {
+                    selected_container_ids.push(String($(this).data('id')));
+                });
 
-    let dialog_html = `
-        <div class="alert alert-info py-2 px-3 mb-2" style="font-size: 12px;">
-            <strong>Booking:</strong> ${frappe.utils.escape_html(frm.doc.booking_number || '-')}
-        </div>
+                if (routes.length && !selected_route_ids.length) {
+                    frappe.msgprint(__('Please select at least one route.'));
+                    return;
+                }
+                if (containers.length && !selected_container_ids.length) {
+                    frappe.msgprint(__('Please select at least one container.'));
+                    return;
+                }
 
-        <div class="mb-3">
-            <div class="d-flex justify-content-between align-items-center mb-1">
-                <strong style="font-size: 13px;">${__('Routes')} (<span id="route_count_label">${routes.length}</span>)</strong>
-                <button type="button" class="btn btn-primary btn-xs" id="btn_filter_containers_by_selected_routes">
-                    <i class="fa fa-filter"></i> ${__('Remove Billed Containers for Selected Route(s)')}
-                </button>
-            </div>
-            <div style="max-height: 180px; overflow-y: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px;">
-                <table class="table table-bordered table-sm table-hover mb-0" style="font-size: 12px;">
-                    <thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
-                        <tr>
-                            <th style="width: 35px; text-align: center;"><input type="checkbox" id="select_all_routes" checked style="cursor: pointer;"></th>
-                            <th style="width: 35px; text-align: center;">#</th>
-                            <th>Route Name</th>
-                            <th>Path (From ➔ To)</th>
-                            <th style="width: 110px;">Activity</th>
-                            <th style="width: 95px; text-align: right;">Diesel Amt</th>
-                            <th style="width: 95px; text-align: right;">Trip Amt</th>
-                        </tr>
-                    </thead>
-                    <tbody id="routes_table_body">${route_rows || '<tr><td colspan="7" class="text-center text-muted">No routes available</td></tr>'}</tbody>
-                </table>
-            </div>
-        </div>
+                let kept_routes = routes.filter((r, idx) => selected_route_ids.includes(String(r.name || idx)));
+                let kept_containers = containers.filter((c, idx) => selected_container_ids.includes(String(c.name || idx)));
 
-        <div>
-            <div class="d-flex justify-content-between align-items-center mb-1">
-                <strong style="font-size: 13px;">${__('Containers')} (<span id="container_count_label">${containers.length}</span>)</strong>
-                <button type="button" class="btn btn-info btn-xs text-white" id="btn_filter_routes_by_selected_containers">
-                    <i class="fa fa-filter"></i> ${__('Remove Billed Routes for Selected Container(s)')}
-                </button>
-            </div>
-            <div style="max-height: 170px; overflow-y: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px;">
-                <table class="table table-bordered table-sm table-hover mb-0" style="font-size: 12px;">
-                    <thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
-                        <tr>
-                            <th style="width: 35px; text-align: center;"><input type="checkbox" id="select_all_containers" checked style="cursor: pointer;"></th>
-                            <th style="width: 35px; text-align: center;">#</th>
-                            <th>Container Number</th>
-                            <th>Type</th>
-                            <th style="width: 100px; text-align: right;">Weight</th>
-                        </tr>
-                    </thead>
-                    <tbody id="containers_table_body">${container_rows || '<tr><td colspan="5" class="text-center text-muted">No containers available</td></tr>'}</tbody>
-                </table>
-            </div>
-        </div>
-    `;
+                apply_records_to_form(frm, kept_routes, kept_containers);
 
-    let d = new frappe.ui.Dialog({
-        title: __('Filter & Retain Routes / Containers'),
-        size: 'large',
-        fields: [{ fieldtype: 'HTML', fieldname: 'selection_tables', options: dialog_html }],
-        primary_action_label: __('Apply Selection'),
-        primary_action() {
+                d.hide();
+                frm.flags.route_validation_done = true;
+                frm.save();
+                resolve();
+            }
+        });
+
+        function refresh_row_indices() {
+            d.$wrapper.find('.route-table-row').each(function(i) { $(this).find('.route-idx').text(i + 1); });
+            d.$wrapper.find('#route_count_label').text(d.$wrapper.find('.route-table-row').length);
+
+            d.$wrapper.find('.container-table-row').each(function(i) { $(this).find('.container-idx').text(i + 1); });
+            d.$wrapper.find('#container_count_label').text(d.$wrapper.find('.container-table-row').length);
+        }
+
+        d.$wrapper.on('change', '#select_all_routes', function() {
+            d.$wrapper.find('.route-select-chk').prop('checked', $(this).is(':checked'));
+        });
+
+        d.$wrapper.on('change', '#select_all_containers', function() {
+            d.$wrapper.find('.container-select-chk').prop('checked', $(this).is(':checked'));
+        });
+
+        d.$wrapper.on('click', '#btn_filter_containers_by_selected_routes', function() {
             let selected_route_ids = [];
             d.$wrapper.find('.route-select-chk:checked').each(function() {
                 selected_route_ids.push(String($(this).data('id')));
             });
 
+            if (!selected_route_ids.length) {
+                frappe.msgprint(__('Please check at least one route first.'));
+                return;
+            }
+
+            let active_routes = routes.filter((r, idx) => selected_route_ids.includes(String(r.name || idx)));
+            let removed_count = 0;
+
+            d.$wrapper.find('.container-table-row').each(function() {
+                let $row = $(this);
+                let c_id = String($row.find('.container-select-chk').data('id'));
+                let container = containers.find((c, idx) => String(c.name || idx) === c_id);
+
+                if (container && active_routes.every(r => is_pair_billed(r, container))) {
+                    $row.remove();
+                    containers = containers.filter((c, idx) => String(c.name || idx) !== c_id);
+                    removed_count++;
+                }
+            });
+
+            refresh_row_indices();
+            frappe.show_alert({
+                message: __(`Removed ${removed_count} container(s) already waybilled for selected route(s)`),
+                indicator: removed_count ? 'orange' : 'green'
+            }, 3);
+        });
+
+        d.$wrapper.on('click', '#btn_filter_routes_by_selected_containers', function() {
             let selected_container_ids = [];
             d.$wrapper.find('.container-select-chk:checked').each(function() {
                 selected_container_ids.push(String($(this).data('id')));
             });
 
-            if (routes.length && !selected_route_ids.length) {
-                frappe.msgprint(__('Please select at least one route.'));
-                return;
-            }
-            if (containers.length && !selected_container_ids.length) {
-                frappe.msgprint(__('Please select at least one container.'));
+            if (!selected_container_ids.length) {
+                frappe.msgprint(__('Please check at least one container first.'));
                 return;
             }
 
-            let kept_routes = routes.filter(r => selected_route_ids.includes(r.__dialog_id));
-            let kept_containers = containers.filter(c => selected_container_ids.includes(c.__dialog_id));
+            let active_containers = containers.filter((c, idx) => selected_container_ids.includes(String(c.name || idx)));
+            let removed_count = 0;
 
-            // Write selections directly onto the form child tables
-            apply_records_to_form(frm, kept_routes, kept_containers);
+            d.$wrapper.find('.route-table-row').each(function() {
+                let $row = $(this);
+                let r_id = String($row.find('.route-select-chk').data('id'));
+                let route = routes.find((r, idx) => String(r.name || idx) === r_id);
 
-            d.hide();
+                if (route && active_containers.every(c => is_pair_billed(route, c))) {
+                    $row.remove();
+                    routes = routes.filter((r, idx) => String(r.name || idx) !== r_id);
+                    removed_count++;
+                }
+            });
+
+            refresh_row_indices();
             frappe.show_alert({
-                message: __('Selections applied to form. Remember to save your document.'),
-                indicator: 'green'
-            }, 5);
-        }
-    });
-
-    function refresh_row_indices() {
-        d.$wrapper.find('.route-table-row').each(function(i) { $(this).find('.route-idx').text(i + 1); });
-        d.$wrapper.find('#route_count_label').text(d.$wrapper.find('.route-table-row').length);
-
-        d.$wrapper.find('.container-table-row').each(function(i) { $(this).find('.container-idx').text(i + 1); });
-        d.$wrapper.find('#container_count_label').text(d.$wrapper.find('.container-table-row').length);
-    }
-
-    // Select all events
-    d.$wrapper.on('change', '#select_all_routes', function() {
-        d.$wrapper.find('.route-select-chk').prop('checked', $(this).is(':checked'));
-    });
-    d.$wrapper.on('change', '#select_all_containers', function() {
-        d.$wrapper.find('.container-select-chk').prop('checked', $(this).is(':checked'));
-    });
-
-    // Remove containers already billed for selected routes
-    d.$wrapper.on('click', '#btn_filter_containers_by_selected_routes', function() {
-        let selected_route_ids = [];
-        d.$wrapper.find('.route-select-chk:checked').each(function() {
-            selected_route_ids.push(String($(this).data('id')));
+                message: __(`Removed ${removed_count} route(s) already waybilled for selected container(s)`),
+                indicator: removed_count ? 'orange' : 'green'
+            }, 3);
         });
 
-        if (!selected_route_ids.length) {
-            frappe.msgprint(__('Please check at least one route first.'));
-            return;
-        }
-
-        let active_routes = routes.filter(r => selected_route_ids.includes(r.__dialog_id));
-        let removed_count = 0;
-
-        d.$wrapper.find('.container-table-row').each(function() {
-            let $row = $(this);
-            let c_id = String($row.find('.container-select-chk').data('id'));
-            let container = containers.find(c => c.__dialog_id === c_id);
-
-            if (container && active_routes.every(r => is_pair_billed(r, container))) {
-                $row.remove();
-                containers = containers.filter(c => c.__dialog_id !== c_id);
-                removed_count++;
-            }
-        });
-
-        refresh_row_indices();
-        frappe.show_alert({
-            message: __(`Removed ${removed_count} container(s) already waybilled for selected route(s)`),
-            indicator: removed_count ? 'orange' : 'green'
-        }, 3);
+        d.show();
     });
-
-    // Remove routes already billed for selected containers
-    d.$wrapper.on('click', '#btn_filter_routes_by_selected_containers', function() {
-        let selected_container_ids = [];
-        d.$wrapper.find('.container-select-chk:checked').each(function() {
-            selected_container_ids.push(String($(this).data('id')));
-        });
-
-        if (!selected_container_ids.length) {
-            frappe.msgprint(__('Please check at least one container first.'));
-            return;
-        }
-
-        let active_containers = containers.filter(c => selected_container_ids.includes(c.__dialog_id));
-        let removed_count = 0;
-
-        d.$wrapper.find('.route-table-row').each(function() {
-            let $row = $(this);
-            let r_id = String($row.find('.route-select-chk').data('id'));
-            let route = routes.find(r => r.__dialog_id === r_id);
-
-            if (route && active_containers.every(c => is_pair_billed(route, c))) {
-                $row.remove();
-                routes = routes.filter(r => r.__dialog_id !== r_id);
-                removed_count++;
-            }
-        });
-
-        refresh_row_indices();
-        frappe.show_alert({
-            message: __(`Removed ${removed_count} route(s) already waybilled for selected container(s)`),
-            indicator: removed_count ? 'orange' : 'green'
-        }, 3);
-    });
-
-    d.show();
 }
+
 
 function update_container_qty(frm) {
     const count = (frm.doc.containers || []).length;
