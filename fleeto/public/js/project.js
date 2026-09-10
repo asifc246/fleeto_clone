@@ -408,7 +408,7 @@ async function render_project_pricing_ui(frm) {
         routes.map(r => `<option value="${frappe.utils.escape_html(r.name)}" data-loading="${frappe.utils.escape_html(r.loading || '')}" data-offloading="${frappe.utils.escape_html(r.off_loading || '')}">${frappe.utils.escape_html(r.route_name || r.name)}</option>`).join('');
 
     const op_options = ['Full Container', 'Empty Container'].map(o => `<option value="${o}">${o}</option>`).join('');
-    const act_options = ['Empty Collection', 'Empty Delivery', 'Full Receive', 'Full Collection', 'Full Delivery', 'Port Shuttling', 'Pull Out','Damage Collection','Damage Delivery','Damage Return','Damage Repair'].map(a => `<option value="${a}">${a}</option>`).join('');
+    const act_options = ['Empty Collection', 'Empty Delivery', 'Full Receive', 'Full Collection', 'Full Delivery', 'Port Shuttling', 'Pull Out','Damage Collection','Damage Delivery','Damage Return','Damage Repair','Live Loading'].map(a => `<option value="${a}">${a}</option>`).join('');
     const ctype_options = ['ALL', '20DC', '40DC', '20HC', '40HC'].map(c => `<option value="${c}">${c === 'ALL' ? 'All Types' : c}</option>`).join('');
 
     // 1. ROUND TRIP CARDS
@@ -512,7 +512,7 @@ async function render_project_pricing_ui(frm) {
                 </td>
                 <td width="15%" style="vertical-align:middle; padding:8px;">
                     <select class="form-control form-control-sm pl-act-select" data-rule="${r_idx}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8;">
-                        ${['Empty Collection', 'Empty Delivery', 'Full Receive', 'Full Collection', 'Full Delivery', 'Port Shuttling', 'Pull Out','Damage Collection','Damage Delivery','Damage Return','Damage Repair'].map(a => `<option value="${a}" ${(rule.activity || 'Empty Collection') === a ? 'selected' : ''}>${a}</option>`).join('')}
+                        ${['Empty Collection', 'Empty Delivery', 'Full Receive', 'Full Collection', 'Full Delivery', 'Port Shuttling', 'Pull Out','Damage Collection','Damage Delivery','Damage Return','Damage Repair','Live Loading'].map(a => `<option value="${a}" ${(rule.activity || 'Empty Collection') === a ? 'selected' : ''}>${a}</option>`).join('')}
                     </select>
                 </td>
                 <td style="vertical-align:middle; padding:8px;">

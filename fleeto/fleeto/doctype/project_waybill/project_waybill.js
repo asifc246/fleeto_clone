@@ -197,6 +197,22 @@ frappe.ui.form.on("Project Waybill", {
 		set_fleet_queries(frm);
 	},
 
+	// ------------------------------------------------------------------
+	// IMPORTANT: before_save must return/resolve immediately.
+	// It must NEVER stay pending while a dialog is open, because Frappe's
+	// save cycle awaits this handler's return value to decide whether to
+	// continue. If we keep it pending (e.g. by awaiting a function that
+	// waits on user interaction) and then call frm.save() again from
+	// inside that pending chain once the dialog resolves, we end up with
+	// two overlapping save cycles running at once - which is what was
+	// causing the document to appear "not saved" / to silently fail.
+	//
+	// Fix: halt the CURRENT save cycle synchronously via
+	// frappe.validated = false and return right away. Run the actual
+	// async validation / dialog logic completely detached from this
+	// trigger's promise chain, and only call frm.save() again once that
+	// detached logic finishes.
+	// ------------------------------------------------------------------
 	before_save: function(frm) {
         // Skip validation entirely during submission or cancellation
         if (frm.doc.docstatus > 0 || frm.is_submitting) {
@@ -205,17 +221,24 @@ frappe.ui.form.on("Project Waybill", {
 
         frm.flags = frm.flags || {};
 
+        // Validation already completed for this save attempt - let it through.
         if (frm.flags.route_validation_done) {
             return;
         }
 
+        // Halt the default/current save cycle. This must happen
+        // synchronously, before before_save returns, so Frappe finishes
+        // aborting THIS save attempt before we ever kick off a new one.
         frappe.validated = false;
 
+        // Guard against re-entrancy (e.g. user hits Ctrl+S again while
+        // the dialog from a previous attempt is still open).
         if (frm.flags.route_validation_in_progress) {
             return;
         }
         frm.flags.route_validation_in_progress = true;
 
+        // Fire-and-forget: runs independently of the save-cycle promise.
         run_route_container_validation(frm).finally(() => {
             frm.flags.route_validation_in_progress = false;
         });
@@ -1671,86 +1694,122 @@ function setup_sales_order_search(frm) {
                 },
                 freeze: true,
                 freeze_message: __("Calculating pending routes & containers..."),
-                callback: function(r) {
+                callback: async function(r) {
                     if (!r.message) return;
                     const data = r.message;
                     const so = data.so;
                     const pending_routes = data.pending_routes || [];
                     const pending_containers = data.pending_containers || [];
 
-                    // 1. Set Parent Fields
-                    frm.set_value({
-                        'customer': so.customer || '',
-                        'company': so.company || '',
-                        'project': so.project || '',
-                        'customer_po': so.customer_po || '',
-                        'total_trip_km': cint(so.total_trip_km || 0),
-                        'total_diesel_cost': flt(so.total_diesel_cost || 0),
-                        'total_trip_amount': flt(so.total_trip_amount || 0),
-                        'legs': flt(so.legs || 0),
-                        'operation_type': so.custom_operation_type ? so.custom_operation_type.toUpperCase() : null,
-                        'remarks': so.custom_remarks,
-                        'to_type': so.custom_to_type,
-                        'shipping_line': so.custom_shipping_line,
-                        'vessel': so.custom_vessel,
-                        'voy': so.custom_voy,
-                        'pol': so.custom_pol,
-                        'plant': so.custom_plant,
-						'vessel_departure_date':so.custom_vessel_departure_date
+                    // ------------------------------------------------------------------
+                    // Guard against racing field triggers.
+                    //
+                    // Setting 'project' and 'customer' below fires the form's own
+                    // project/customer change handlers (sync_customer_from_assignment /
+                    // sync_project_from_assignment). Those run their own async
+                    // frappe.call requests and can overwrite the customer/project we
+                    // just set here, or (via clear_invalid_project_routes) wipe out the
+                    // route rows we're about to populate, because those triggers don't
+                    // know this data already came from a definitive source (the Sales
+                    // Order). Two independent async chains mutating frm.doc at once is
+                    // exactly the kind of race that leaves the document stuck /
+                    // appearing "not saved". Suppress the triggers while we populate,
+                    // then run one deterministic sync pass ourselves afterward.
+                    // ------------------------------------------------------------------
+                    frm._fleeto_syncing_scope = true;
+                    frm._fleeto_syncing_fleet = true;
 
-                    });
-
-                    if (frm.fields_dict['booking_number']) {
-                        frm.set_value('booking_number', selected_so);
-                    }
-
-                    // 2. Set Containers Child Table
-                    frm.clear_table('containers');
-                    pending_containers.forEach(c => {
-                        let row = frm.add_child('containers');
-                        row.container_number = c.container_number;
-                        row.container_type = c.container_type || '20DC';
-                        row.container_weight = cint(c.container_weight || 1000);
-                    });
-                    frm.refresh_field('containers');
-                    frm.set_value('container_qty', pending_containers.length);
-
-                    // 3. Set Route Details Child Table
-                    frm.clear_table('route_details');
-                    if (pending_routes.length > 0) {
-                        frm.set_value('loading_location', pending_routes[0].loading || '');
-                        frm.set_value('delivery_location', pending_routes[pending_routes.length - 1].off_loading || '');
-
-                        pending_routes.forEach(r => {
-                            let row = frm.add_child('route_details');
-                            row.route_master = r.project_route || r.route_master || '';
-                            row.route_name = r.route_name || '';
-                            row.activity = r.activity || '';
-                            row.loading = r.loading || '';
-                            row.off_loading = r.off_loading || '';
-                            row.route_type = r.route_type || '';
-                            row.required_time = flt(r.required_time);
-                            row.km = flt(r.km);
-                            row.fuel_average = flt(r.fuel_average);
-                            row.diesel_liters = flt(r.diesel_liters);
-                            row.diesel_price = flt(r.diesel_price);
-                            row.diesel_amount = flt(r.diesel_amount);
-                            row.trip_amount = flt(r.trip_amount);
-                            row.shipment_number = r.shipment_number || '';
+                    try {
+                        // 1. Set Parent Fields
+                        await frm.set_value({
+                            'customer': so.customer || '',
+                            'company': so.company || '',
+                            'project': so.project || '',
+                            'customer_po': so.customer_po || '',
+                            'total_trip_km': cint(so.total_trip_km || 0),
+                            'total_diesel_cost': flt(so.total_diesel_cost || 0),
+                            'total_trip_amount': flt(so.total_trip_amount || 0),
+                            'legs': flt(so.legs || 0),
+                            'operation_type': so.custom_operation_type ? so.custom_operation_type.toUpperCase() : null,
+                            'remarks': so.custom_remarks,
+                            'to_type': so.custom_to_type,
+                            'shipping_line': so.custom_shipping_line,
+                            'vessel': so.custom_vessel,
+                            'voy': so.custom_voy,
+                            'pol': so.custom_pol,
+                            'plant': so.custom_plant,
+                            'vessel_departure_date': so.custom_vessel_departure_date
                         });
-                    } else {
-                        frm.set_value('loading_location', '');
-                        frm.set_value('delivery_location', '');
-                    }
-                    frm.refresh_field('route_details');
 
-                    // 4. Operations
-                    if (so.custom_operation_template && frm.fields_dict['operations']) {
-                        frm.clear_table('operations');
-                        let op_row = frm.add_child('operations');
-                        op_row.operation_template = so.custom_operation_template;
-                        frm.refresh_field('operations');
+                        if (frm.fields_dict['booking_number']) {
+                            await frm.set_value('booking_number', selected_so);
+                        }
+
+                        // 2. Set Containers Child Table
+                        frm.clear_table('containers');
+                        pending_containers.forEach(c => {
+                            let row = frm.add_child('containers');
+                            row.container_number = c.container_number;
+                            row.container_type = c.container_type || '20DC';
+                            row.container_weight = cint(c.container_weight || 1000);
+                        });
+                        frm.refresh_field('containers');
+                        await frm.set_value('container_qty', pending_containers.length);
+
+                        // 3. Set Route Details Child Table
+                        frm.clear_table('route_details');
+                        if (pending_routes.length > 0) {
+                            await frm.set_value('loading_location', pending_routes[0].loading || '');
+                            await frm.set_value('delivery_location', pending_routes[pending_routes.length - 1].off_loading || '');
+
+                            pending_routes.forEach(r => {
+                                let row = frm.add_child('route_details');
+                                row.route_master = r.project_route || r.route_master || '';
+                                row.route_name = r.route_name || '';
+                                row.activity = r.activity || '';
+                                row.loading = r.loading || '';
+                                row.off_loading = r.off_loading || '';
+                                row.route_type = r.route_type || '';
+                                row.required_time = flt(r.required_time);
+                                row.km = flt(r.km);
+                                row.fuel_average = flt(r.fuel_average);
+                                row.diesel_liters = flt(r.diesel_liters);
+                                row.diesel_price = flt(r.diesel_price);
+                                row.diesel_amount = flt(r.diesel_amount);
+                                row.trip_amount = flt(r.trip_amount);
+                                row.shipment_number = r.shipment_number || '';
+                            });
+                        } else {
+                            await frm.set_value('loading_location', '');
+                            await frm.set_value('delivery_location', '');
+                        }
+                        frm.refresh_field('route_details');
+
+                        // 4. Operations
+                        if (so.custom_operation_template && frm.fields_dict['operations']) {
+                            frm.clear_table('operations');
+                            let op_row = frm.add_child('operations');
+                            op_row.operation_template = so.custom_operation_template;
+                            frm.refresh_field('operations');
+                        }
+                    } finally {
+                        // Lift the guard before running our own sync pass below.
+                        frm._fleeto_syncing_scope = false;
+                        frm._fleeto_syncing_fleet = false;
                     }
+
+                    // Single, deterministic sync pass now that project/customer/routes
+                    // are all settled - replaces what the project/customer triggers
+                    // would otherwise have raced to do on their own.
+                    set_fleet_queries(frm);
+                    sync_allow_branch_deliveries_from_project(frm);
+                    sync_custom_calculation_from_project(frm);
+                    calculate_trip_totals(frm);
+
+                    // Route/container filtering (booking_number-based) should run
+                    // fresh against this newly-populated data on next save.
+                    frm.flags = frm.flags || {};
+                    frm.flags.route_validation_done = false;
 
                     if (pending_routes.length === 0) {
                         frappe.msgprint({
@@ -1871,6 +1930,14 @@ function apply_records_to_form(frm, kept_routes, kept_containers) {
 }
 
 
+// ------------------------------------------------------------------
+// Extracted from before_save so the trigger's own promise never has
+// to wait on user interaction (dialogs). This function is invoked
+// "fire-and-forget" from before_save and manages its own call(s) to
+// frm.save() once it is fully done - never while before_save's
+// promise chain is still the thing being awaited by Frappe's core
+// save flow.
+// ------------------------------------------------------------------
 async function run_route_container_validation(frm) {
     let routes = frm.doc.route_details || [];
     let containers = frm.doc.containers || [];
@@ -1884,10 +1951,28 @@ async function run_route_container_validation(frm) {
             return;
         }
 
-        // Execute automated/interactive selection
-        await handle_route_and_container_filtering(frm, routes, containers);
+        // Execute automated/interactive selection. This resolves to one of:
+        //   'saved'   - already called frm.save() itself (auto-filter path, or the
+        //               user clicked "Apply Selection" in the dialog)
+        //   'blocked' - a business rule intentionally stopped the save (e.g. every
+        //               route/container is already billed, or the user closed the
+        //               selection dialog without applying). The user has already
+        //               been shown why. route_validation_done stays false so the
+        //               next Save attempt re-runs validation from scratch.
+        const outcome = await handle_route_and_container_filtering(frm, routes, containers);
+
+        if (outcome === 'blocked') {
+            return; // do NOT force a save - the block was intentional
+        }
     } catch (err) {
+        // Genuine unexpected/technical failure (network, permissions, etc.) -
+        // fall back to letting the save through rather than leaving the
+        // document stuck with no way to save it.
         console.error("Error in waybill route/container filtering:", err);
+        frappe.show_alert({
+            message: __("Could not complete route/container validation - saving without it."),
+            indicator: "orange",
+        });
         frm.flags.route_validation_done = true;
         frm.save();
     }
@@ -1910,8 +1995,12 @@ async function handle_route_and_container_filtering(frm, routes = [], containers
         let remaining_containers = containers.filter(c => !is_pair_billed(single_route, c));
 
         if (!remaining_containers.length) {
-            frappe.throw(__('All containers have already been waybilled for this route.'));
-            return;
+            frappe.msgprint({
+                title: __("Cannot Save"),
+                message: __('All containers have already been waybilled for this route.'),
+                indicator: 'red',
+            });
+            return 'blocked';
         }
 
         containers = remaining_containers;
@@ -1923,8 +2012,12 @@ async function handle_route_and_container_filtering(frm, routes = [], containers
         let remaining_routes = routes.filter(r => !is_pair_billed(r, single_container));
 
         if (!remaining_routes.length) {
-            frappe.throw(__('All routes have already been waybilled for this container.'));
-            return;
+            frappe.msgprint({
+                title: __("Cannot Save"),
+                message: __('All routes have already been waybilled for this container.'),
+                indicator: 'red',
+            });
+            return 'blocked';
         }
 
         routes = remaining_routes;
@@ -1935,7 +2028,7 @@ async function handle_route_and_container_filtering(frm, routes = [], containers
         apply_records_to_form(frm, routes, containers);
         frm.flags.route_validation_done = true;
         frm.save();
-        return;
+        return 'saved';
     }
 
     // If multiple options remain, open interactive selection dialog
@@ -2042,6 +2135,29 @@ function show_multi_route_and_container_selection_dialog(frm, routes, containers
             </div>
         `;
 
+        // ------------------------------------------------------------------
+        // CRITICAL: this promise must resolve no matter how the dialog closes.
+        //
+        // The caller (run_route_container_validation) awaits this promise and
+        // only clears frm.flags.route_validation_in_progress once it settles.
+        // If the user dismisses the dialog any way OTHER than clicking
+        // "Apply Selection" (Escape key, clicking the backdrop, the × button),
+        // and this promise never resolves, route_validation_in_progress stays
+        // true forever - which means before_save's guard clause silently
+        // no-ops on every future Save click, and the document can never be
+        // saved again without a page reload. That exact scenario was the
+        // root cause of the "document not saved" issue for multi-route /
+        // multi-container waybills (with or without the SO search), since
+        // this dialog opens any time there's more than one route or
+        // container to choose from.
+        // ------------------------------------------------------------------
+        let settled = false;
+        const settle = (val) => {
+            if (settled) return;
+            settled = true;
+            resolve(val);
+        };
+
         let d = new frappe.ui.Dialog({
             title: __('Filter & Retain Routes / Containers'),
             size: 'large',
@@ -2075,8 +2191,22 @@ function show_multi_route_and_container_selection_dialog(frm, routes, containers
                 d.hide();
                 frm.flags.route_validation_done = true;
                 frm.save();
-                resolve();
+                settle('saved');
             }
+        });
+
+        // Fires on ANY dialog close - Apply Selection (already settled above,
+        // so this is a no-op then), Escape, backdrop click, or the × button.
+        // If it wasn't already settled by Apply Selection, the user backed
+        // out without saving: tell them clearly, and mark this as an
+        // intentional block so the caller doesn't force a save.
+        d.$wrapper.on('hidden.bs.modal', () => {
+            if (settled) return;
+            frappe.show_alert({
+                message: __('Save cancelled. Select routes/containers and click "Apply Selection" to save.'),
+                indicator: 'orange',
+            }, 5);
+            settle('blocked');
         });
 
         function refresh_row_indices() {
