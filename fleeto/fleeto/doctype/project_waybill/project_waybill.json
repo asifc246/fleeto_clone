@@ -14,6 +14,7 @@
   "project",
   "customer",
   "customer_po",
+  "cro_number",
   "column_break_kkhc",
   "operation_type",
   "sales_invoice",
@@ -37,6 +38,12 @@
   "column_break_wtbr",
   "documents_status",
   "trailer_type",
+  "section_break_tezx",
+  "weight",
+  "shipment_type",
+  "column_break_izjo",
+  "truck_qty",
+  "material_details",
   "goods_details_section",
   "to_type",
   "voy",
@@ -523,7 +530,7 @@
    "fieldtype": "Select",
    "label": "Invoicing Status",
    "no_copy": 1,
-   "options": "Uninvoiced\nInvoiced"
+   "options": "Uninvoiced\nInvoiced\nNon-chargeable"
   },
   {
    "fieldname": "goods_details_section",
@@ -608,13 +615,47 @@
    "fieldname": "vessel_departure_date",
    "fieldtype": "Date",
    "label": "Vessel Departure Date"
+  },
+  {
+   "fieldname": "cro_number",
+   "fieldtype": "Data",
+   "label": "CRO Number"
+  },
+  {
+   "fieldname": "section_break_tezx",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "weight",
+   "fieldtype": "Float",
+   "label": "Weight"
+  },
+  {
+   "fieldname": "shipment_type",
+   "fieldtype": "Data",
+   "label": "Shipment Type"
+  },
+  {
+   "fieldname": "column_break_izjo",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "truck_qty",
+   "fieldtype": "Int",
+   "label": "Truck Qty"
+  },
+  {
+   "fieldname": "material_details",
+   "fieldtype": "Table",
+   "label": "Material Details",
+   "options": "Waybill Material Details"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-09-07 12:05:10.938212",
+ "modified": "2026-09-11 16:49:17.248069",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",
