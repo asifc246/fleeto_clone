@@ -6,7 +6,6 @@ PROJECT_ROUTE_TABLE_FIELD = "custom_fleeto_project_routes"
 TRANSPORT_ROUTE_DOCTYPE = "Transport Route"
 
 def validate_sales_order_routes(doc, method=None):
-    print("nbvcvbnm")
     routes = doc.get("custom_route_details") or []
     doc.custom_total_routes = len(routes)
     

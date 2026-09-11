@@ -1,3 +1,39 @@
+const DAMAGE_ACTIVITIES = [
+    "",
+    "Damage Collection",
+    "Damage Delivery",
+    "Damage Return",
+    "Damage Repair"
+];
+
+const STANDARD_ACTIVITIES = [
+    "",
+    "Empty Collection",
+    "Empty Delivery",
+    "Full Receive",
+    "Full Collection",
+    "Full Delivery",
+    "Port Shuttling",
+    "Pull Out",
+    "Live Loading"
+];
+
+const ALL_ACTIVITIES = [
+    "",
+    "Empty Collection",
+    "Empty Delivery",
+    "Full Receive",
+    "Full Collection",
+    "Full Delivery",
+    "Port Shuttling",
+    "Pull Out",
+    "Damage Collection",
+    "Damage Delivery",
+    "Damage Return",
+    "Damage Repair",
+    "Live Loading"
+];
+
 frappe.ui.form.on("Sales Order", {
     onload(frm){
         set_fleet_queries(frm);
@@ -19,6 +55,19 @@ frappe.ui.form.on("Sales Order", {
         }
         render_custom_trip_expenses_html(frm);
         render_activity_details(frm);
+        update_activity_options(frm);
+
+        frm.fields_dict['custom_containers'].grid.wrapper.on(
+            'keydown',
+            'input[data-fieldname="container_number"]',
+            function(e) {
+                if (e.key === ' ' || e.code === 'Space' || e.which === 32) {
+                    e.preventDefault();
+                    return false;
+                }
+            }
+        );
+
 
         if (frm.doc.docstatus === 1) {
         // Remove any standard or previously rendered button under the 'Create' menu
@@ -64,7 +113,8 @@ frappe.ui.form.on("Sales Order", {
                     waybill.voy  = fresh_doc.custom_voy;
                     waybill.pol  = fresh_doc.custom_pol;
                     waybill.plant  = fresh_doc.custom_plant;
-                    waybill.custom_vessel_departure_date = fresh_doc.custom_vessel_departure_date;
+                    waybill.vessel_departure_date = fresh_doc.custom_vessel_departure_date;
+                    waybill.cro_number = fresh_doc.custom_cro_number
 
 
                     // Totals
@@ -330,7 +380,29 @@ frappe.ui.form.on("Booking Route Details", {
         render_activity_details(frm);
     },
 
-    activity(frm) {
+    activity(frm,cdt,cdn) {
+        // let current_row = locals[cdt][cdn];
+        // if (!current_row.activity) return;
+
+        // let is_current_damage = current_row.activity.trim().startsWith('Damage');
+        // let rows = frm.doc.custom_route_details || [];
+
+        // let conflict = rows.find(r => {
+        //     if (r.name === current_row.name || !r.activity) return false;
+        //     let is_row_damage = r.activity.trim().startsWith('Damage');
+        //     return is_row_damage !== is_current_damage;
+        // });
+
+        // if (conflict) {
+        //     let conflict_type = is_current_damage ? 'non-Damage' : 'Damage';
+        //     frappe.msgprint({
+        //         title: __('Activity Conflict'),
+        //         indicator: 'orange',
+        //         message: __('Row #{0} contains a {1} activity. You cannot mix Damage and non-Damage activities.', [conflict.idx, conflict_type])
+        //     });
+        // }
+
+        update_activity_options(frm);
         render_activity_details(frm);
     },
 
@@ -348,8 +420,38 @@ frappe.ui.form.on("Booking Route Details", {
 
     trip_amount(frm) {
         calculate_booking_route_totals(frm);
+    },
+    custom_route_details_remove: function(frm) {
+        // Recalculate options if rows are deleted
+        update_activity_options(frm);
     }
 });
+
+frappe.ui.form.on('Booking Container', {
+    container_number: function(frm, cdt, cdn) {
+        let row = locals[cdt][cdn];
+        if (row.container_number && /\s/.test(row.container_number)) {
+            // Silently strips all spaces (including spaces from paste)
+            frappe.model.set_value(cdt, cdn, 'container_number', row.container_number.replace(/\s+/g, ''));
+        }
+    }
+});
+
+function update_activity_options(frm) {
+    let rows = frm.doc.custom_route_details || [];
+    let first_selected = rows.find(r => r.activity);
+
+    let allowed_options = ALL_ACTIVITIES;
+
+    if (first_selected) {
+        let is_damage = first_selected.activity.trim().startsWith("Damage");
+        allowed_options = is_damage ? DAMAGE_ACTIVITIES : STANDARD_ACTIVITIES;
+    }
+
+    // Set the options dynamically on the child table field definition
+    frm.set_df_property("custom_route_details", "options", allowed_options.join("\n"), frm.doc.name, "activity");
+    frm.refresh_field("custom_route_details");
+}
 
 function apply_booking_rates_to_row(frm, cdt, cdn, rates) {
     let row = locals[cdt][cdn];
@@ -797,32 +899,40 @@ function setup_cro_search_autocomplete(frm) {
     let currentFocus = -1;
 
     frappe.db.get_list('Sales Order', {
-        fields: ['name', 'custom_order_number_or_cro_number'],
-        filters: [
-            ['name', '!=', frm.doc.name || ''],
-            ['custom_order_number_or_cro_number', 'is', 'set']
-        ],
+        fields: ['name', 'custom_order_number_or_cro_number', 'custom_cro_number'],
+        filters: frm.doc.name ? [['name', '!=', frm.doc.name]] : [],
         order_by: 'creation desc',
         limit: 50
     }).then(records => {
         function renderList(query = '') {
             $list.empty();
             currentFocus = -1;
+            let q = (query || '').toLowerCase().trim();
 
             let filtered = records.filter(r => {
-                let val = (r.custom_order_number_or_cro_number || '').toLowerCase();
-                let name = (r.name || '').toLowerCase();
-                return val.includes(query.toLowerCase()) || name.includes(query.toLowerCase());
+                let orderVal = (r.custom_order_number_or_cro_number || '').toLowerCase();
+                let croVal = (r.custom_cro_number || '').toLowerCase();
+                let nameVal = (r.name || '').toLowerCase();
+                return orderVal.includes(q) || croVal.includes(q) || nameVal.includes(q);
             });
 
             if (!filtered.length) {
                 $list.append('<li class="dropdown-item text-muted disabled">No matching Order/CRO records</li>');
             } else {
                 filtered.forEach(r => {
+                    let orderNumber = r.custom_order_number_or_cro_number || '-';
+                    let croNumber = r.custom_cro_number || '-';
+                    let displayVal = r.custom_order_number_or_cro_number || r.custom_cro_number || r.name;
+
                     $list.append(`
                         <li>
-                            <a class="dropdown-item py-1" href="javascript:void(0);" data-val="${r.custom_order_number_or_cro_number}" data-name="${r.name}" style="display: flex; justify-content: space-between; align-items: center;">
-                                <span><strong>Order Number:</strong> ${r.custom_order_number_or_cro_number}</span>
+                            <a class="dropdown-item py-1" href="javascript:void(0);" 
+                               data-val="${frappe.utils.escape_html(displayVal)}" 
+                               data-name="${frappe.utils.escape_html(r.name)}" 
+                               style="display: flex; justify-content: space-between; align-items: center;">
+                                <span>
+                                    <strong>Order:</strong> ${orderNumber} | <strong>CRO:</strong> ${croNumber}
+                                </span>
                                 <span class="text-muted small">(${r.name})</span>
                             </a>
                         </li>
@@ -838,7 +948,6 @@ function setup_cro_search_autocomplete(frm) {
                 let activeItem = $(items[currentFocus]);
                 activeItem.addClass('active');
 
-                // Auto-scroll the dropdown container to keep highlighted item visible
                 let container = $list[0];
                 let elem = activeItem[0];
                 let offsetTop = elem.offsetTop;
@@ -858,12 +967,7 @@ function setup_cro_search_autocomplete(frm) {
                 renderList($(this).val());
             })
             .on('input', function() {
-                let val = $(this).val();
-                if (val.trim().length > 0) {
-                    renderList(val);
-                } else {
-                    $list.hide();
-                }
+                renderList($(this).val());
             })
             .on('keydown', function(e) {
                 let items = $list.find('a.dropdown-item:not(.disabled)');
@@ -872,13 +976,13 @@ function setup_cro_search_autocomplete(frm) {
                     if (e.key === 'ArrowDown' || e.keyCode === 40) {
                         e.preventDefault();
                         currentFocus++;
-                        if (currentFocus >= items.length) currentFocus = 0; // Wrap around to start
+                        if (currentFocus >= items.length) currentFocus = 0;
                         setActiveItem(items);
                         return;
                     } else if (e.key === 'ArrowUp' || e.keyCode === 38) {
                         e.preventDefault();
                         currentFocus--;
-                        if (currentFocus < 0) currentFocus = items.length - 1; // Wrap around to end
+                        if (currentFocus < 0) currentFocus = items.length - 1;
                         setActiveItem(items);
                         return;
                     } else if (e.key === 'Enter' || e.keyCode === 13) {
@@ -908,7 +1012,6 @@ function setup_cro_search_autocomplete(frm) {
                 }
             });
 
-        // Sync hover with keyboard index
         $list.off('mouseenter', 'a.dropdown-item:not(.disabled)').on('mouseenter', 'a.dropdown-item:not(.disabled)', function() {
             let items = $list.find('a.dropdown-item:not(.disabled)');
             items.removeClass('active');
@@ -916,7 +1019,6 @@ function setup_cro_search_autocomplete(frm) {
             $(this).addClass('active');
         });
 
-        // On dropdown item click
         $list.off('click').on('click', 'a.dropdown-item:not(.disabled)', function(e) {
             e.preventDefault();
             let selectedVal = $(this).data('val');
@@ -931,7 +1033,6 @@ function setup_cro_search_autocomplete(frm) {
                 frm.__is_populating_from_cro = true;
 
                 try {
-                    // 1. Set Parent Field Values
                     await frm.set_value({
                         'custom_order_number_or_cro_number': source_doc.custom_order_number_or_cro_number,
                         'customer': source_doc.customer,
@@ -948,10 +1049,10 @@ function setup_cro_search_autocomplete(frm) {
                         'custom_voy': source_doc.custom_voy,
                         'custom_pol': source_doc.custom_pol,
                         'custom_plant': source_doc.custom_plant,
-                        'custom_vessel_departure_date':source_doc.custom_vessel_departure_date
+                        'custom_vessel_departure_date': source_doc.custom_vessel_departure_date,
+                        'custom_cro_number': source_doc.custom_cro_number
                     });
 
-                    // 2. Populate Route Details Child Table
                     if (source_doc.custom_route_details && source_doc.custom_route_details.length > 0) {
                         frm.clear_table("custom_route_details");
                         source_doc.custom_route_details.forEach(route => {
@@ -976,7 +1077,6 @@ function setup_cro_search_autocomplete(frm) {
                         }
                     }
 
-                    // 3. Populate Items Child Table
                     if (source_doc.items && source_doc.items.length > 0) {
                         frm.clear_table("items");
                         source_doc.items.forEach(item => {
@@ -992,7 +1092,6 @@ function setup_cro_search_autocomplete(frm) {
                         frm.refresh_field("items");
                     }
 
-                    // 4. Populate Container Child Table
                     if (source_doc.custom_containers && source_doc.custom_containers.length > 0) {
                         frm.clear_table("custom_containers");
                         source_doc.custom_containers.forEach(c => {
@@ -1015,7 +1114,6 @@ function setup_cro_search_autocomplete(frm) {
             });
         });
 
-        // Close dropdown when clicking outside
         $(document).off('click.cro_search').on('click.cro_search', function(e) {
             if (!$(e.target).closest(field_wrapper).length) {
                 $list.hide();

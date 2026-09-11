@@ -43,6 +43,7 @@ class ProjectWaybill(Document):
         self._validate_truck_driver_assign()
         validate_way_bill_status_transition(self)
         apply_way_bill_status_timestamps(self)
+        self.sync_containers_to_sales_order()
 
     def before_update_after_submit(self):
         validate_way_bill_status_transition(self)
@@ -71,6 +72,7 @@ class ProjectWaybill(Document):
         sync_trip_allocation_for_way_bill(self)
         self.update_booking_status_by_route_completion()
         self.update_sales_order_route_details()
+        self.set_non_chargeable_on_damage()
 
     def on_update(self):
         if getattr(self, "_action", None) == "submit":
@@ -695,6 +697,226 @@ class ProjectWaybill(Document):
             (doc_or_dict.get("off_loading") or "").strip().upper(),
         )
 
+   
+
+    def sync_containers_to_sales_order(self):
+        """
+        Syncs container numbers from Project Waybill back to Sales Order's custom_containers.
+        Matches empty container slots in Sales Order by container_type and container_weight.
+        """
+        if not self.booking_number:
+            return
+
+        so = frappe.get_doc("Sales Order", self.booking_number)
+        so_containers = so.get("custom_containers") or []
+
+        if not so_containers:
+            return
+
+        updated = False
+
+        for wb_c in self.get("containers") or []:
+            wb_c_no = (wb_c.get("container_number") or "").strip().upper()
+            if not wb_c_no:
+                continue
+
+            # Skip if this container number is already present in this SO
+            already_in_so = any(
+                (c.get("container_no") or c.get("container_number") or "").strip().upper() == wb_c_no
+                for c in so_containers
+            )
+            if already_in_so:
+                continue
+
+            wb_type = (wb_c.get("container_type") or "20DC").strip()
+            wb_weight = flt(wb_c.get("container_weight") or 0)
+
+            # 1. Match empty slot by exact container_type and container_weight
+            target_row = None
+            for c in so_containers:
+                c_no = (c.get("container_no") or c.get("container_number") or "").strip()
+                c_type = (c.get("container_type") or "20DC").strip()
+                c_weight = flt(c.get("container_weight") or 0)
+
+                if not c_no and c_type == wb_type and (wb_weight == 0 or c_weight == wb_weight):
+                    target_row = c
+                    break
+
+            # 2. Fallback: Match empty slot by container_type only
+            if not target_row:
+                for c in so_containers:
+                    c_no = (c.get("container_no") or c.get("container_number") or "").strip()
+                    c_type = (c.get("container_type") or "20DC").strip()
+                    if not c_no and c_type == wb_type:
+                        target_row = c
+                        break
+
+            # 3. Fallback: Match any remaining empty container slot
+            if not target_row:
+                for c in so_containers:
+                    c_no = (c.get("container_no") or c.get("container_number") or "").strip()
+                    if not c_no:
+                        target_row = c
+                        break
+
+            # Assign the container number and weight to the slot
+            if target_row:
+                if hasattr(target_row, "container_no"):
+                    target_row.container_no = wb_c_no
+                else:
+                    target_row.container_number = wb_c_no
+
+                if wb_weight:
+                    target_row.container_weight = wb_weight
+
+                updated = True
+
+        if updated:
+            # Sales Orders are often already submitted (docstatus 1)
+            if so.docstatus == 1:
+                so.flags.ignore_validate_update_after_submit = True
+                so.save(ignore_permissions=True)
+            else:
+                so.save(ignore_permissions=True)
+
+    def set_non_chargeable_on_damage(self):
+        route_details = self.get("route_details") or []
+        has_damage = any(
+            (row.get("activity") or "").strip().startswith("Damage")
+            for row in route_details
+        )
+        if has_damage:
+            self.db_set("invoicing_status", "Non-chargeable")
+
+
+# @frappe.whitelist()
+# def get_pending_so_details(sales_order, current_waybill=None):
+#     if not sales_order:
+#         return {}
+
+#     so = frappe.get_doc("Sales Order", sales_order)
+
+#     filters = {
+#         "booking_number": sales_order,
+#         "docstatus": ["!=", 2],
+#     }
+#     if current_waybill and not current_waybill.startswith("new-project-waybill-"):
+#         filters["name"] = ["!=", current_waybill]
+
+#     existing_pwbs = frappe.get_all("Project Waybill", filters=filters, pluck="name")
+
+#     completed_combos = set()
+#     if existing_pwbs:
+#         routes = frappe.get_all(
+#             "Route Details",
+#             filters={"parent": ["in", existing_pwbs], "parenttype": "Project Waybill"},
+#             fields=["parent", "route_master", "activity", "loading", "off_loading"]
+#         )
+#         containers = frappe.get_all(
+#             "Waybill Container",
+#             filters={"parent": ["in", existing_pwbs], "parenttype": "Project Waybill"},
+#             fields=["parent", "container_number"]
+#         )
+
+#         pwb_containers = {}
+#         for c in containers:
+#             c_no = (c.get("container_number") or "").strip().upper()
+#             if c_no:
+#                 pwb_containers.setdefault(c.parent, set()).add(c_no)
+
+#         for r in routes:
+#             r_key = (
+#                 (r.get("route_master") or "").strip().upper(),
+#                 (r.get("activity") or "").strip().upper(),
+#                 (r.get("loading") or "").strip().upper(),
+#                 (r.get("off_loading") or "").strip().upper(),
+#             )
+#             c_list = pwb_containers.get(r.parent, set())
+#             if c_list:
+#                 for c_no in c_list:
+#                     completed_combos.add((r_key, c_no))
+#             else:
+#                 completed_combos.add((r_key, None))
+
+#     raw_containers = so.get("custom_containers") or []
+#     all_so_containers = []
+#     for c in raw_containers:
+#         c_no = (c.get("container_no") or c.get("container_number") or "").strip().upper()
+#         if c_no:
+#             all_so_containers.append({
+#                 "container_number": c_no,
+#                 "container_type": c.get("container_type") or "20DC",
+#                 "container_weight": c.get("container_weight") or 1000
+#             })
+
+#     raw_routes = so.get("custom_route_details") or []
+#     pending_routes = []
+
+#     for r in raw_routes:
+#         if cint(r.get("is_waybill") or r.get("custom_is_waybill")):
+#             continue
+
+#         r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
+#         r_activity = (r.get("activity") or "").strip().upper()
+#         r_load = (r.get("loading") or "").strip().upper()
+#         r_offload = (r.get("off_loading") or "").strip().upper()
+
+#         r_key = (r_master, r_activity, r_load, r_offload)
+
+#         if all_so_containers:
+#             all_done = all((r_key, c["container_number"]) in completed_combos for c in all_so_containers)
+#             if not all_done:
+#                 pending_routes.append(r.as_dict() if hasattr(r, "as_dict") else dict(r))
+#         else:
+#             if (r_key, None) not in completed_combos:
+#                 pending_routes.append(r.as_dict() if hasattr(r, "as_dict") else dict(r))
+
+#     pending_containers = []
+#     if all_so_containers and pending_routes:
+#         for c in all_so_containers:
+#             c_no = c["container_number"]
+#             has_pending = False
+#             for r in pending_routes:
+#                 r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
+#                 r_activity = (r.get("activity") or "").strip().upper()
+#                 r_load = (r.get("loading") or "").strip().upper()
+#                 r_offload = (r.get("off_loading") or "").strip().upper()
+#                 r_key = (r_master, r_activity, r_load, r_offload)
+
+#                 if (r_key, c_no) not in completed_combos:
+#                     has_pending = True
+#                     break
+#             if has_pending:
+#                 pending_containers.append(c)
+
+#     return {
+#         "so": {
+#             "customer": so.get("customer") or "",
+#             "company": so.get("company") or "",
+#             "project": so.get("custom_booking_project") or so.get("project") or "",
+#             "customer_po": so.get("custom_order_number_or_cro_number") or so.get("po_no") or "",
+#             "total_trip_km": so.get("custom_total_trip_km") or so.get("total_trip_km") or 0,
+#             "total_diesel_cost": so.get("custom_total_diesel_cost") or so.get("total_diesel_cost") or 0,
+#             "total_trip_amount": so.get("custom_total_trip_amount") or so.get("total_trip_amount") or 0,
+#             "legs": so.get("custom_legs") or so.get("legs") or 0,
+#             "custom_operation_template": so.get("custom_operation_template") or "",
+#             "custom_operation_type": so.get("custom_operation_type") or "",
+#             "custom_remarks": so.get("custom_remarks") or "",
+#             "custom_to_type": so.get("custom_to_type") or "",
+#             "custom_shipping_line": so.get("custom_shipping_line") or "",
+#             "custom_vessel": so.get("custom_vessel") or "",
+#             "custom_voy": so.get("custom_voy") or "",
+#             "custom_pol": so.get("custom_pol") or "",
+#             "custom_plant": so.get("custom_plant") or "",
+#             "custom_vessel_departure_date": so.get("custom_vessel_departure_date") or ""
+#         },
+#         "pending_routes": pending_routes,
+#         "pending_containers": pending_containers,
+#     }
+
+
+import frappe
+from frappe.utils import cint, flt
 
 @frappe.whitelist()
 def get_pending_so_details(sales_order, current_waybill=None):
@@ -707,12 +929,14 @@ def get_pending_so_details(sales_order, current_waybill=None):
         "booking_number": sales_order,
         "docstatus": ["!=", 2],
     }
-    if current_waybill and not current_waybill.startswith("new-project-waybill-"):
+    if current_waybill and not current_waybill.startswith("new-"):
         filters["name"] = ["!=", current_waybill]
 
     existing_pwbs = frappe.get_all("Project Waybill", filters=filters, pluck="name")
 
     completed_combos = set()
+    used_container_numbers = set()
+
     if existing_pwbs:
         routes = frappe.get_all(
             "Route Details",
@@ -729,6 +953,7 @@ def get_pending_so_details(sales_order, current_waybill=None):
         for c in containers:
             c_no = (c.get("container_number") or "").strip().upper()
             if c_no:
+                used_container_numbers.add(c_no)
                 pwb_containers.setdefault(c.parent, set()).add(c_no)
 
         for r in routes:
@@ -745,17 +970,19 @@ def get_pending_so_details(sales_order, current_waybill=None):
             else:
                 completed_combos.add((r_key, None))
 
+    # 1. Parse Sales Order Containers
     raw_containers = so.get("custom_containers") or []
     all_so_containers = []
+    
     for c in raw_containers:
         c_no = (c.get("container_no") or c.get("container_number") or "").strip().upper()
-        if c_no:
-            all_so_containers.append({
-                "container_number": c_no,
-                "container_type": c.get("container_type") or "20DC",
-                "container_weight": c.get("container_weight") or 1000
-            })
+        all_so_containers.append({
+            "container_number": c_no,
+            "container_type": c.get("container_type") or "20DC",
+            "container_weight": cint(c.get("container_weight") or 1000)
+        })
 
+    # 2. Parse Pending Routes
     raw_routes = so.get("custom_route_details") or []
     pending_routes = []
 
@@ -767,34 +994,52 @@ def get_pending_so_details(sales_order, current_waybill=None):
         r_activity = (r.get("activity") or "").strip().upper()
         r_load = (r.get("loading") or "").strip().upper()
         r_offload = (r.get("off_loading") or "").strip().upper()
-
         r_key = (r_master, r_activity, r_load, r_offload)
 
+        assigned = [c for c in all_so_containers if c["container_number"]]
+        unassigned = [c for c in all_so_containers if not c["container_number"]]
+
         if all_so_containers:
-            all_done = all((r_key, c["container_number"]) in completed_combos for c in all_so_containers)
+            # Route is complete only if zero unassigned slots remain AND all assigned containers did this route
+            all_done = (
+                len(unassigned) == 0 and 
+                all((r_key, c["container_number"]) in completed_combos for c in assigned)
+            )
             if not all_done:
                 pending_routes.append(r.as_dict() if hasattr(r, "as_dict") else dict(r))
         else:
             if (r_key, None) not in completed_combos:
                 pending_routes.append(r.as_dict() if hasattr(r, "as_dict") else dict(r))
 
+    # 3. Build Pending Containers (Auto-generate blanks with Type and Weight)
     pending_containers = []
+
     if all_so_containers and pending_routes:
         for c in all_so_containers:
             c_no = c["container_number"]
-            has_pending = False
-            for r in pending_routes:
-                r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
-                r_activity = (r.get("activity") or "").strip().upper()
-                r_load = (r.get("loading") or "").strip().upper()
-                r_offload = (r.get("off_loading") or "").strip().upper()
-                r_key = (r_master, r_activity, r_load, r_offload)
 
-                if (r_key, c_no) not in completed_combos:
-                    has_pending = True
-                    break
-            if has_pending:
-                pending_containers.append(c)
+            # If container number is empty in SO, it is a pending slot
+            if not c_no:
+                pending_containers.append({
+                    "container_number": "",
+                    "container_type": c["container_type"],
+                    "container_weight": c["container_weight"]
+                })
+            else:
+                # If container number is already specified in SO, check if any route still needs it
+                has_pending = False
+                for r in pending_routes:
+                    r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
+                    r_activity = (r.get("activity") or "").strip().upper()
+                    r_load = (r.get("loading") or "").strip().upper()
+                    r_offload = (r.get("off_loading") or "").strip().upper()
+                    r_key = (r_master, r_activity, r_load, r_offload)
+
+                    if (r_key, c_no) not in completed_combos:
+                        has_pending = True
+                        break
+                if has_pending:
+                    pending_containers.append(c)
 
     return {
         "so": {
@@ -820,7 +1065,6 @@ def get_pending_so_details(sales_order, current_waybill=None):
         "pending_routes": pending_routes,
         "pending_containers": pending_containers,
     }
-
 
 @frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
