@@ -122,7 +122,15 @@ frappe.ui.form.on("Sales Order", {
                     waybill.pol  = fresh_doc.custom_pol;
                     waybill.plant  = fresh_doc.custom_plant;
                     waybill.vessel_departure_date = fresh_doc.custom_vessel_departure_date;
-                    waybill.cro_number = fresh_doc.custom_cro_number
+                    waybill.cro_number = fresh_doc.custom_cro_number;
+                    waybill.weight = fresh_doc.custom_weight;
+                    waybill.material = fresh_doc.custom_material;
+                    waybill.shipment_type = fresh_doc.custom_shipment_type;
+                    waybill.trailer_type = fresh_doc.custom_trailer_type;
+                    waybill.truck_qty = fresh_doc.custom_truck_qty;
+                    waybill.delivery_number = fresh_doc.custom_delivery_number;
+                    waybill.shipment_number = fresh_doc.custom_shipment_number
+
 
 
                     // Totals
@@ -171,6 +179,21 @@ frappe.ui.form.on("Sales Order", {
                             child.container_number = c.container_no || c.container_number || "";
                             child.container_type = c.container_type || "20DC";
                             child.container_weight = cint(c.container_weight || 1000);
+                        });
+                    }
+
+                    const raw_material_rows = fresh_doc.custom_material_details || [];
+                    // const material_rows = raw_material_rows.filter(c => !cint(c.is_waybill || c.custom_is_waybill));
+                    console.log(raw_material_rows)
+
+                     waybill.material_details = [];
+                    if (raw_material_rows.length > 0) {
+                        raw_material_rows.forEach(c => {
+                            let child = frappe.model.add_child(waybill, 'Waybill Material Details', 'material_details');
+                            child.material = c.material || "";
+                            child.customer_name = c.customer_name || "";
+                            child.qty = c.qty || "",
+                            child.pallet_qty = c.pallet_qty || ""
                         });
                     }
 
@@ -350,6 +373,15 @@ frappe.ui.form.on("Sales Order", {
     custom_completed_routes(frm) {
         render_route_progress_bar(frm);
     },
+    custom_truck_qty: function(frm) {
+        generate_material_rows(frm);
+    },
+    custom_weight: function(frm) {
+        generate_material_rows(frm);
+    },
+    custom_material: function(frm) {
+        generate_material_rows(frm);
+    }
 });
 
 frappe.ui.form.on("Booking Route Details", {
@@ -454,18 +486,54 @@ frappe.ui.form.on('Booking Container', {
     }
 });
 
+frappe.ui.form.on("Booking Material Details",{
+    custom_material_details_add: function(frm) {
+        update_activity_options(frm);
+
+    },
+    custom_material_details_remove: function(frm) {
+        update_activity_options(frm);
+    }
+})
+
+// function update_activity_options(frm) {
+//     let rows = frm.doc.custom_route_details || [];
+//     let first_selected = rows.find(r => r.activity);
+
+//     let allowed_options = ALL_ACTIVITIES;
+
+//     if (first_selected) {
+//         let is_damage = first_selected.activity.trim().startsWith("Damage");
+//         allowed_options = is_damage ? DAMAGE_ACTIVITIES : STANDARD_ACTIVITIES;
+//     }
+
+//     // Set the options dynamically on the child table field definition
+//     frm.set_df_property("custom_route_details", "options", allowed_options.join("\n"), frm.doc.name, "activity");
+//     frm.refresh_field("custom_route_details");
+// }
+
 function update_activity_options(frm) {
     let rows = frm.doc.custom_route_details || [];
-    let first_selected = rows.find(r => r.activity);
+    let material_rows = frm.doc.custom_material_details || [];
+    let has_materials = material_rows.length > 0;
 
-    let allowed_options = ALL_ACTIVITIES;
+    let allowed_options;
 
-    if (first_selected) {
-        let is_damage = first_selected.activity.trim().startsWith("Damage");
-        allowed_options = is_damage ? DAMAGE_ACTIVITIES : STANDARD_ACTIVITIES;
+    if (has_materials) {
+        // Condition: When custom_material_details is not empty
+        allowed_options = ["", "Inbound", "Outbound"];
+    } else {
+        // Fallback to your existing logic when material table is empty
+        let first_selected = rows.find(r => r.activity);
+        if (first_selected) {
+            let is_damage = first_selected.activity.trim().startsWith("Damage");
+            allowed_options = is_damage ? DAMAGE_ACTIVITIES : STANDARD_ACTIVITIES;
+        } else {
+            allowed_options = ALL_ACTIVITIES;
+        }
     }
 
-    // Set the options dynamically on the child table field definition
+    // Set options on the child table field definition
     frm.set_df_property("custom_route_details", "options", allowed_options.join("\n"), frm.doc.name, "activity");
     frm.refresh_field("custom_route_details");
 }
@@ -1099,7 +1167,14 @@ function setup_cro_search_autocomplete(frm) {
                         'custom_pol': source_doc.custom_pol,
                         'custom_plant': source_doc.custom_plant,
                         'custom_vessel_departure_date': source_doc.custom_vessel_departure_date,
-                        'custom_cro_number': source_doc.custom_cro_number
+                        'custom_cro_number': source_doc.custom_cro_number,
+                        'custom_weight':source_doc.custom_weight,
+                        'custom_material':source_doc.custom_material,
+                        'custom_shipment_type':source_doc.custom_shipment_type,
+                        'custom_trailer_type':source_doc.custom_trailer_type,
+                        'custom_truck_qty':source_doc.custom_truck_qty,
+                        'custom_delivery_number':source_doc.custom_delivery_number,
+                        'custom_shipment_number':source_doc.custom_shipment_number
                     });
 
                     if (source_doc.custom_route_details && source_doc.custom_route_details.length > 0) {
@@ -1149,6 +1224,18 @@ function setup_cro_search_autocomplete(frm) {
                             row.container_type = c.container_type;
                             row.container_number = container_val;
                             row.container_no = container_val;
+                        });
+                        frm.refresh_field("custom_containers");
+                    }
+
+                    if (source_doc.custom_material_details && source_doc.custom_material_details.length > 0) {
+                        frm.clear_table("custom_material_details");
+                        source_doc.custom_material_details.forEach(c => {
+                            let row = frm.add_child("custom_material_details");
+                            row.material = c.material;
+                            row.customer_name = c.customer_name;
+                            row.qty = c.qty;
+                            row.pallet_qty = c.pallet_qty;
                         });
                         frm.refresh_field("custom_containers");
                     }
@@ -1401,4 +1488,29 @@ function lock_submitted_child_rows(frm, table_fieldname) {
     };
 
     enforce_lock();
+}
+
+function generate_material_rows(frm) {
+    const truck_qty = flt(frm.doc.custom_truck_qty);
+    const total_weight = flt(frm.doc.custom_weight);
+    const material = frm.doc.custom_material;
+
+    // Run only when valid positive truck qty is provided
+    if (truck_qty <= 0) return;
+
+    // Clear existing rows to avoid duplicate appending
+    frm.clear_table('custom_material_details');
+
+    const split_weight = total_weight ? (total_weight / truck_qty) : 0;
+
+    for (let i = 0; i < truck_qty; i++) {
+        let row = frm.add_child('custom_material_details');
+        row.material = material;
+        row.qty = flt(split_weight, 2); // rounded to 2 decimal places
+        if (frm.doc.customer) {
+            row.customer_name = frm.doc.customer_name || frm.doc.customer;
+        }
+    }
+
+    frm.refresh_field('custom_material_details');
 }

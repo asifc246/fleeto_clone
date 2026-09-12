@@ -789,6 +789,9 @@ class ProjectWaybill(Document):
             self.db_set("invoicing_status", "Non-chargeable")
 
 
+# import frappe
+# from frappe.utils import cint, flt
+
 # @frappe.whitelist()
 # def get_pending_so_details(sales_order, current_waybill=None):
 #     if not sales_order:
@@ -800,12 +803,14 @@ class ProjectWaybill(Document):
 #         "booking_number": sales_order,
 #         "docstatus": ["!=", 2],
 #     }
-#     if current_waybill and not current_waybill.startswith("new-project-waybill-"):
+#     if current_waybill and not current_waybill.startswith("new-"):
 #         filters["name"] = ["!=", current_waybill]
 
 #     existing_pwbs = frappe.get_all("Project Waybill", filters=filters, pluck="name")
 
 #     completed_combos = set()
+#     used_container_numbers = set()
+
 #     if existing_pwbs:
 #         routes = frappe.get_all(
 #             "Route Details",
@@ -822,6 +827,7 @@ class ProjectWaybill(Document):
 #         for c in containers:
 #             c_no = (c.get("container_number") or "").strip().upper()
 #             if c_no:
+#                 used_container_numbers.add(c_no)
 #                 pwb_containers.setdefault(c.parent, set()).add(c_no)
 
 #         for r in routes:
@@ -838,17 +844,19 @@ class ProjectWaybill(Document):
 #             else:
 #                 completed_combos.add((r_key, None))
 
+#     # 1. Parse Sales Order Containers
 #     raw_containers = so.get("custom_containers") or []
 #     all_so_containers = []
+    
 #     for c in raw_containers:
 #         c_no = (c.get("container_no") or c.get("container_number") or "").strip().upper()
-#         if c_no:
-#             all_so_containers.append({
-#                 "container_number": c_no,
-#                 "container_type": c.get("container_type") or "20DC",
-#                 "container_weight": c.get("container_weight") or 1000
-#             })
+#         all_so_containers.append({
+#             "container_number": c_no,
+#             "container_type": c.get("container_type") or "20DC",
+#             "container_weight": cint(c.get("container_weight") or 1000)
+#         })
 
+#     # 2. Parse Pending Routes
 #     raw_routes = so.get("custom_route_details") or []
 #     pending_routes = []
 
@@ -860,34 +868,52 @@ class ProjectWaybill(Document):
 #         r_activity = (r.get("activity") or "").strip().upper()
 #         r_load = (r.get("loading") or "").strip().upper()
 #         r_offload = (r.get("off_loading") or "").strip().upper()
-
 #         r_key = (r_master, r_activity, r_load, r_offload)
 
+#         assigned = [c for c in all_so_containers if c["container_number"]]
+#         unassigned = [c for c in all_so_containers if not c["container_number"]]
+
 #         if all_so_containers:
-#             all_done = all((r_key, c["container_number"]) in completed_combos for c in all_so_containers)
+#             # Route is complete only if zero unassigned slots remain AND all assigned containers did this route
+#             all_done = (
+#                 len(unassigned) == 0 and 
+#                 all((r_key, c["container_number"]) in completed_combos for c in assigned)
+#             )
 #             if not all_done:
 #                 pending_routes.append(r.as_dict() if hasattr(r, "as_dict") else dict(r))
 #         else:
 #             if (r_key, None) not in completed_combos:
 #                 pending_routes.append(r.as_dict() if hasattr(r, "as_dict") else dict(r))
 
+#     # 3. Build Pending Containers (Auto-generate blanks with Type and Weight)
 #     pending_containers = []
+
 #     if all_so_containers and pending_routes:
 #         for c in all_so_containers:
 #             c_no = c["container_number"]
-#             has_pending = False
-#             for r in pending_routes:
-#                 r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
-#                 r_activity = (r.get("activity") or "").strip().upper()
-#                 r_load = (r.get("loading") or "").strip().upper()
-#                 r_offload = (r.get("off_loading") or "").strip().upper()
-#                 r_key = (r_master, r_activity, r_load, r_offload)
 
-#                 if (r_key, c_no) not in completed_combos:
-#                     has_pending = True
-#                     break
-#             if has_pending:
-#                 pending_containers.append(c)
+#             # If container number is empty in SO, it is a pending slot
+#             if not c_no:
+#                 pending_containers.append({
+#                     "container_number": "",
+#                     "container_type": c["container_type"],
+#                     "container_weight": c["container_weight"]
+#                 })
+#             else:
+#                 # If container number is already specified in SO, check if any route still needs it
+#                 has_pending = False
+#                 for r in pending_routes:
+#                     r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
+#                     r_activity = (r.get("activity") or "").strip().upper()
+#                     r_load = (r.get("loading") or "").strip().upper()
+#                     r_offload = (r.get("off_loading") or "").strip().upper()
+#                     r_key = (r_master, r_activity, r_load, r_offload)
+
+#                     if (r_key, c_no) not in completed_combos:
+#                         has_pending = True
+#                         break
+#                 if has_pending:
+#                     pending_containers.append(c)
 
 #     return {
 #         "so": {
@@ -914,7 +940,6 @@ class ProjectWaybill(Document):
 #         "pending_containers": pending_containers,
 #     }
 
-
 import frappe
 from frappe.utils import cint, flt
 
@@ -936,6 +961,8 @@ def get_pending_so_details(sales_order, current_waybill=None):
 
     completed_combos = set()
     used_container_numbers = set()
+    # Stores: {(r_key, (material, customer_name)): {"qty": 0.0, "pallet_qty": 0.0}}
+    route_material_dispatched = {}
 
     if existing_pwbs:
         routes = frappe.get_all(
@@ -948,6 +975,11 @@ def get_pending_so_details(sales_order, current_waybill=None):
             filters={"parent": ["in", existing_pwbs], "parenttype": "Project Waybill"},
             fields=["parent", "container_number"]
         )
+        materials = frappe.get_all(
+            "Waybill Material Details",
+            filters={"parent": ["in", existing_pwbs], "parenttype": "Project Waybill"},
+            fields=["parent", "material", "customer_name", "qty", "pallet_qty"]
+        )
 
         pwb_containers = {}
         for c in containers:
@@ -955,6 +987,17 @@ def get_pending_so_details(sales_order, current_waybill=None):
             if c_no:
                 used_container_numbers.add(c_no)
                 pwb_containers.setdefault(c.parent, set()).add(c_no)
+
+        pwb_materials = {}
+        for m in materials:
+            mat = (m.get("material") or "").strip().upper()
+            cust = (m.get("customer_name") or "").strip().upper()
+            mat_key = (mat, cust)
+            pwb_materials.setdefault(m.parent, []).append({
+                "key": mat_key,
+                "qty": flt(m.get("qty")),
+                "pallet_qty": flt(m.get("pallet_qty"))
+            })
 
         for r in routes:
             r_key = (
@@ -970,10 +1013,17 @@ def get_pending_so_details(sales_order, current_waybill=None):
             else:
                 completed_combos.add((r_key, None))
 
+            m_list = pwb_materials.get(r.parent, [])
+            for m_item in m_list:
+                combo_key = (r_key, m_item["key"])
+                if combo_key not in route_material_dispatched:
+                    route_material_dispatched[combo_key] = {"qty": 0.0, "pallet_qty": 0.0}
+                route_material_dispatched[combo_key]["qty"] += m_item["qty"]
+                route_material_dispatched[combo_key]["pallet_qty"] += m_item["pallet_qty"]
+
     # 1. Parse Sales Order Containers
     raw_containers = so.get("custom_containers") or []
     all_so_containers = []
-    
     for c in raw_containers:
         c_no = (c.get("container_no") or c.get("container_number") or "").strip().upper()
         all_so_containers.append({
@@ -982,7 +1032,21 @@ def get_pending_so_details(sales_order, current_waybill=None):
             "container_weight": cint(c.get("container_weight") or 1000)
         })
 
-    # 2. Parse Pending Routes
+    # 2. Parse Sales Order Materials
+    raw_materials = so.get("custom_material_details") or []
+    all_so_materials = []
+    for m in raw_materials:
+        mat = (m.get("material") or "").strip().upper()
+        cust = (m.get("customer_name") or "").strip().upper()
+        all_so_materials.append({
+            "key": (mat, cust),
+            "material": m.get("material") or "",
+            "customer_name": m.get("customer_name") or "",
+            "qty": flt(m.get("qty")),
+            "pallet_qty": flt(m.get("pallet_qty"))
+        })
+
+    # 3. Parse Pending Routes
     raw_routes = so.get("custom_route_details") or []
     pending_routes = []
 
@@ -996,29 +1060,37 @@ def get_pending_so_details(sales_order, current_waybill=None):
         r_offload = (r.get("off_loading") or "").strip().upper()
         r_key = (r_master, r_activity, r_load, r_offload)
 
+        # Check Container Completion
         assigned = [c for c in all_so_containers if c["container_number"]]
         unassigned = [c for c in all_so_containers if not c["container_number"]]
 
+        containers_done = True
         if all_so_containers:
-            # Route is complete only if zero unassigned slots remain AND all assigned containers did this route
-            all_done = (
+            containers_done = (
                 len(unassigned) == 0 and 
                 all((r_key, c["container_number"]) in completed_combos for c in assigned)
             )
-            if not all_done:
-                pending_routes.append(r.as_dict() if hasattr(r, "as_dict") else dict(r))
         else:
-            if (r_key, None) not in completed_combos:
-                pending_routes.append(r.as_dict() if hasattr(r, "as_dict") else dict(r))
+            if not all_so_materials:
+                containers_done = (r_key, None) in completed_combos
 
-    # 3. Build Pending Containers (Auto-generate blanks with Type and Weight)
+        # Check Material Completion
+        materials_done = True
+        if all_so_materials:
+            for m in all_so_materials:
+                dispatched = route_material_dispatched.get((r_key, m["key"]), {"qty": 0.0, "pallet_qty": 0.0})
+                if dispatched["qty"] < m["qty"] or dispatched["pallet_qty"] < m["pallet_qty"]:
+                    materials_done = False
+                    break
+
+        if not (containers_done and materials_done):
+            pending_routes.append(r.as_dict() if hasattr(r, "as_dict") else dict(r))
+
+    # 4. Build Pending Containers
     pending_containers = []
-
     if all_so_containers and pending_routes:
         for c in all_so_containers:
             c_no = c["container_number"]
-
-            # If container number is empty in SO, it is a pending slot
             if not c_no:
                 pending_containers.append({
                     "container_number": "",
@@ -1026,7 +1098,6 @@ def get_pending_so_details(sales_order, current_waybill=None):
                     "container_weight": c["container_weight"]
                 })
             else:
-                # If container number is already specified in SO, check if any route still needs it
                 has_pending = False
                 for r in pending_routes:
                     r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
@@ -1040,6 +1111,37 @@ def get_pending_so_details(sales_order, current_waybill=None):
                         break
                 if has_pending:
                     pending_containers.append(c)
+
+    # 5. Build Pending Materials (Returns remaining balance qty and pallet_qty)
+    pending_materials = []
+    if all_so_materials and pending_routes:
+        for m in all_so_materials:
+            max_balance_qty = 0.0
+            max_balance_pallet_qty = 0.0
+
+            for r in pending_routes:
+                r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
+                r_activity = (r.get("activity") or "").strip().upper()
+                r_load = (r.get("loading") or "").strip().upper()
+                r_offload = (r.get("off_loading") or "").strip().upper()
+                r_key = (r_master, r_activity, r_load, r_offload)
+
+                disp = route_material_dispatched.get((r_key, m["key"]), {"qty": 0.0, "pallet_qty": 0.0})
+                rem_qty = max(0.0, m["qty"] - disp["qty"])
+                rem_pallet = max(0.0, m["pallet_qty"] - disp["pallet_qty"])
+
+                if rem_qty > max_balance_qty:
+                    max_balance_qty = rem_qty
+                if rem_pallet > max_balance_pallet_qty:
+                    max_balance_pallet_qty = rem_pallet
+
+            if max_balance_qty > 0 or max_balance_pallet_qty > 0:
+                pending_materials.append({
+                    "material": m["material"],
+                    "customer_name": m["customer_name"],
+                    "qty": max_balance_qty,
+                    "pallet_qty": max_balance_pallet_qty
+                })
 
     return {
         "so": {
@@ -1064,6 +1166,7 @@ def get_pending_so_details(sales_order, current_waybill=None):
         },
         "pending_routes": pending_routes,
         "pending_containers": pending_containers,
+        "pending_materials": pending_materials,
     }
 
 @frappe.whitelist()
