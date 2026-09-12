@@ -34,6 +34,13 @@ const ALL_ACTIVITIES = [
     "Live Loading"
 ];
 
+const DAMAGE_ACTIVITY_DESCRIPTIONS = {
+    "Damage Collection": "Pickup of damaged inventory or parts from client site.",
+    "Damage Delivery": "Delivery of damaged items to scrap yard, disposal, or warehouse.",
+    "Damage Return": "Returning rejected or damaged materials back to the vendor.",
+    "Damage Repair": "Transporting items to a service center or workshop for repairs."
+};
+
 	
 	frappe.ui.form.on("Project Waybill", {
 		onload(frm) {
@@ -91,6 +98,7 @@ const ALL_ACTIVITIES = [
 			frm.toggle_display("truck_driver_assign", frm.doc.docstatus === 1);
 			render_trip_expenses_html(frm);
 			update_activity_options(frm);
+			setup_activity_tooltips(frm);
 
 			frm.flags = frm.flags || {};
 			frm.flags.route_validation_done = false;
@@ -400,6 +408,15 @@ const ALL_ACTIVITIES = [
 		},
 		activity(frm,cdt,cn){
 			update_activity_options(frm);
+
+			let row = locals[cdt][cdn]; // Declare row here
+			if (!row) return;
+
+			const grid_row = frm.fields_dict.route_details?.grid?.get_row(cdn);
+			if (grid_row) {
+				const desc = DAMAGE_ACTIVITY_DESCRIPTIONS[row.activity] || "";
+				$(grid_row.row).find('[data-fieldname="activity"]').attr("title", desc);
+			}
 		},
 		route_details_remove: function(frm) {
         // Recalculate options if rows are deleted
@@ -449,6 +466,38 @@ function update_activity_options(frm) {
     // Set the options dynamically on the child table field definition
     frm.set_df_property("route_details", "options", allowed_options.join("\n"), frm.doc.name, "activity");
     frm.refresh_field("route_details");
+}
+
+function setup_activity_tooltips(frm) {
+    const table_field = "route_details"; // Adjust if your child table fieldname differs
+    const $grid = frm.fields_dict[table_field]?.$wrapper;
+    if (!$grid) return;
+
+    // 1. Tooltip inside the dropdown list on hover/focus
+    $grid.off("mouseenter focus", 'select[data-fieldname="activity"]').on(
+        "mouseenter focus",
+        'select[data-fieldname="activity"]',
+        function () {
+            $(this).find("option").each(function () {
+                const val = $(this).val();
+                if (val && DAMAGE_ACTIVITY_DESCRIPTIONS[val]) {
+                    $(this).attr("title", DAMAGE_ACTIVITY_DESCRIPTIONS[val]);
+                }
+            });
+        }
+    );
+
+    // 2. Tooltip on the table cell after an option is selected
+    $grid.off("mouseenter", 'div[data-fieldname="activity"]').on(
+        "mouseenter",
+        'div[data-fieldname="activity"]',
+        function () {
+            const current_text = $(this).text().trim();
+            if (current_text && DAMAGE_ACTIVITY_DESCRIPTIONS[current_text]) {
+                $(this).attr("title", DAMAGE_ACTIVITY_DESCRIPTIONS[current_text]);
+            }
+        }
+    );
 }
 
 	// Updates field in local doc directly and refreshes the UI without triggering the form dirty tracker
@@ -1852,106 +1901,167 @@ function update_activity_options(frm) {
 		return completed_pairs;
 	}
 
-	function apply_records_to_form(frm, kept_routes, kept_containers) {
-		frm.clear_table('route_details');
-		let total_km = 0, total_diesel = 0, total_trip = 0;
+function get_form_grid_records(frm, table_fieldname, default_records = null) {
+    let grid = frm.fields_dict[table_fieldname]?.grid;
+    let base_records = Array.isArray(default_records) && default_records.length 
+        ? default_records 
+        : (frm.doc[table_fieldname] || []);
 
-		kept_routes.forEach(r => {
-			let row = frm.add_child('route_details');
-			row.route_master = r.route_master || r.project_route || '';
-			row.route_name = r.route_name || '';
-			row.activity = r.activity || '';
-			row.loading = r.loading || '';
-			row.off_loading = r.off_loading || '';
-			row.route_type = r.route_type || '';
-			row.required_time = flt(r.required_time);
-			row.km = flt(r.km);
-			row.fuel_average = flt(r.fuel_average);
-			row.diesel_liters = flt(r.diesel_liters);
-			row.diesel_price = flt(r.diesel_price);
-			row.diesel_amount = flt(r.diesel_amount);
-			row.trip_amount = flt(r.trip_amount);
-			row.shipment_number = r.shipment_number || '';
-			row.container_number = r.container_number || '';
+    if (!grid) {
+        return JSON.parse(JSON.stringify(base_records));
+    }
 
-			total_km += flt(r.km);
-			total_diesel += flt(r.diesel_amount);
-			total_trip += flt(r.trip_amount);
-		});
-		frm.refresh_field('route_details');
+    // 1. Frappe standard selected row IDs
+    let selected_names = [];
+    if (typeof grid.get_selected === 'function') {
+        selected_names = grid.get_selected() || [];
+    }
 
-		if (kept_routes.length > 0) {
-			frm.set_value('loading_location', kept_routes[0].loading || '');
-			frm.set_value('delivery_location', kept_routes[kept_routes.length - 1].off_loading || '');
-		}
-		frm.set_value('total_trip_km', cint(total_km));
-		frm.set_value('total_diesel_cost', flt(total_diesel, 2));
-		frm.set_value('total_trip_amount', flt(total_trip, 2));
-		frm.set_value('legs', kept_routes.length);
+    // 2. Frappe grid selected children helper
+    if (!selected_names.length && typeof grid.get_selected_children === 'function') {
+        let children = grid.get_selected_children() || [];
+        selected_names = children.map(c => c.name).filter(Boolean);
+    }
 
-		frm.clear_table('containers');
-		kept_containers.forEach(c => {
-			let row = frm.add_child('containers');
-			row.container_number = c.container_number || c.container_no || '';
-			row.container_type = c.container_type || '';
-			row.container_weight = flt(c.container_weight || 0);
-			row.shipment_number = c.shipment_number || '';
-		});
-		frm.refresh_field('containers');
-		frm.set_value('container_qty', kept_containers.length);
-	}
+    // 3. Fallback: Query DOM directly for checked checkboxes inside this grid
+    if (!selected_names.length && grid.wrapper) {
+        grid.wrapper.find('.grid-row-check:checked, input[data-fieldname="select_row"]:checked').each(function() {
+            let row_doc_name = $(this).closest('.grid-row').data('name');
+            if (row_doc_name) {
+                selected_names.push(String(row_doc_name));
+            }
+        });
+    }
 
-	async function handle_route_and_container_filtering(frm, routes = [], containers = []) {
-		routes = JSON.parse(JSON.stringify(Array.isArray(routes) ? routes : (frm.doc.route_details || [])));
-		containers = JSON.parse(JSON.stringify(Array.isArray(containers) ? containers : (frm.doc.containers || [])));
+    // If checkboxes are selected on the form grid, isolate those specific rows
+    if (selected_names.length > 0) {
+        let selected_set = new Set(selected_names.map(String));
+        let matched = base_records.filter(r => selected_set.has(String(r.name)));
+        if (matched.length > 0) {
+            return JSON.parse(JSON.stringify(matched));
+        }
+    }
 
-		let completed_pairs = await get_completed_pairs_for_booking(frm.doc.booking_number, frm.doc.name);
+    return JSON.parse(JSON.stringify(base_records));
+}
 
-		function is_pair_billed(r, c) {
-			return completed_pairs.has(`${get_route_key(r)}||${get_container_key(c)}`);
-		}
+function apply_records_to_form(frm, kept_routes, kept_containers) {
+    frm.clear_table('route_details');
+    let total_km = 0, total_diesel = 0, total_trip = 0;
 
-		if (routes.length === 1 && containers.length > 1) {
-			let single_route = routes[0];
-			let remaining_containers = containers.filter(c => !is_pair_billed(single_route, c));
+    kept_routes.forEach(r => {
+        let row = frm.add_child('route_details');
+        row.route_master = r.route_master || r.project_route || '';
+        row.route_name = r.route_name || '';
+        row.activity = r.activity || '';
+        row.loading = r.loading || '';
+        row.off_loading = r.off_loading || '';
+        row.route_type = r.route_type || '';
+        row.required_time = flt(r.required_time);
+        row.km = flt(r.km);
+        row.fuel_average = flt(r.fuel_average);
+        row.diesel_liters = flt(r.diesel_liters);
+        row.diesel_price = flt(r.diesel_price);
+        row.diesel_amount = flt(r.diesel_amount);
+        row.trip_amount = flt(r.trip_amount);
+        row.shipment_number = r.shipment_number || '';
+        row.container_number = r.container_number || '';
 
-			if (!remaining_containers.length) {
-				frappe.msgprint({
-					title: __("Cannot Save"),
-					message: __('All containers have already been waybilled for this route.'),
-					indicator: 'red',
-				});
-				return 'blocked';
-			}
+        total_km += flt(r.km);
+        total_diesel += flt(r.diesel_amount);
+        total_trip += flt(r.trip_amount);
+    });
 
-			containers = remaining_containers;
-		}
+    if (kept_routes.length > 0) {
+        frm.set_value('loading_location', kept_routes[0].loading || '');
+        frm.set_value('delivery_location', kept_routes[kept_routes.length - 1].off_loading || '');
+    }
+    frm.set_value('total_trip_km', cint(total_km));
+    frm.set_value('total_diesel_cost', flt(total_diesel, 2));
+    frm.set_value('total_trip_amount', flt(total_trip, 2));
+    frm.set_value('legs', kept_routes.length);
 
-		if (containers.length === 1 && routes.length > 1) {
-			let single_container = containers[0];
-			let remaining_routes = routes.filter(r => !is_pair_billed(r, single_container));
+    frm.clear_table('containers');
+    kept_containers.forEach(c => {
+        let row = frm.add_child('containers');
+        row.container_number = c.container_number || c.container_no || '';
+        row.container_type = c.container_type || '';
+        row.container_weight = flt(c.container_weight || 0);
+        row.shipment_number = c.shipment_number || '';
+    });
 
-			if (!remaining_routes.length) {
-				frappe.msgprint({
-					title: __("Cannot Save"),
-					message: __('All routes have already been waybilled for this container.'),
-					indicator: 'red',
-				});
-				return 'blocked';
-			}
+    // Clear stale checkbox states in the form UI grids
+    ['route_details', 'containers'].forEach(field => {
+        let grid = frm.fields_dict[field]?.grid;
+        if (grid && typeof grid.clear_all_rows_selection === 'function') {
+            grid.clear_all_rows_selection();
+        }
+    });
 
-			routes = remaining_routes;
-		}
+    frm.refresh_field('route_details');
+    frm.refresh_field('containers');
+    frm.set_value('container_qty', kept_containers.length);
+    frm.dirty();
+}
 
-		if (routes.length <= 1 && containers.length <= 1) {
-			apply_records_to_form(frm, routes, containers);
-			return 'applied';
-		}
+async function handle_route_and_container_filtering(frm, routes = null, containers = null) {
+    // Inspect UI grid selection first, falling back to passed args or entire table
+    routes = get_form_grid_records(frm, 'route_details', routes);
+    containers = get_form_grid_records(frm, 'containers', containers);
 
-		return show_multi_route_and_container_selection_dialog(frm, routes, containers, completed_pairs);
-	}
+    if (!routes.length && !containers.length) {
+        frappe.msgprint(__('No routes or containers available on the form.'));
+        return 'blocked';
+    }
 
-	function show_multi_route_and_container_selection_dialog(frm, routes, containers, completed_pairs) {
+    let completed_pairs = await get_completed_pairs_for_booking(frm.doc.booking_number, frm.doc.name);
+
+    function is_pair_billed(r, c) {
+        let c_key = c ? get_container_key(c) : "__NO_CONTAINER__";
+        return completed_pairs.has(`${get_route_key(r)}||${c_key}`);
+    }
+
+    if (routes.length === 1 && containers.length > 1) {
+        let single_route = routes[0];
+        let remaining_containers = containers.filter(c => !is_pair_billed(single_route, c));
+
+        if (!remaining_containers.length) {
+            frappe.msgprint({
+                title: __("Cannot Save"),
+                message: __('All containers have already been waybilled for this route.'),
+                indicator: 'red',
+            });
+            return 'blocked';
+        }
+
+        containers = remaining_containers;
+    }
+
+    if (containers.length === 1 && routes.length > 1) {
+        let single_container = containers[0];
+        let remaining_routes = routes.filter(r => !is_pair_billed(r, single_container));
+
+        if (!remaining_routes.length) {
+            frappe.msgprint({
+                title: __("Cannot Save"),
+                message: __('All routes have already been waybilled for this container.'),
+                indicator: 'red',
+            });
+            return 'blocked';
+        }
+
+        routes = remaining_routes;
+    }
+
+    if (routes.length <= 1 && containers.length <= 1) {
+        apply_records_to_form(frm, routes, containers);
+        return 'applied';
+    }
+
+    return show_multi_route_and_container_selection_dialog(frm, routes, containers, completed_pairs);
+}
+
+function show_multi_route_and_container_selection_dialog(frm, routes, containers, completed_pairs) {
     return new Promise((resolve) => {
         function is_pair_billed(r, c) {
             let c_key = c ? get_container_key(c) : "__NO_CONTAINER__";
@@ -2103,7 +2213,6 @@ function update_activity_options(frm) {
                     return;
                 }
 
-                // Collect container input values and validate whitespace
                 let validation_error = null;
                 d.$wrapper.find('.container-table-row').each(function() {
                     let $row = $(this);
@@ -2122,7 +2231,6 @@ function update_activity_options(frm) {
                         }
                     }
 
-                    // Sync updated value back to in-memory container list
                     let matched_c = containers.find((c, idx) => String(c.name || idx) === c_id);
                     if (matched_c) {
                         matched_c.container_number = input_val;
@@ -2161,7 +2269,7 @@ function update_activity_options(frm) {
                     seen_selected.add(r_key);
                 }
 
-                // 2. Check against already processed waybills
+                // 2. Validate against previously completed waybills
                 let selected_c_nos = kept_containers
                     .map(c => get_container_key(c))
                     .filter(Boolean);
@@ -2229,19 +2337,18 @@ function update_activity_options(frm) {
             d.$wrapper.find('#container_count_label').text(d.$wrapper.find('.container-table-row:visible').length);
         }
 
-        // Live whitespace removal on typing/pasting
+        // Real-time space removal on container number input
         d.$wrapper.on('input', '.container-no-input', function() {
             let val = $(this).val();
             if (/\s/.test(val)) {
                 $(this).val(val.replace(/\s+/g, ''));
             }
-            // Update row data-search for search filtering
             let $row = $(this).closest('.container-table-row');
             let c_type = $row.find('td:nth-child(4)').text().trim();
             $row.attr('data-search', `${$(this).val()} ${c_type}`.toLowerCase());
         });
 
-        // Live Search: Route
+        // Search: Routes
         d.$wrapper.on('input', '#route_search_box', function() {
             let q = ($(this).val() || '').toLowerCase().trim();
             d.$wrapper.find('.route-table-row').each(function() {
@@ -2251,7 +2358,7 @@ function update_activity_options(frm) {
             refresh_row_indices();
         });
 
-        // Live Search: Container
+        // Search: Containers
         d.$wrapper.on('input', '#container_search_box', function() {
             let q = ($(this).val() || '').toLowerCase().trim();
             d.$wrapper.find('.container-table-row').each(function() {
@@ -2261,7 +2368,7 @@ function update_activity_options(frm) {
             refresh_row_indices();
         });
 
-        // Select All only checks currently visible rows
+        // Select All checks visible rows
         d.$wrapper.on('change', '#select_all_routes', function() {
             d.$wrapper.find('.route-table-row:visible .route-select-chk').prop('checked', $(this).is(':checked'));
         });
@@ -2339,7 +2446,6 @@ function update_activity_options(frm) {
         d.show();
     });
 }
-
 	function update_container_qty(frm) {
 		const count = (frm.doc.containers || []).length;
 		silent_set_value(frm, "container_qty", count);

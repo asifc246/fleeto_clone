@@ -18,6 +18,13 @@ const STANDARD_ACTIVITIES = [
     "Live Loading"
 ];
 
+const DAMAGE_ACTIVITY_DESCRIPTIONS = {
+    "Damage Collection": "Pickup of damaged inventory or parts from client site.",
+    "Damage Delivery": "Delivery of damaged items to scrap yard, disposal, or warehouse.",
+    "Damage Return": "Returning rejected or damaged materials back to the vendor.",
+    "Damage Repair": "Transporting items to a service center or workshop for repairs."
+};
+
 const ALL_ACTIVITIES = [
     "",
     "Empty Collection",
@@ -56,6 +63,7 @@ frappe.ui.form.on("Sales Order", {
         render_custom_trip_expenses_html(frm);
         render_activity_details(frm);
         update_activity_options(frm);
+        setup_activity_tooltips(frm);
 
         frm.fields_dict['custom_containers'].grid.wrapper.on(
             'keydown',
@@ -404,6 +412,15 @@ frappe.ui.form.on("Booking Route Details", {
 
         update_activity_options(frm);
         render_activity_details(frm);
+
+        let row = locals[cdt][cdn]; // Declare row here
+        if (!row) return;
+
+        const grid_row = frm.fields_dict.custom_route_details?.grid?.get_row(cdn);
+        if (grid_row) {
+            const desc = DAMAGE_ACTIVITY_DESCRIPTIONS[row.activity] || "";
+            $(grid_row.row).find('[data-fieldname="activity"]').attr("title", desc);
+        }
     },
 
     km(frm, cdt, cdn) {
@@ -451,6 +468,38 @@ function update_activity_options(frm) {
     // Set the options dynamically on the child table field definition
     frm.set_df_property("custom_route_details", "options", allowed_options.join("\n"), frm.doc.name, "activity");
     frm.refresh_field("custom_route_details");
+}
+
+function setup_activity_tooltips(frm) {
+    const table_field = "custom_route_details"; // Adjust if your child table fieldname differs
+    const $grid = frm.fields_dict[table_field]?.$wrapper;
+    if (!$grid) return;
+
+    // 1. Tooltip inside the dropdown list on hover/focus
+    $grid.off("mouseenter focus", 'select[data-fieldname="activity"]').on(
+        "mouseenter focus",
+        'select[data-fieldname="activity"]',
+        function () {
+            $(this).find("option").each(function () {
+                const val = $(this).val();
+                if (val && DAMAGE_ACTIVITY_DESCRIPTIONS[val]) {
+                    $(this).attr("title", DAMAGE_ACTIVITY_DESCRIPTIONS[val]);
+                }
+            });
+        }
+    );
+
+    // 2. Tooltip on the table cell after an option is selected
+    $grid.off("mouseenter", 'div[data-fieldname="activity"]').on(
+        "mouseenter",
+        'div[data-fieldname="activity"]',
+        function () {
+            const current_text = $(this).text().trim();
+            if (current_text && DAMAGE_ACTIVITY_DESCRIPTIONS[current_text]) {
+                $(this).attr("title", DAMAGE_ACTIVITY_DESCRIPTIONS[current_text]);
+            }
+        }
+    );
 }
 
 function apply_booking_rates_to_row(frm, cdt, cdn, rates) {
@@ -854,19 +903,19 @@ async function render_waybill_activity_progress(frm) {
     }
 }
 
-frappe.ui.form.on('Sales Order', {
-    refresh(frm) {
-        setup_cro_search_autocomplete(frm);
-    },
+// frappe.ui.form.on('Sales Order', {
+//     refresh(frm) {
+//         setup_cro_search_autocomplete(frm);
+//     },
 
-    custom_container_qty(frm) {
-        populate_containers(frm);
-    },
+//     custom_container_qty(frm) {
+//         populate_containers(frm);
+//     },
 
-    custom_container_type(frm) {
-        populate_containers(frm);
-    }
-});
+//     custom_container_type(frm) {
+//         populate_containers(frm);
+//     }
+// });
 
 function setup_cro_search_autocomplete(frm) {
     if (frm.doc.docstatus !== 0) return;
@@ -1122,31 +1171,33 @@ function setup_cro_search_autocomplete(frm) {
     });
 }
 
-// 2. Dynamic Container Table Handler
 function populate_containers(frm) {
     if (frm.__is_populating_from_cro) return;
 
-    const type = frm.doc.custom_container_type;
+    const type = frm.doc.custom_container_type || '';
     const qty = cint(frm.doc.custom_container_qty);
-    const current_rows = frm.doc.custom_containers || [];
+    const table_field = "custom_containers";
+    let rows = frm.doc[table_field] || [];
 
-    if (qty > current_rows.length) {
-        for (let i = current_rows.length; i < qty; i++) {
-            let row = frm.add_child("custom_containers");
-            row.container_type = type || '';
-        }
-    } else if (qty < current_rows.length) {
-        frm.doc.custom_containers = current_rows.slice(0, qty);
+    // 1. Shrink: Remove excess rows using Frappe's clear/splice methods
+    while (rows.length > qty) {
+        let last_row = rows[rows.length - 1];
+        frappe.model.clear_doc(last_row.doctype, last_row.name);
+        rows.pop();
     }
 
-    // Assign container_type to existing rows that lack one
-    (frm.doc.custom_containers || []).forEach(row => {
-        if (!row.container_type && type) {
-            row.container_type = type;
-        }
+    // 2. Expand: Add missing rows
+    while (rows.length < qty) {
+        let row = frm.add_child(table_field);
+        row.container_type = type;
+    }
+
+    // 3. Sync type across all rows when container_type changes
+    (frm.doc[table_field] || []).forEach(row => {
+        frappe.model.set_value(row.doctype, row.name, "container_type", type);
     });
 
-    frm.refresh_field("custom_containers");
+    frm.refresh_field(table_field);
 }
 
 function apply_project_field_visibility(frm) {

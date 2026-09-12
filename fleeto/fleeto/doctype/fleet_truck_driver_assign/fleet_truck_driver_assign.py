@@ -20,6 +20,7 @@ class FleetTruckDriverAssign(Document):
 	def validate(self):
 		self._sync_from_project()
 		self._validate_based_on_fields()
+		self.set_driver_from_name()
 		self._validate_driver_list()
 		sync_primary_driver_fields(self)
 		self._validate_active_assignment_constraints()
@@ -120,6 +121,33 @@ class FleetTruckDriverAssign(Document):
 		if added_drivers or removed_drivers or previous.driver != self.driver:
 			sync_assignment_fleet_locked(self)
 			sync_project_assigned_trucks(self)
+
+	def set_driver_from_name(self):
+		for row in self.get("driver_list", []):
+			if row.get("driver_name") and not row.get("driver"):
+				name_to_search = row.driver_name.strip()
+
+				# 1. Search Driver standard field 'full_name'
+				driver_id = frappe.db.get_value(
+					"Driver",
+					{"full_name": name_to_search},
+					"name"
+				)
+
+				# 2. Fallback check for custom 'driver_name' field
+				if not driver_id and frappe.db.has_column("Driver", "driver_name"):
+					driver_id = frappe.db.get_value(
+						"Driver",
+						{"driver_name": name_to_search},
+						"name"
+					)
+
+				if driver_id:
+					row.driver = driver_id
+				else:
+					frappe.throw(
+						f"Row #{row.idx}: No Driver found matching name '{row.driver_name}'"
+					)
 
 
 @frappe.whitelist()
