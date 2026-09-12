@@ -23,11 +23,13 @@
   "remarks",
   "cancel_reason",
   "cancel_reason_detail",
+  "delivery_number",
   "column_break_thpv",
   "container_qty",
   "containers",
   "company",
   "operation_template",
+  "shipment_number",
   "section_break_fleet",
   "driver",
   "driver_name",
@@ -40,6 +42,7 @@
   "trailer_type",
   "section_break_tezx",
   "weight",
+  "material",
   "shipment_type",
   "column_break_izjo",
   "truck_qty",
@@ -631,11 +634,6 @@
    "label": "Weight"
   },
   {
-   "fieldname": "shipment_type",
-   "fieldtype": "Data",
-   "label": "Shipment Type"
-  },
-  {
    "fieldname": "column_break_izjo",
    "fieldtype": "Column Break"
   },
@@ -649,13 +647,34 @@
    "fieldtype": "Table",
    "label": "Material Details",
    "options": "Waybill Material Details"
+  },
+  {
+   "fieldname": "material",
+   "fieldtype": "Data",
+   "label": "Material"
+  },
+  {
+   "fieldname": "shipment_type",
+   "fieldtype": "Select",
+   "label": "Shipment Type",
+   "options": "\nPlastic\nIron\nPlant Bulk"
+  },
+  {
+   "fieldname": "delivery_number",
+   "fieldtype": "Data",
+   "label": "Delivery Number"
+  },
+  {
+   "fieldname": "shipment_number",
+   "fieldtype": "Data",
+   "label": "Shipment Number"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-09-11 16:49:17.248069",
+ "modified": "2026-09-12 15:51:43.315315",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",
