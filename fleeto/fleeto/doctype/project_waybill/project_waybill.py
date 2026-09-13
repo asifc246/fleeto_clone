@@ -29,6 +29,7 @@ class ProjectWaybill(Document):
         self._sync_scope_from_assignment()
         self._sync_allow_branch_deliveries()
         self._clear_branch_deliveries_if_disabled()
+        self._sync_invoicing_status_from_project()
         self._sync_route_billing_amounts()
         self._validate_containers()
         self.apply_auto_route_container_filter()
@@ -272,6 +273,20 @@ class ProjectWaybill(Document):
         self.allow_branch_deliveries = cint(
             frappe.db.get_value("Project", self.project, "custom_allow_branch_deliveries")
         )
+
+    def _sync_invoicing_status_from_project(self):
+        if (self.invoicing_status or "") == "Invoiced":
+            return
+        if not self.project:
+            return
+        if not frappe.get_meta("Project").has_field("custom_is_chargeable"):
+            return
+
+        is_chargeable = cint(frappe.db.get_value("Project", self.project, "custom_is_chargeable"))
+        if not is_chargeable:
+            self.invoicing_status = "Non-chargeable"
+        elif (self.invoicing_status or "") == "Non-chargeable":
+            self.invoicing_status = "Uninvoiced"
 
     def _clear_branch_deliveries_if_disabled(self):
         if self.allow_branch_deliveries:
