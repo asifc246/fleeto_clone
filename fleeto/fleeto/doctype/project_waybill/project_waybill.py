@@ -38,7 +38,7 @@ class ProjectWaybill(Document):
         self._calculate_and_set_trip_totals()
         self._round_trip_totals()
 
-        if int(self.docstatus or 0) == 0:
+        if int(self.docstatus or 0) == 0 or cint(self.outsource_transport):
             self.truck_driver_assign = None
         self._validate_truck_driver_assign()
         validate_way_bill_status_transition(self)
@@ -50,26 +50,29 @@ class ProjectWaybill(Document):
         apply_way_bill_status_timestamps(self)
 
     def on_submit(self):
-        if not cint(self.outsource_transport):
+        if cint(self.outsource_transport):
+            self.truck_driver_assign = None
+            self.db_set("truck_driver_assign", None, update_modified=False)
+        else:
             assert_allocation_available(self.vehicle, self.driver, exclude_way_bill=self.name)
 
-        assignment_name = find_active_assignment_for_way_bill(self)
-        if assignment_name:
-            self.truck_driver_assign = assignment_name
-            self.db_set("truck_driver_assign", assignment_name, update_modified=False)
-        elif self.driver and not cint(self.outsource_transport):
-            driver_status = (
-                frappe.db.get_value("Driver", self.driver, "custom_fleet_availability") or "Available"
-            )
-            if driver_status != "Available":
-                frappe.throw(
-                    _(
-                        "Driver {0} is not available. Use a driver from an active Fleet Truck Driver Assign."
-                    ).format(self.driver),
-                    title=_("Driver Not Available"),
+            assignment_name = find_active_assignment_for_way_bill(self)
+            if assignment_name:
+                self.truck_driver_assign = assignment_name
+                self.db_set("truck_driver_assign", assignment_name, update_modified=False)
+            elif self.driver:
+                driver_status = (
+                    frappe.db.get_value("Driver", self.driver, "custom_fleet_availability") or "Available"
                 )
+                if driver_status != "Available":
+                    frappe.throw(
+                        _(
+                            "Driver {0} is not available. Use a driver from an active Fleet Truck Driver Assign."
+                        ).format(self.driver),
+                        title=_("Driver Not Available"),
+                    )
 
-        self._validate_truck_driver_assign()
+            self._validate_truck_driver_assign()
         sync_trip_allocation_for_way_bill(self)
         self.update_booking_status_by_route_completion()
         self.update_sales_order_route_details()
@@ -180,6 +183,17 @@ class ProjectWaybill(Document):
             self.company = default_company
 
     def _sync_scope_from_assignment(self):
+        if cint(self.outsource_transport):
+            if self.project:
+                project_customer, project_company = frappe.db.get_value(
+                    "Project", self.project, ["customer", "company"]
+                ) or (None, None)
+                if project_customer:
+                    self.customer = project_customer
+                if project_company and not self.company:
+                    self.company = project_company
+            return
+
         if self.project:
             scope = get_way_bill_scope_from_project(self.project, self.company)
             if not scope:
@@ -286,7 +300,7 @@ class ProjectWaybill(Document):
             )
 
     def _validate_truck_driver_assign(self):
-        if not self.truck_driver_assign:
+        if cint(self.outsource_transport) or not self.truck_driver_assign:
             return
         if not frappe.db.exists("Fleet Truck Driver Assign", self.truck_driver_assign):
             frappe.throw(_("Fleet Truck Driver Assign {0} was not found.").format(self.truck_driver_assign))

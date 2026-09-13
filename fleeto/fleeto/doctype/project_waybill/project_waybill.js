@@ -1287,6 +1287,27 @@ function setup_activity_tooltips(frm) {
 		});
 	}
 
+	function apply_project_customer(frm, after_sync) {
+		frm._fleeto_syncing_scope = true;
+		frappe.db
+			.get_value("Project", frm.doc.project, ["customer", "company"])
+			.then((r) => {
+				const details = (r && r.message) || {};
+				return frappe.run_serially([
+					() => frm.set_value("customer", details.customer || frm.doc.customer || ""),
+					() =>
+						details.company && details.company !== frm.doc.company
+							? frm.set_value("company", details.company)
+							: Promise.resolve(),
+				]);
+			})
+			.then(() => {
+				frm._fleeto_syncing_scope = false;
+				set_fleet_queries(frm);
+				after_sync && after_sync();
+			});
+	}
+
 	function sync_customer_from_assignment(frm, after_sync) {
 		if (frm._fleeto_syncing_scope) {
 			after_sync && after_sync();
@@ -1301,6 +1322,11 @@ function setup_activity_tooltips(frm) {
 				set_fleet_queries(frm);
 				after_sync && after_sync();
 			});
+			return;
+		}
+
+		if (cint(frm.doc.outsource_transport)) {
+			apply_project_customer(frm, after_sync);
 			return;
 		}
 
@@ -1359,7 +1385,7 @@ function setup_activity_tooltips(frm) {
 			return;
 		}
 
-		if (frm.doc.project) {
+		if (frm.doc.project || cint(frm.doc.outsource_transport)) {
 			after_sync && after_sync();
 			return;
 		}
@@ -1478,15 +1504,24 @@ function setup_activity_tooltips(frm) {
 			};
 		});
 
-		frm.set_query("driver", () => ({
-			query: "fleeto.api.truck_driver_assign.driver_query_for_way_bill",
-			filters: {
-				project: frm.doc.project || "",
-				customer: frm.doc.customer || "",
-				company: frm.doc.company || "",
-				current_driver: frm.doc.driver || "",
-			},
-		}));
+		frm.set_query("driver", () => {
+			if (cint(frm.doc.outsource_transport)) {
+				return {
+					filters: {
+						custom_driver_type: "Hired Employee",
+					},
+				};
+			}
+			return {
+				query: "fleeto.api.truck_driver_assign.driver_query_for_way_bill",
+				filters: {
+					project: frm.doc.project || "",
+					customer: frm.doc.customer || "",
+					company: frm.doc.company || "",
+					current_driver: frm.doc.driver || "",
+				},
+			};
+		});
 
 		frm.set_query("operation_template", () => {
 			if (!frm.doc.project) {
