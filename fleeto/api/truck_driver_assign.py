@@ -1,6 +1,7 @@
 import frappe
 from frappe import _
 from frappe.model.mapper import get_mapped_doc
+from frappe.utils import cint
 
 from fleeto.api.project_waybill import (
 	get_terminal_way_bill_status_filter_values,
@@ -88,8 +89,10 @@ def sync_trip_allocation_for_way_bill(way_bill, previous=None):
 	if getattr(way_bill, "name", None):
 		pending_way_bill = (way_bill.name, way_bill.status)
 
+	outsource = cint(getattr(way_bill, "outsource_transport", 0))
+	vehicle = None if outsource else getattr(way_bill, "vehicle", None)
 	sync_trip_allocation(
-		getattr(way_bill, "vehicle", None),
+		vehicle,
 		getattr(way_bill, "driver", None),
 		pending_way_bill=pending_way_bill,
 	)
@@ -98,8 +101,9 @@ def sync_trip_allocation_for_way_bill(way_bill, previous=None):
 		previous_driver = (getattr(previous, "driver", None) or "").strip()
 		current_vehicle = (getattr(way_bill, "vehicle", None) or "").strip()
 		current_driver = (getattr(way_bill, "driver", None) or "").strip()
+		previous_outsource = cint(getattr(previous, "outsource_transport", 0))
 
-		if previous_vehicle and previous_vehicle != current_vehicle:
+		if previous_vehicle and previous_vehicle != current_vehicle and not previous_outsource:
 			sync_trip_allocation(vehicle=previous_vehicle, pending_way_bill=pending_way_bill)
 		if previous_driver and previous_driver != current_driver:
 			sync_trip_allocation(driver=previous_driver, pending_way_bill=pending_way_bill)
@@ -466,8 +470,9 @@ def sync_live_project_for_way_bill(way_bill, pending_way_bill: tuple[str, str] |
 	if not live_project:
 		return
 
+	vehicle = None if cint(getattr(way_bill, "outsource_transport", 0)) else getattr(way_bill, "vehicle", None)
 	_set_live_project_on_fleet(
-		vehicle=getattr(way_bill, "vehicle", None),
+		vehicle=vehicle,
 		driver=getattr(way_bill, "driver", None),
 		live_project=live_project,
 	)
@@ -1098,10 +1103,19 @@ def get_fleet_details_for_vehicle(
 	customer: str | None = None,
 	company: str | None = None,
 	way_bill_name: str | None = None,
+	outsource_transport: int | str | None = None,
 ):
 	vehicle = (vehicle or "").strip()
 	if not vehicle:
 		return {}
+
+	if cint(outsource_transport):
+		return {
+			"vehicle": vehicle,
+			"driver": "",
+			"belongs_to_scope": True,
+			"available_for_dispatch": True,
+		}
 
 	project = (project or "").strip()
 	customer = (customer or "").strip()
@@ -1279,6 +1293,9 @@ def driver_query_for_way_bill(doctype, txt, searchfield, start, page_len, filter
 @frappe.validate_and_sanitize_search_inputs
 def vehicle_query_for_way_bill(doctype, txt, searchfield, start, page_len, filters):
 	filters = filters or {}
+	if cint(filters.get("outsource_transport")):
+		return _vehicle_query_for_outsource_transport(txt, start, page_len)
+
 	project = (filters.get("project") or "").strip()
 	customer = (filters.get("customer") or "").strip()
 	company = (filters.get("company") or "").strip()
@@ -1313,4 +1330,23 @@ def vehicle_query_for_way_bill(doctype, txt, searchfield, start, page_len, filte
 		LIMIT %(start)s, %(page_len)s
 		""",
 		params,
+	)
+
+
+def _vehicle_query_for_outsource_transport(txt, start, page_len):
+	return frappe.db.sql(
+		"""
+		SELECT v.name, v.license_plate
+		FROM `tabVehicle` v
+		INNER JOIN `tabVehicles Owner` vo ON vo.name = v.custom_owner
+		WHERE vo.third_party = 1
+			AND (v.name LIKE %(txt)s OR v.license_plate LIKE %(txt)s)
+		ORDER BY v.name
+		LIMIT %(start)s, %(page_len)s
+		""",
+		{
+			"txt": f"%{txt}%",
+			"start": start,
+			"page_len": page_len,
+		},
 	)

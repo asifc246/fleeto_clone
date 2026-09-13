@@ -244,6 +244,23 @@ def _format_waybill_remark(waybill_details):
 	return ", ".join(_get_waybill_names_for_remark(waybill_details))
 
 
+def _vehicle_owner_is_third_party(vehicle):
+	vehicle = (vehicle or "").strip()
+	if not vehicle:
+		return False
+	owner = (frappe.db.get_value("Vehicle", vehicle, "custom_owner") or "").strip()
+	if not owner:
+		return False
+	return bool(frappe.db.get_value("Vehicles Owner", owner, "third_party"))
+
+
+def _get_je_vehicle(vehicle):
+	vehicle = (vehicle or "").strip()
+	if not vehicle or _vehicle_owner_is_third_party(vehicle):
+		return None
+	return vehicle
+
+
 def _create_batch_journal_entry(customer, company, waybill_details, posting_date):
 	accounts = get_customer_invoice_accounts(company)
 	total_revenue = sum(flt(row.get("revenue")) for row in waybill_details if flt(row.get("revenue")) > 0)
@@ -285,7 +302,7 @@ def _create_batch_journal_entry(customer, company, waybill_details, posting_date
 			is_debit=False,
 			project=waybill.project,
 			cost_center=cost_center,
-			vehicle=(waybill.vehicle or "").strip() or None,
+			vehicle=_get_je_vehicle(waybill.vehicle),
 			vehicle_field=vehicle_field,
 			user_remark=_("Project Waybill {0}").format(waybill.name),
 		)
