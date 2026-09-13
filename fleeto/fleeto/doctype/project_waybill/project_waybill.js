@@ -63,6 +63,7 @@ const DAMAGE_ACTIVITY_DESCRIPTIONS = {
 				if (frm.doc.project) {
 					sync_allow_branch_deliveries_from_project(frm);
 					sync_custom_calculation_from_project(frm);
+					sync_invoicing_status_from_project(frm);
 				}
 			} else {
 				// For existing docs, just load the calculation setting into memory without touching fields
@@ -268,6 +269,7 @@ const DAMAGE_ACTIVITY_DESCRIPTIONS = {
 				clear_invalid_project_routes(frm);
 				sync_allow_branch_deliveries_from_project(frm);
 				sync_custom_calculation_from_project(frm);
+				sync_invoicing_status_from_project(frm);
 			});
 
 			apply_project_field_visibility(frm);
@@ -283,6 +285,7 @@ const DAMAGE_ACTIVITY_DESCRIPTIONS = {
 				}
 				set_fleet_queries(frm);
 				sync_custom_calculation_from_project(frm);
+				sync_invoicing_status_from_project(frm);
 			});
 		},
 
@@ -712,6 +715,26 @@ function setup_activity_tooltips(frm) {
 		frappe.db.get_value("Project", frm.doc.project, "custom_allow_branch_deliveries", (r) => {
 			silent_set_value(frm, "allow_branch_deliveries", cint(r?.custom_allow_branch_deliveries));
 			clear_branch_deliveries_if_disabled(frm);
+		});
+	}
+
+	function sync_invoicing_status_from_project(frm) {
+		if ((frm.doc.invoicing_status || "") === "Invoiced") {
+			return;
+		}
+		if (!frm.doc.project) {
+			return;
+		}
+
+		frappe.db.get_value("Project", frm.doc.project, "custom_is_chargeable", (r) => {
+			if ((frm.doc.invoicing_status || "") === "Invoiced") {
+				return;
+			}
+			if (!cint(r?.custom_is_chargeable)) {
+				silent_set_value(frm, "invoicing_status", "Non-chargeable");
+			} else if ((frm.doc.invoicing_status || "") === "Non-chargeable") {
+				silent_set_value(frm, "invoicing_status", "Uninvoiced");
+			}
 		});
 	}
 
@@ -1931,6 +1954,7 @@ function setup_activity_tooltips(frm) {
                     set_fleet_queries(frm);
                     sync_allow_branch_deliveries_from_project(frm);
                     sync_custom_calculation_from_project(frm);
+                    sync_invoicing_status_from_project(frm);
                     calculate_trip_totals_silent(frm, true);
 
                     frm.flags = frm.flags || {};
