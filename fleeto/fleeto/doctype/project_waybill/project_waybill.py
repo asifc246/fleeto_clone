@@ -50,13 +50,14 @@ class ProjectWaybill(Document):
         apply_way_bill_status_timestamps(self)
 
     def on_submit(self):
-        assert_allocation_available(self.vehicle, self.driver, exclude_way_bill=self.name)
+        if not cint(self.outsource_transport):
+            assert_allocation_available(self.vehicle, self.driver, exclude_way_bill=self.name)
 
         assignment_name = find_active_assignment_for_way_bill(self)
         if assignment_name:
             self.truck_driver_assign = assignment_name
             self.db_set("truck_driver_assign", assignment_name, update_modified=False)
-        elif self.driver:
+        elif self.driver and not cint(self.outsource_transport):
             driver_status = (
                 frappe.db.get_value("Driver", self.driver, "custom_fleet_availability") or "Available"
             )

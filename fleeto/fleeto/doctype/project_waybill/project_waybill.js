@@ -222,12 +222,20 @@ const DAMAGE_ACTIVITY_DESCRIPTIONS = {
 
 		driver(frm) {
 			if (frm._fleeto_syncing_fleet) return;
+			if (cint(frm.doc.outsource_transport)) {
+				set_fleet_queries(frm);
+				return;
+			}
 			set_vehicle_from_driver(frm);
 		},
 
 		vehicle(frm) {
 			if (frm._fleeto_syncing_fleet) return;
-			set_driver_from_vehicle(frm);
+			if (!cint(frm.doc.outsource_transport)) {
+				set_driver_from_vehicle(frm);
+			} else {
+				set_fleet_queries(frm);
+			}
 
 			if (frm.doc.vehicle && !frm.doc.transporter) {
 				frappe.db.get_value('Vehicle', frm.doc.vehicle, 'custom_transporter')
@@ -237,6 +245,16 @@ const DAMAGE_ACTIVITY_DESCRIPTIONS = {
 						}
 					});
 			}
+		},
+
+		outsource_transport(frm) {
+			frm._fleeto_syncing_fleet = true;
+			frm.set_value("vehicle", "");
+			if (cint(frm.doc.outsource_transport)) {
+				frm.set_value("truck_driver_assign", "");
+			}
+			frm._fleeto_syncing_fleet = false;
+			set_fleet_queries(frm);
 		},
 
 		project(frm) {
@@ -1440,15 +1458,25 @@ function setup_activity_tooltips(frm) {
 			};
 		});
 
-		frm.set_query("vehicle", () => ({
-			query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
-			filters: {
-				project: frm.doc.project || "",
-				customer: frm.doc.customer || "",
-				company: frm.doc.company || "",
-				current_vehicle: frm.doc.vehicle || "",
-			},
-		}));
+		frm.set_query("vehicle", () => {
+			if (cint(frm.doc.outsource_transport)) {
+				return {
+					query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
+					filters: {
+						outsource_transport: 1,
+					},
+				};
+			}
+			return {
+				query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
+				filters: {
+					project: frm.doc.project || "",
+					customer: frm.doc.customer || "",
+					company: frm.doc.company || "",
+					current_vehicle: frm.doc.vehicle || "",
+				},
+			};
+		});
 
 		frm.set_query("driver", () => ({
 			query: "fleeto.api.truck_driver_assign.driver_query_for_way_bill",
@@ -1470,12 +1498,20 @@ function setup_activity_tooltips(frm) {
 			};
 		});
 
-		frm.set_query("transporter", () => ({
-			filters: {
-				is_transporter: 1,
-				supplier_group: "Subcontractors & Transport",
-			},
-		}));
+		if (cint(frm.doc.outsource_transport)) {
+			frm.set_query("transporter", () => ({
+				filters: {
+					is_transporter: 1,
+				},
+			}));
+		} else {
+			frm.set_query("transporter", () => ({
+				filters: {
+					is_transporter: 1,
+					supplier_group: "Subcontractors & Transport",
+				},
+			}));
+		}
 	}
 
 	function apply_fleet_sync_result(frm, data, source_field) {
@@ -1551,6 +1587,10 @@ function setup_activity_tooltips(frm) {
 			set_fleet_queries(frm);
 			return;
 		}
+		if (cint(frm.doc.outsource_transport)) {
+			set_fleet_queries(frm);
+			return;
+		}
 		if (!frm.doc.project || !frm.doc.customer) {
 			set_fleet_queries(frm);
 			return;
@@ -1564,6 +1604,7 @@ function setup_activity_tooltips(frm) {
 				customer: frm.doc.customer || "",
 				company: frm.doc.company || "",
 				way_bill_name: frm.is_new() ? "" : frm.doc.name,
+				outsource_transport: cint(frm.doc.outsource_transport),
 			},
 			callback(r) {
 				apply_fleet_sync_result(frm, r.message || {}, "vehicle");
