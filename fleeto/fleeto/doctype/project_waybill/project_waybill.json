@@ -44,6 +44,7 @@
   "section_break_tezx",
   "weight",
   "material",
+  "customer_name",
   "shipment_type",
   "column_break_izjo",
   "truck_qty",
@@ -675,13 +676,18 @@
    "fieldname": "shipment_number",
    "fieldtype": "Data",
    "label": "Shipment Number"
+  },
+  {
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "label": "Customer Name"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-09-12 15:51:43.315315",
+ "modified": "2026-09-14 17:26:43.040163",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",

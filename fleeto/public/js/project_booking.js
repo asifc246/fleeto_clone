@@ -18,12 +18,6 @@ const STANDARD_ACTIVITIES = [
     "Live Loading"
 ];
 
-const DAMAGE_ACTIVITY_DESCRIPTIONS = {
-    "Damage Collection": "Pickup of damaged inventory or parts from client site.",
-    "Damage Delivery": "Delivery of damaged items to scrap yard, disposal, or warehouse.",
-    "Damage Return": "Returning rejected or damaged materials back to the vendor.",
-    "Damage Repair": "Transporting items to a service center or workshop for repairs."
-};
 
 const ALL_ACTIVITIES = [
     "",
@@ -194,6 +188,7 @@ frappe.ui.form.on("Sales Order", {
                             child.customer_name = c.customer_name || "";
                             child.qty = c.qty || "",
                             child.pallet_qty = c.pallet_qty || ""
+                            child.unique_name = c.unique_name || ""
                         });
                     }
 
@@ -213,19 +208,6 @@ frappe.ui.form.on("Sales Order", {
 
         render_waybill_activity_progress(frm);
 
-        // if (frm.doc.docstatus === 1) {
-        //     // Allow adding new rows, but hide deletion controls on child grids
-        //     ['custom_containers', 'custom_route_details'].forEach((fieldname) => {
-        //         const grid = frm.get_field(fieldname)?.grid;
-        //         if (grid) {
-        //             // Prevent deleting rows
-        //             grid.cannot_delete_rows = true;
-        //             grid.wrapper.find('.grid-remove-rows').hide();
-        //             grid.wrapper.find('.grid-delete-row').hide();
-        //             grid.refresh();
-        //         }
-        //     });
-        // }
 
         if (frm.doc.docstatus === 1) {
             setup_unlock_button(frm)
@@ -237,6 +219,11 @@ frappe.ui.form.on("Sales Order", {
         
 
         apply_project_field_visibility(frm);
+
+        load_activity_descriptions(frm, function () {
+            setup_activity_tooltips(frm);
+            update_all_row_tooltips(frm);
+        });
     },
 
     custom_operation_template(frm) {
@@ -381,6 +368,9 @@ frappe.ui.form.on("Sales Order", {
     },
     custom_material: function(frm) {
         generate_material_rows(frm);
+    },
+    custom_material_customer_name: function(frm) {
+        generate_material_rows(frm);
     }
 });
 
@@ -421,38 +411,14 @@ frappe.ui.form.on("Booking Route Details", {
     },
 
     activity(frm,cdt,cdn) {
-        // let current_row = locals[cdt][cdn];
-        // if (!current_row.activity) return;
-
-        // let is_current_damage = current_row.activity.trim().startsWith('Damage');
-        // let rows = frm.doc.custom_route_details || [];
-
-        // let conflict = rows.find(r => {
-        //     if (r.name === current_row.name || !r.activity) return false;
-        //     let is_row_damage = r.activity.trim().startsWith('Damage');
-        //     return is_row_damage !== is_current_damage;
-        // });
-
-        // if (conflict) {
-        //     let conflict_type = is_current_damage ? 'non-Damage' : 'Damage';
-        //     frappe.msgprint({
-        //         title: __('Activity Conflict'),
-        //         indicator: 'orange',
-        //         message: __('Row #{0} contains a {1} activity. You cannot mix Damage and non-Damage activities.', [conflict.idx, conflict_type])
-        //     });
-        // }
-
         update_activity_options(frm);
         render_activity_details(frm);
 
         let row = locals[cdt][cdn]; // Declare row here
         if (!row) return;
 
-        const grid_row = frm.fields_dict.custom_route_details?.grid?.get_row(cdn);
-        if (grid_row) {
-            const desc = DAMAGE_ACTIVITY_DESCRIPTIONS[row.activity] || "";
-            $(grid_row.row).find('[data-fieldname="activity"]').attr("title", desc);
-        }
+
+        update_row_tooltip(frm, cdn, row.activity);
     },
 
     km(frm, cdt, cdn) {
@@ -496,22 +462,6 @@ frappe.ui.form.on("Booking Material Details",{
     }
 })
 
-// function update_activity_options(frm) {
-//     let rows = frm.doc.custom_route_details || [];
-//     let first_selected = rows.find(r => r.activity);
-
-//     let allowed_options = ALL_ACTIVITIES;
-
-//     if (first_selected) {
-//         let is_damage = first_selected.activity.trim().startsWith("Damage");
-//         allowed_options = is_damage ? DAMAGE_ACTIVITIES : STANDARD_ACTIVITIES;
-//     }
-
-//     // Set the options dynamically on the child table field definition
-//     frm.set_df_property("custom_route_details", "options", allowed_options.join("\n"), frm.doc.name, "activity");
-//     frm.refresh_field("custom_route_details");
-// }
-
 function update_activity_options(frm) {
     let rows = frm.doc.custom_route_details || [];
     let material_rows = frm.doc.custom_material_details || [];
@@ -538,36 +488,82 @@ function update_activity_options(frm) {
     frm.refresh_field("custom_route_details");
 }
 
+
+
+// Fetch and cache descriptions from 'Activity Description' DocType
+function load_activity_descriptions(frm, callback) {
+    if (frm._activity_descriptions) {
+        if (callback) callback();
+        return;
+    }
+
+    frappe.db.get_list("Activity Description", {
+        fields: ["activity", "description"],
+        limit: 0
+    }).then((records) => {
+        frm._activity_descriptions = {};
+        (records || []).forEach((item) => {
+            if (item.activity && item.description) {
+                frm._activity_descriptions[item.activity] = item.description;
+            }
+        });
+
+        if (callback) callback();
+    });
+}
+
+// Bind hover listeners for select dropdown options and static grid cells
 function setup_activity_tooltips(frm) {
-    const table_field = "custom_route_details"; // Adjust if your child table fieldname differs
+    const table_field = "custom_route_details";
     const $grid = frm.fields_dict[table_field]?.$wrapper;
     if (!$grid) return;
 
-    // 1. Tooltip inside the dropdown list on hover/focus
+    // 1. Tooltips inside dropdown options
     $grid.off("mouseenter focus", 'select[data-fieldname="activity"]').on(
         "mouseenter focus",
         'select[data-fieldname="activity"]',
         function () {
+            const descriptions = frm._activity_descriptions || {};
             $(this).find("option").each(function () {
                 const val = $(this).val();
-                if (val && DAMAGE_ACTIVITY_DESCRIPTIONS[val]) {
-                    $(this).attr("title", DAMAGE_ACTIVITY_DESCRIPTIONS[val]);
+                if (val && descriptions[val]) {
+                    $(this).attr("title", descriptions[val]);
                 }
             });
         }
     );
 
-    // 2. Tooltip on the table cell after an option is selected
+    // 2. Tooltips on static grid cells during hover
     $grid.off("mouseenter", 'div[data-fieldname="activity"]').on(
         "mouseenter",
         'div[data-fieldname="activity"]',
         function () {
+            const descriptions = frm._activity_descriptions || {};
             const current_text = $(this).text().trim();
-            if (current_text && DAMAGE_ACTIVITY_DESCRIPTIONS[current_text]) {
-                $(this).attr("title", DAMAGE_ACTIVITY_DESCRIPTIONS[current_text]);
+            if (current_text && descriptions[current_text]) {
+                $(this).attr("title", descriptions[current_text]);
             }
         }
     );
+}
+
+// Update title attribute for a specific grid row
+function update_row_tooltip(frm, cdn, activity_value) {
+    const descriptions = frm._activity_descriptions || {};
+    const grid_row = frm.fields_dict.custom_route_details?.grid?.get_row(cdn);
+
+    if (grid_row) {
+        const desc = descriptions[activity_value] || "";
+        $(grid_row.row).find('[data-fieldname="activity"]').attr("title", desc);
+    }
+}
+
+// Initialize tooltips for all existing rows on load
+function update_all_row_tooltips(frm) {
+    const rows = frm.doc.custom_route_details || [];
+    rows.forEach((row) => {
+        update_row_tooltip(frm, row.name, row.activity);
+    });
 }
 
 function apply_booking_rates_to_row(frm, cdt, cdn, rates) {
@@ -1236,6 +1232,7 @@ function setup_cro_search_autocomplete(frm) {
                             row.customer_name = c.customer_name;
                             row.qty = c.qty;
                             row.pallet_qty = c.pallet_qty;
+                            row.unique_name = c.unique_name;
                         });
                         frm.refresh_field("custom_containers");
                     }
@@ -1494,6 +1491,7 @@ function generate_material_rows(frm) {
     const truck_qty = flt(frm.doc.custom_truck_qty);
     const total_weight = flt(frm.doc.custom_weight);
     const material = frm.doc.custom_material;
+    const customer_name = frm.doc.custom_material_customer_name
 
     // Run only when valid positive truck qty is provided
     if (truck_qty <= 0) return;
@@ -1507,8 +1505,8 @@ function generate_material_rows(frm) {
         let row = frm.add_child('custom_material_details');
         row.material = material;
         row.qty = flt(split_weight, 2); // rounded to 2 decimal places
-        if (frm.doc.customer) {
-            row.customer_name = frm.doc.customer_name || frm.doc.customer;
+        if (customer_name) {
+            row.customer_name = customer_name;
         }
     }
 

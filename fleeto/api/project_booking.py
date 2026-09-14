@@ -5,19 +5,52 @@ from frappe.utils import cint, flt
 PROJECT_ROUTE_TABLE_FIELD = "custom_fleeto_project_routes"
 TRANSPORT_ROUTE_DOCTYPE = "Transport Route"
 
+# def validate_sales_order_routes(doc, method=None):
+#     routes = doc.get("custom_route_details") or []
+#     doc.custom_total_routes = len(routes)
+    
+#     if not doc.custom_completed_routes:
+#         doc.custom_completed_routes = 0
+        
+#     if doc.custom_completed_routes == 0:
+#         doc.custom_document_status = "Pending"
+#     elif doc.custom_completed_routes < doc.total_routes:
+#         doc.custom_document_status = "Work In Progress"
+#     else:
+#         doc.custom_document_status = "Delivered"
+
 def validate_sales_order_routes(doc, method=None):
+    # --- Route Validation & Status Update ---
     routes = doc.get("custom_route_details") or []
     doc.custom_total_routes = len(routes)
     
-    if not doc.custom_completed_routes:
-        doc.custom_completed_routes = 0
-        
-    if doc.custom_completed_routes == 0:
+    completed_routes = doc.custom_completed_routes or 0
+    doc.custom_completed_routes = completed_routes
+    
+    if completed_routes == 0:
         doc.custom_document_status = "Pending"
-    elif doc.custom_completed_routes < doc.total_routes:
+    elif completed_routes < doc.custom_total_routes:
         doc.custom_document_status = "Work In Progress"
     else:
         doc.custom_document_status = "Delivered"
+
+    # --- Populate unique_name in custom_material_details ---
+    materials = doc.get("custom_material_details") or []
+    parent_prefix = doc.name or "NEW"
+
+    for row in materials:
+        # Option A: Deterministic naming using parent name and child row index
+        # Result: SO-2026-0001-MAT-1
+        # row.unique_name = f"{parent_prefix}-MAT-{row.idx}"
+
+        # Option B: Content-based naming (Uncomment if preferred)
+        customer = (row.customer_name or "NA").strip().replace(" ", "-")
+        material = (row.material or "NA").strip().replace(" ", "-")
+        row.unique_name = f"{parent_prefix}-{customer}-{material}-{row.idx}"
+
+        # Option C: Cryptographic / Hash UUID (Uncomment if preferred)
+        # if not row.unique_name:
+        #     row.unique_name = frappe.generate_hash(length=10)
 
 
 def _calculate_route_amounts(km: float, fuel_average: float, diesel_price: float) -> dict:

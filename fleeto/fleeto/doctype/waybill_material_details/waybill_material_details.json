@@ -9,7 +9,8 @@
   "material",
   "customer_name",
   "qty",
-  "pallet_qty"
+  "pallet_qty",
+  "unique_name"
  ],
  "fields": [
   {
@@ -36,13 +37,19 @@
    "fieldtype": "Float",
    "in_list_view": 1,
    "label": "Pallet Qty"
+  },
+  {
+   "fieldname": "unique_name",
+   "fieldtype": "Data",
+   "label": "Unique Name",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-09-12 15:46:06.859130",
+ "modified": "2026-09-14 16:19:14.342089",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Waybill Material Details",
