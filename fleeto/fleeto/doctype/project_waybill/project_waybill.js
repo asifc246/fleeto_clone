@@ -34,12 +34,6 @@ const ALL_ACTIVITIES = [
     "Live Loading"
 ];
 
-const DAMAGE_ACTIVITY_DESCRIPTIONS = {
-    "Damage Collection": "Pickup of damaged inventory or parts from client site.",
-    "Damage Delivery": "Delivery of damaged items to scrap yard, disposal, or warehouse.",
-    "Damage Return": "Returning rejected or damaged materials back to the vendor.",
-    "Damage Repair": "Transporting items to a service center or workshop for repairs."
-};
 
 	
 	frappe.ui.form.on("Project Waybill", {
@@ -100,6 +94,10 @@ const DAMAGE_ACTIVITY_DESCRIPTIONS = {
 			render_trip_expenses_html(frm);
 			update_activity_options(frm);
 			setup_activity_tooltips(frm);
+			load_activity_descriptions(frm, function () {
+            setup_activity_tooltips(frm);
+            update_all_row_tooltips(frm);
+        });
 
 			frm.flags = frm.flags || {};
 			frm.flags.route_validation_done = false;
@@ -442,11 +440,13 @@ const DAMAGE_ACTIVITY_DESCRIPTIONS = {
 			let row = locals[cdt][cdn]; // Declare row here
 			if (!row) return;
 
-			const grid_row = frm.fields_dict.route_details?.grid?.get_row(cdn);
-			if (grid_row) {
-				const desc = DAMAGE_ACTIVITY_DESCRIPTIONS[row.activity] || "";
-				$(grid_row.row).find('[data-fieldname="activity"]').attr("title", desc);
-			}
+			// const grid_row = frm.fields_dict.route_details?.grid?.get_row(cdn);
+			// if (grid_row) {
+			// 	const desc = DAMAGE_ACTIVITY_DESCRIPTIONS[row.activity] || "";
+			// 	$(grid_row.row).find('[data-fieldname="activity"]').attr("title", desc);
+			// }
+
+        	update_row_tooltip(frm, cdn, row.activity);
 		},
 		route_details_remove: function(frm) {
         // Recalculate options if rows are deleted
@@ -496,21 +496,7 @@ frappe.ui.form.on("Waybill Material Details",{
     }
 })
 
-// function update_activity_options(frm) {
-//     let rows = frm.doc.route_details || [];
-//     let first_selected = rows.find(r => r.activity);
 
-//     let allowed_options = ALL_ACTIVITIES;
-
-//     if (first_selected) {
-//         let is_damage = first_selected.activity.trim().startsWith("Damage");
-//         allowed_options = is_damage ? DAMAGE_ACTIVITIES : STANDARD_ACTIVITIES;
-//     }
-
-//     // Set the options dynamically on the child table field definition
-//     frm.set_df_property("route_details", "options", allowed_options.join("\n"), frm.doc.name, "activity");
-//     frm.refresh_field("route_details");
-// }
 
 function update_activity_options(frm) {
     let rows = frm.doc.route_details || [];
@@ -538,36 +524,81 @@ function update_activity_options(frm) {
     frm.refresh_field("route_details");
 }
 
+
+// Fetch and cache descriptions from 'Activity Description' DocType
+function load_activity_descriptions(frm, callback) {
+    if (frm._activity_descriptions) {
+        if (callback) callback();
+        return;
+    }
+
+    frappe.db.get_list("Activity Description", {
+        fields: ["activity", "description"],
+        limit: 0
+    }).then((records) => {
+        frm._activity_descriptions = {};
+        (records || []).forEach((item) => {
+            if (item.activity && item.description) {
+                frm._activity_descriptions[item.activity] = item.description;
+            }
+        });
+
+        if (callback) callback();
+    });
+}
+
+// Bind hover listeners for select dropdown options and static grid cells
 function setup_activity_tooltips(frm) {
-    const table_field = "route_details"; // Adjust if your child table fieldname differs
+    const table_field = "route_details";
     const $grid = frm.fields_dict[table_field]?.$wrapper;
     if (!$grid) return;
 
-    // 1. Tooltip inside the dropdown list on hover/focus
+    // 1. Tooltips inside dropdown options
     $grid.off("mouseenter focus", 'select[data-fieldname="activity"]').on(
         "mouseenter focus",
         'select[data-fieldname="activity"]',
         function () {
+            const descriptions = frm._activity_descriptions || {};
             $(this).find("option").each(function () {
                 const val = $(this).val();
-                if (val && DAMAGE_ACTIVITY_DESCRIPTIONS[val]) {
-                    $(this).attr("title", DAMAGE_ACTIVITY_DESCRIPTIONS[val]);
+                if (val && descriptions[val]) {
+                    $(this).attr("title", descriptions[val]);
                 }
             });
         }
     );
 
-    // 2. Tooltip on the table cell after an option is selected
+    // 2. Tooltips on static grid cells during hover
     $grid.off("mouseenter", 'div[data-fieldname="activity"]').on(
         "mouseenter",
         'div[data-fieldname="activity"]',
         function () {
+            const descriptions = frm._activity_descriptions || {};
             const current_text = $(this).text().trim();
-            if (current_text && DAMAGE_ACTIVITY_DESCRIPTIONS[current_text]) {
-                $(this).attr("title", DAMAGE_ACTIVITY_DESCRIPTIONS[current_text]);
+            if (current_text && descriptions[current_text]) {
+                $(this).attr("title", descriptions[current_text]);
             }
         }
     );
+}
+
+// Update title attribute for a specific grid row
+function update_row_tooltip(frm, cdn, activity_value) {
+    const descriptions = frm._activity_descriptions || {};
+    const grid_row = frm.fields_dict.route_details?.grid?.get_row(cdn);
+
+    if (grid_row) {
+        const desc = descriptions[activity_value] || "";
+        $(grid_row.row).find('[data-fieldname="activity"]').attr("title", desc);
+    }
+}
+
+// Initialize tooltips for all existing rows on load
+function update_all_row_tooltips(frm) {
+    const rows = frm.doc.route_details || [];
+    rows.forEach((row) => {
+        update_row_tooltip(frm, row.name, row.activity);
+    });
 }
 
 	// Updates field in local doc directly and refreshes the UI without triggering the form dirty tracker
@@ -1700,7 +1731,7 @@ function setup_activity_tooltips(frm) {
 
     frappe.db.get_list('Sales Order', {
         fields: ['name', 'custom_order_number_or_cro_number', 'customer', 'project', 'custom_booking_project', 'custom_cro_number'],
-        filters: [['docstatus', '!=', 2]],
+        filters: [['docstatus', '=', 1]],
         order_by: 'creation desc',
         limit: 50
     }).then(records => {
@@ -1907,6 +1938,7 @@ function setup_activity_tooltips(frm) {
                                 row.customer_name = m.customer_name || '';
                                 row.qty = flt(m.qty);
                                 row.pallet_qty = flt(m.pallet_qty);
+								row.unique_name = m.unique_name
                             });
                             frm.refresh_field('material_details');
                         }
@@ -1988,21 +2020,24 @@ function setup_activity_tooltips(frm) {
     });
 }
 
-	
+
 function get_route_key(r) {
     return [
-        String(r.route_master || r.project_route || "").trim(),
-        String(r.activity || "").trim(),
-        String(r.loading || "").trim(),
-        String(r.off_loading || "").trim()
+        String(r.route_master || r.project_route || "").trim().toUpperCase(),
+        String(r.activity || "").trim().toUpperCase(),
+        String(r.loading || "").trim().toUpperCase(),
+        String(r.off_loading || "").trim().toUpperCase()
     ].join("::");
 }
 
 function get_container_key(c) {
-    return String(c.container_number || c.container_no || "").trim();
+    return String(c.container_number || c.container_no || "").trim().toUpperCase();
 }
 
 function get_material_key(m) {
+    let u_name = String(m.unique_name || "").trim();
+    if (u_name) return u_name;
+
     let mat = String(m.material || "").trim().toUpperCase();
     let cust = String(m.customer_name || "").trim().toUpperCase();
     return `${mat}::${cust}`;
@@ -2010,7 +2045,7 @@ function get_material_key(m) {
 
 async function get_completed_pairs_for_booking(booking_number, current_docname) {
     let completed_container_pairs = new Map(); // key: r_key||c_key -> waybill_name
-    let completed_material_pairs = new Map();  // key: r_key||mat_key -> waybill_name
+    let completed_material_pairs = new Map();  // key: r_key||unique_name -> waybill_name
     if (!booking_number) return { container_pairs: completed_container_pairs, material_pairs: completed_material_pairs };
 
     let existing_waybills = await frappe.db.get_list('Project Waybill', {
@@ -2025,7 +2060,7 @@ async function get_completed_pairs_for_booking(booking_number, current_docname) 
     for (let wb of existing_waybills) {
         let doc = await frappe.db.get_doc('Project Waybill', wb.name);
         let c_list = (doc.containers || []).map(c => get_container_key(c)).filter(Boolean);
-        let m_list = (doc.material_details || []).map(m => get_material_key(m)).filter(m => m !== "::");
+        let m_list = (doc.material_details || []).map(m => get_material_key(m)).filter(m => m !== "::" && m !== "");
 
         (doc.route_details || []).forEach(r => {
             let r_key = get_route_key(r);
@@ -2040,7 +2075,7 @@ async function get_completed_pairs_for_booking(booking_number, current_docname) 
                 completed_container_pairs.set(`${r_key}||__NO_CONTAINER__`, wb.name);
             }
 
-            // Material Tracking
+            // Material Tracking (unique_name-backed)
             if (m_list.length > 0) {
                 m_list.forEach(m_key => {
                     completed_material_pairs.set(`${r_key}||${m_key}`, wb.name);
@@ -2140,11 +2175,12 @@ function apply_records_to_form(frm, kept_routes, kept_containers, kept_materials
     });
     frm.set_value('container_qty', kept_containers.length);
 
-    // 3. Materials
+    // 3. Materials (Sets unique_name on Project Waybill child row)
     if (frm.fields_dict['material_details']) {
         frm.clear_table('material_details');
         kept_materials.forEach(m => {
             let row = frm.add_child('material_details');
+            row.unique_name = m.unique_name || m.name || '';
             row.material = m.material || '';
             row.customer_name = m.customer_name || '';
             row.qty = flt(m.qty);
@@ -2280,8 +2316,9 @@ function show_multi_selection_dialog(frm, routes, containers, materials, contain
             secondary_rows = materials.map((m, index) => {
                 let material_name = frappe.utils.escape_html(m.material || '-');
                 let customer = frappe.utils.escape_html(m.customer_name || '-');
-                let row_id = m.name || String(index);
-                let search_text = `${material_name} ${customer}`.toLowerCase();
+                let unique_id = frappe.utils.escape_html(m.unique_name || '');
+                let row_id = m.unique_name || m.name || String(index);
+                let search_text = `${material_name} ${customer} ${unique_id}`.toLowerCase();
 
                 return `
                     <tr class="secondary-table-row" data-item-id="${row_id}" data-search="${search_text}">
@@ -2289,7 +2326,10 @@ function show_multi_selection_dialog(frm, routes, containers, materials, contain
                             <input type="checkbox" class="secondary-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
                         </td>
                         <td class="item-idx" style="text-align: center; vertical-align: middle;">${index + 1}</td>
-                        <td style="font-weight: 500; vertical-align: middle;">${material_name}</td>
+                        <td style="font-weight: 500; vertical-align: middle;">
+                            ${material_name}
+                            ${unique_id ? `<br><small class="text-muted">(${unique_id})</small>` : ''}
+                        </td>
                         <td style="vertical-align: middle;">${customer}</td>
                         <td style="text-align: right; vertical-align: middle;">${flt(m.qty)}</td>
                         <td style="text-align: right; vertical-align: middle;">${flt(m.pallet_qty)}</td>
@@ -2439,7 +2479,7 @@ function show_multi_selection_dialog(frm, routes, containers, materials, contain
                     return;
                 }
 
-                // If containers, run container no. validations
+                // If containers, run container number validations
                 if (!is_material_mode) {
                     let validation_error = null;
                     d.$wrapper.find('.secondary-table-row').each(function() {
@@ -2478,7 +2518,7 @@ function show_multi_selection_dialog(frm, routes, containers, materials, contain
 
                 let kept_routes = routes.filter((r, idx) => selected_route_ids.includes(String(r.name || idx)));
                 let kept_containers = !is_material_mode ? containers.filter((c, idx) => selected_secondary_ids.includes(String(c.name || idx))) : [];
-                let kept_materials = is_material_mode ? materials.filter((m, idx) => selected_secondary_ids.includes(String(m.name || idx))) : [];
+                let kept_materials = is_material_mode ? materials.filter((m, idx) => selected_secondary_ids.includes(String(m.unique_name || m.name || idx))) : [];
 
                 // 1. Check duplicate route activity
                 let seen_selected = new Set();
@@ -2643,16 +2683,19 @@ function show_multi_selection_dialog(frm, routes, containers, materials, contain
             d.$wrapper.find('.secondary-table-row').each(function() {
                 let $row = $(this);
                 let item_id = String($row.find('.secondary-select-chk').data('id'));
+
                 let item = is_material_mode 
-                    ? materials.find((m, idx) => String(m.name || idx) === item_id)
+                    ? materials.find((m, idx) => String(m.unique_name || m.name || idx) === item_id)
                     : containers.find((c, idx) => String(c.name || idx) === item_id);
 
                 if (item && active_routes.every(r => is_pair_billed(r, item))) {
                     $row.remove();
                     if (is_material_mode) {
-                        materials = materials.filter((m, idx) => String(m.name || idx) !== item_id);
+                        let m_key = get_material_key(item);
+                        materials = materials.filter(m => get_material_key(m) !== m_key);
                     } else {
-                        containers = containers.filter((c, idx) => String(c.name || idx) !== item_id);
+                        let c_key = get_container_key(item);
+                        containers = containers.filter(c => get_container_key(c) !== c_key);
                     }
                     removed_count++;
                 }
@@ -2678,7 +2721,7 @@ function show_multi_selection_dialog(frm, routes, containers, materials, contain
             }
 
             let active_items = is_material_mode
-                ? materials.filter((m, idx) => selected_secondary_ids.includes(String(m.name || idx)))
+                ? materials.filter((m, idx) => selected_secondary_ids.includes(String(m.unique_name || m.name || idx)))
                 : containers.filter((c, idx) => selected_secondary_ids.includes(String(c.name || idx)));
 
             let removed_count = 0;
@@ -2690,7 +2733,8 @@ function show_multi_selection_dialog(frm, routes, containers, materials, contain
 
                 if (route && active_items.every(item => is_pair_billed(route, item))) {
                     $row.remove();
-                    routes = routes.filter((r, idx) => String(r.name || idx) !== r_id);
+                    let r_key = get_route_key(route);
+                    routes = routes.filter(r => get_route_key(r) !== r_key);
                     removed_count++;
                 }
             });
