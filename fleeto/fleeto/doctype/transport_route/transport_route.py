@@ -1,6 +1,10 @@
+import re
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
+
+ROUTE_NAME_PATTERN = re.compile(r"^[A-Z]+ / [A-Z]+$")
 
 
 class TransportRoute(Document):
@@ -8,6 +12,13 @@ class TransportRoute(Document):
 		self.route_name = (self.route_name or "").strip()
 		if not self.route_name:
 			frappe.throw(_("Route Name is required."))
+		if not ROUTE_NAME_PATTERN.fullmatch(self.route_name):
+			frappe.throw(
+				_("Route Name must be like {0} (all capital letters with space, slash, space).").format(
+					"RYADAH / JEDAH"
+				),
+				title=_("Invalid Route Name"),
+			)
 
 		if self.name != self.route_name and frappe.db.exists("Transport Route", self.route_name):
 			frappe.throw(_("Route {0} already exists.").format(self.route_name))

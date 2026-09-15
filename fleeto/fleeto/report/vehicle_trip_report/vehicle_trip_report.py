@@ -171,7 +171,43 @@ def get_data(filters):
 		if not row.routes:
 			row.routes = "—"
 
+	_apply_expense_claim_totals(rows)
 	return rows
+
+
+def _apply_expense_claim_totals(rows):
+	if not rows:
+		return
+	if not frappe.db.exists("DocType", "Expense Claim"):
+		return
+	if not frappe.db.has_column("Expense Claim", "custom_project_waybill"):
+		return
+
+	claim_rows = frappe.db.sql(
+		"""
+		SELECT
+			custom_project_waybill AS waybill,
+			SUM(IFNULL(grand_total, 0)) AS posted_other_expenses,
+			SUM(
+				IFNULL(total_sanctioned_amount, 0)
+				+ IFNULL(total_taxes_and_charges, 0)
+				- IFNULL(total_amount_reimbursed, 0)
+				- IFNULL(total_advance_amount, 0)
+			) AS expense_outstanding
+		FROM `tabExpense Claim`
+		WHERE docstatus = 1
+			AND IFNULL(custom_project_waybill, '') != ''
+		GROUP BY custom_project_waybill
+		""",
+		as_dict=True,
+	)
+	claims = {row.waybill: row for row in claim_rows}
+	for row in rows:
+		extra = claims.get(row.waybill)
+		if not extra:
+			continue
+		row.posted_other_expenses = flt(row.posted_other_expenses) + flt(extra.posted_other_expenses)
+		row.expense_outstanding = flt(row.expense_outstanding) + max(flt(extra.expense_outstanding), 0)
 
 
 def get_chart_data(data):

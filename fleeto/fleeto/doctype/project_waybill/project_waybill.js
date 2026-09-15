@@ -903,11 +903,21 @@ function update_all_row_tooltips(frm) {
 		frm.remove_custom_button(createLabel);
 		frm.remove_custom_button(viewLabel, __("View"));
 		frm.remove_custom_button(viewLabel);
+		const claimsLabel = __("Expense Claims");
+		frm.remove_custom_button(claimsLabel, __("View"));
+		frm.remove_custom_button(claimsLabel);
 
 		frm.add_custom_button(
 			viewLabel,
 			() => {
 				frappe.set_route("List", "Fleet Trip Expense", { way_bill: frm.doc.name });
+			},
+			__("View")
+		);
+		frm.add_custom_button(
+			claimsLabel,
+			() => {
+				frappe.set_route("List", "Expense Claim", { custom_project_waybill: frm.doc.name });
 			},
 			__("View")
 		);
@@ -925,7 +935,7 @@ function update_all_row_tooltips(frm) {
 						if (!expenseTypes.length) {
 							frappe.msgprint(
 								__(
-									"No expense type mapping found. Please configure Fleeto Settings > Expense Accrual Mappings first."
+									"No expense types found. Add a Diesel mapping in Fleeto Settings, and create Expense Claim Types with default accounts for other expenses."
 								)
 							);
 							return;
@@ -1336,7 +1346,7 @@ function update_all_row_tooltips(frm) {
 					indicator: "green",
 				});
 				render_trip_expenses_html(frm);
-				frappe.set_route("Form", "Fleet Trip Expense", tripExpenseName);
+				frappe.set_route("Form", res.message.doctype || "Fleet Trip Expense", tripExpenseName);
 			},
 		});
 	}

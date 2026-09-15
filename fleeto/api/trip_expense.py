@@ -50,6 +50,11 @@ def _get_trip_expense_payment_status(paid_amount: float, outstanding_amount: flo
 	return "Paid"
 
 
+def _desk_form_path(doctype: str, name: str) -> str:
+	slug = frappe.scrub(doctype or "").replace("_", "-")
+	return f"/app/{slug}/{name}"
+
+
 def enrich_trip_expense_row_for_display(row) -> dict:
 	row = frappe._dict(row)
 	if (row.status or "").strip() != "Posted":
@@ -117,11 +122,20 @@ def get_expense_accrual_accounts(company: str, expense_type: str) -> dict:
 		frappe.throw(_("Company is required."))
 	if not expense_type:
 		frappe.throw(_("Expense Type is required."))
+	if not _is_diesel_expense(expense_type):
+		frappe.throw(
+			_(
+				"Fleeto Settings accrual mappings are only for Diesel. "
+				"Set a default account on Expense Claim Type {0}."
+			).format(expense_type),
+			title=_("Use Expense Claim Type"),
+		)
 
 	for row in _get_expense_accrual_mappings():
 		if (row.company or "").strip() != company:
 			continue
-		if _normalize_expense_type(row.expense_type).lower() != expense_type.lower():
+		row_type = _normalize_expense_type(row.expense_type) or DIESEL_EXPENSE_TYPE
+		if not _is_diesel_expense(row_type):
 			continue
 
 		expense_account = _validate_account_for_company(
@@ -139,10 +153,10 @@ def get_expense_accrual_accounts(company: str, expense_type: str) -> dict:
 
 	frappe.throw(
 		_(
-			"No expense accrual accounts found for Expense Type {0} in company {1}. "
-			"Please configure Fleeto Settings > Expense Accrual Mappings."
-		).format(expense_type, company),
-		title=_("Expense Accrual Accounts Missing"),
+			"No Diesel accrual accounts found for company {0}. "
+			"Configure Fleeto Settings > Diesel Accrual Mappings."
+		).format(company),
+		title=_("Diesel Accrual Accounts Missing"),
 	)
 
 
@@ -158,7 +172,7 @@ def fetch_trip_expenses_for_way_bill(way_bill_name: str) -> list[dict]:
 	if not way_bill_name:
 		return []
 
-	return frappe.get_all(
+	rows = frappe.get_all(
 		"Fleet Trip Expense",
 		filters={"way_bill": way_bill_name},
 		fields=[
@@ -176,6 +190,9 @@ def fetch_trip_expenses_for_way_bill(way_bill_name: str) -> list[dict]:
 		],
 		order_by="creation desc",
 	)
+	for row in rows:
+		row["doctype"] = "Fleet Trip Expense"
+	return rows
 
 
 def get_driver_payable_account(company: str) -> str:
@@ -277,10 +294,254 @@ def _get_way_bill_project(way_bill) -> str | None:
 def _get_cost_center_for_way_bill(way_bill) -> str | None:
 	project = _get_way_bill_project(way_bill)
 	if project:
-		cost_center = frappe.db.get_value("Project", project, "cost_center")
+		cost_center = _get_project_default_cost_center(project, throw_if_missing=False)
 		if cost_center:
 			return cost_center
 	return frappe.get_cached_value("Company", way_bill.company, "cost_center")
+
+
+def _get_project_default_cost_center(project: str, throw_if_missing: bool = True) -> str | None:
+	project = (project or "").strip()
+	if not project:
+		return None
+	cost_center = (frappe.db.get_value("Project", project, "cost_center") or "").strip() or None
+	if cost_center or not throw_if_missing:
+		return cost_center
+	frappe.throw(
+		_("Set Default Cost Center on Project {0}.").format(project),
+		title=_("Cost Center Missing"),
+	)
+
+
+def apply_project_cost_center_on_expense_claim(doc, method=None):
+	project = (doc.project or "").strip()
+	if not project:
+		return
+
+	cost_center = _get_project_default_cost_center(project)
+	doc.cost_center = cost_center
+	for row in doc.get("expenses") or []:
+		row.cost_center = cost_center
+		if not (row.project or "").strip():
+			row.project = project
+
+
+def _expense_claim_waybill_field() -> str | None:
+	if not frappe.db.exists("DocType", "Expense Claim"):
+		return None
+	if not frappe.get_meta("Expense Claim").has_field("custom_project_waybill"):
+		return None
+	return "custom_project_waybill"
+
+
+def _get_expense_claim_default_account(expense_type: str, company: str) -> str:
+	if not frappe.db.exists("DocType", "Expense Claim Type"):
+		frappe.throw(_("HRMS Expense Claim is required for non-diesel trip expenses."))
+
+	expense_type = _normalize_expense_type(expense_type)
+	if not frappe.db.exists("Expense Claim Type", expense_type):
+		frappe.throw(
+			_(
+				"Create Expense Claim Type {0} and set a default account for company {1}."
+			).format(expense_type, company),
+			title=_("Expense Claim Type Missing"),
+		)
+
+	account = frappe.db.get_value(
+		"Expense Claim Account",
+		{"parent": expense_type, "company": company},
+		"default_account",
+	)
+	if account:
+		return account
+
+	frappe.throw(
+		_(
+			"Set a default account for Expense Claim Type {0} in company {1}."
+		).format(expense_type, company),
+		title=_("Expense Claim Account Missing"),
+	)
+
+
+def _ensure_expense_claim_type(expense_type: str, company: str) -> str:
+	_get_expense_claim_default_account(expense_type, company)
+	return expense_type
+
+
+def _get_way_bill_expense_claim_name(way_bill_name: str, expense_type: str) -> str | None:
+	field = _expense_claim_waybill_field()
+	if not field:
+		return None
+	parents = frappe.get_all(
+		"Expense Claim",
+		filters={field: way_bill_name, "docstatus": ["<", 2]},
+		pluck="name",
+	)
+	if not parents:
+		return None
+	return frappe.db.get_value(
+		"Expense Claim Detail",
+		{
+			"parent": ["in", parents],
+			"parenttype": "Expense Claim",
+			"expense_type": expense_type,
+		},
+		"parent",
+		order_by="creation desc",
+	)
+
+
+def _create_expense_claim_from_way_bill(way_bill, amount, expense_type: str, remarks: str):
+	if not frappe.db.exists("DocType", "Expense Claim"):
+		frappe.throw(_("HRMS Expense Claim is required for non-diesel trip expenses."))
+
+	waybill_field = _expense_claim_waybill_field()
+	if not waybill_field:
+		frappe.throw(
+			_("Custom field Project Waybill is missing on Expense Claim. Import fleeto fixtures first."),
+			title=_("Expense Claim Field Missing"),
+		)
+
+	driver = (way_bill.driver or "").strip()
+	driver_details = get_driver_accounting_details(driver)
+	employee = driver_details["party"]
+	company = way_bill.company
+	claim_type = _ensure_expense_claim_type(expense_type, company)
+	payable_account = frappe.get_cached_value("Company", company, "default_expense_claim_payable_account")
+	if not payable_account:
+		frappe.throw(
+			_("Set Default Expense Claim Payable Account on Company {0}.").format(company),
+			title=_("Payable Account Missing"),
+		)
+
+	amount_value = round_company_currency_amount(amount, company)
+	project = _get_way_bill_project(way_bill)
+	if project:
+		cost_center = _get_project_default_cost_center(project)
+	else:
+		cost_center = frappe.get_cached_value("Company", company, "cost_center")
+	if not cost_center:
+		frappe.throw(
+			_("Set a Cost Center on Company {0} or its Project before creating an Expense Claim.").format(
+				company
+			),
+			title=_("Cost Center Missing"),
+		)
+	description = (remarks or "").strip() or _get_way_bill_expense_remark(way_bill) or expense_type
+
+	claim = frappe.new_doc("Expense Claim")
+	claim.employee = employee
+	claim.company = company
+	claim.posting_date = frappe.utils.today()
+	claim.payable_account = payable_account
+	claim.approval_status = "Approved"
+	claim.remark = description
+	if project:
+		claim.project = project
+	if cost_center:
+		claim.cost_center = cost_center
+	claim.set(waybill_field, way_bill.name)
+
+	row = claim.append("expenses", {})
+	row.expense_date = frappe.utils.today()
+	row.expense_type = claim_type
+	row.description = description
+	row.amount = amount_value
+	row.sanctioned_amount = amount_value
+	row.default_account = _get_expense_claim_default_account(expense_type, company)
+	if project:
+		row.project = project
+	if cost_center:
+		row.cost_center = cost_center
+
+	claim.flags.ignore_permissions = True
+	claim.insert()
+	claim.submit()
+	return claim
+
+
+def _expense_claim_display_row(claim) -> dict:
+	from hrms.hr.doctype.expense_claim.expense_claim import get_outstanding_amount_for_claim
+
+	amount = flt(claim.grand_total or claim.total_sanctioned_amount or claim.total_claimed_amount)
+	paid_amount = flt(claim.total_amount_reimbursed)
+	outstanding_amount = flt(get_outstanding_amount_for_claim(claim))
+	status = (claim.status or "").strip()
+	if int(claim.docstatus or 0) == 1:
+		display_status = "Posted"
+	elif int(claim.docstatus or 0) == 2:
+		display_status = "Cancelled"
+	else:
+		display_status = "Draft"
+
+	if status == "Paid" or outstanding_amount <= 0:
+		payment_status = "Paid"
+	elif paid_amount > 0:
+		payment_status = "Partially Paid"
+	else:
+		payment_status = "Unpaid"
+
+	expense_types = []
+	for row in claim.get("expenses") or []:
+		if row.expense_type:
+			expense_types.append(row.expense_type)
+
+	return frappe._dict(
+		{
+			"name": claim.name,
+			"doctype": "Expense Claim",
+			"posting_date": claim.posting_date,
+			"expense_type": ", ".join(expense_types) or _("Expense Claim"),
+			"amount": amount,
+			"remarks": claim.remark,
+			"status": display_status,
+			"journal_entry": None,
+			"payment_status": payment_status,
+			"paid_amount": paid_amount,
+			"outstanding_amount": outstanding_amount,
+			"payment_entry": None,
+		}
+	)
+
+
+def fetch_expense_claims_for_way_bill(way_bill_name: str) -> list[dict]:
+	field = _expense_claim_waybill_field()
+	if not field or not way_bill_name:
+		return []
+
+	names = frappe.get_all(
+		"Expense Claim",
+		filters={field: way_bill_name},
+		pluck="name",
+		order_by="creation desc",
+	)
+	return [_expense_claim_display_row(frappe.get_doc("Expense Claim", name)) for name in names]
+
+
+def get_expense_claim_posted_total(way_bill_name: str, exclude_name: str | None = None) -> float:
+	field = _expense_claim_waybill_field()
+	if not field or not way_bill_name:
+		return 0.0
+
+	filters = {field: way_bill_name, "docstatus": 1}
+	if exclude_name:
+		filters["name"] = ["!=", exclude_name]
+	return flt(sum(flt(value) for value in frappe.get_all("Expense Claim", filters=filters, pluck="grand_total")))
+
+
+def validate_expense_claim_trip_cap(doc, method=None):
+	field = _expense_claim_waybill_field()
+	if not field:
+		return
+
+	way_bill_name = (doc.get(field) or "").strip()
+	if not way_bill_name or int(doc.docstatus or 0) == 2:
+		return
+
+	amount = sum(flt(row.sanctioned_amount or row.amount) for row in doc.get("expenses") or [])
+	from fleeto.api.driver_payment import validate_trip_expense_cap
+
+	validate_trip_expense_cap(way_bill_name, amount, TRIP_MONEY_EXPENSE_TYPE, exclude_name=doc.name)
 
 
 DIESEL_EXPENSE_TYPE = "Diesel"
@@ -312,6 +573,10 @@ def get_trip_money_expense_status(way_bill_name: str):
 	posted = bool(
 		expense_name and int(frappe.db.get_value("Fleet Trip Expense", expense_name, "docstatus") or 0) == 1
 	)
+	claim_name = _get_way_bill_expense_claim_name(way_bill_name, TRIP_MONEY_EXPENSE_TYPE)
+	if not posted and claim_name:
+		posted = int(frappe.db.get_value("Expense Claim", claim_name, "docstatus") or 0) == 1
+		expense_name = claim_name
 	return {
 		"way_bill": way_bill_name,
 		"trip_expense": expense_name,
@@ -508,19 +773,41 @@ def post_trip_expense_api(trip_expense_name: str):
 def get_trip_expense_type_options(company: str | None = None):
 	company = (company or "").strip()
 	options = []
+	if _has_diesel_accrual_mapping(company):
+		options.append(DIESEL_EXPENSE_TYPE)
+	options.extend(_get_expense_claim_type_options(company))
+	return list(dict.fromkeys(options))
+
+
+def _has_diesel_accrual_mapping(company: str | None = None) -> bool:
 	for row in _get_expense_accrual_mappings():
 		if company and (row.company or "").strip() != company:
 			continue
-		expense_type = _normalize_expense_type(row.expense_type)
-		if expense_type:
-			options.append(expense_type)
-	for row in _get_waybill_expense_account_mappings():
-		if company and (row.company or "").strip() != company:
+		row_type = _normalize_expense_type(row.expense_type) or DIESEL_EXPENSE_TYPE
+		if _is_diesel_expense(row_type):
+			return True
+	return False
+
+
+def _get_expense_claim_type_options(company: str | None = None) -> list[str]:
+	if not frappe.db.exists("DocType", "Expense Claim Type"):
+		return []
+
+	types = frappe.get_all("Expense Claim Type", pluck="name", order_by="name")
+	options = []
+	for name in types:
+		if _is_diesel_expense(name):
 			continue
-		expense_type = _normalize_expense_type(row.expense_type)
-		if expense_type:
-			options.append(expense_type)
-	return list(dict.fromkeys(options))
+		if company:
+			account = frappe.db.get_value(
+				"Expense Claim Account",
+				{"parent": name, "company": company},
+				"default_account",
+			)
+			if not account:
+				continue
+		options.append(name)
+	return options
 
 
 @frappe.whitelist()
@@ -537,6 +824,15 @@ def create_trip_expense_from_way_bill(way_bill_name: str, amount=None, expense_t
 	if not expense_type:
 		frappe.throw(_("Expense Type is required."))
 
+	if not _is_diesel_expense(expense_type):
+		claim = _create_expense_claim_from_way_bill(way_bill, amount_value, expense_type, remarks)
+		return {
+			"name": claim.name,
+			"doctype": "Expense Claim",
+			"journal_entry": None,
+			"message": _("Expense Claim {0} submitted for {1}.").format(claim.name, expense_type),
+		}
+
 	trip_expense = frappe.new_doc("Fleet Trip Expense")
 	trip_expense.way_bill = way_bill.name
 	trip_expense.company = way_bill.company
@@ -551,6 +847,7 @@ def create_trip_expense_from_way_bill(way_bill_name: str, amount=None, expense_t
 
 	return {
 		"name": posted.name,
+		"doctype": "Fleet Trip Expense",
 		"journal_entry": posted.journal_entry,
 		"message": _("Trip Expense {0} posted with Journal Entry {1}.").format(
 			posted.name, posted.journal_entry
@@ -596,28 +893,42 @@ def get_trip_expenses_html(way_bill_name: str):
 	expenses = [
 		enrich_trip_expense_row_for_display(row) for row in fetch_trip_expenses_for_way_bill(way_bill_name)
 	]
+	expenses.extend(fetch_expense_claims_for_way_bill(way_bill_name))
+	expenses.sort(key=lambda row: (row.get("posting_date") or "", row.get("name") or ""), reverse=True)
 	posted_expenses = [row for row in expenses if (row.status or "").strip() == "Posted"]
 	total_amount = sum(flt(row.amount) for row in posted_expenses)
 	total_paid = sum(flt(row.paid_amount) for row in posted_expenses)
 	total_unpaid = sum(
 		flt(row.outstanding_amount) for row in posted_expenses if flt(row.outstanding_amount) > 0
 	)
-	unpaid_expenses = [row.name for row in posted_expenses if flt(row.outstanding_amount) > 0]
+	unpaid_rows = [row for row in posted_expenses if flt(row.outstanding_amount) > 0]
+	unpaid_expenses = [row.name for row in unpaid_rows]
+	unpaid_doctypes = {(row.get("doctype") or "Fleet Trip Expense") for row in unpaid_rows}
 
-	if len(unpaid_expenses) == 1:
-		unpaid_link = f"/app/fleet-trip-expense/{unpaid_expenses[0]}"
+	if len(unpaid_rows) == 1:
+		unpaid_doctype = unpaid_rows[0].get("doctype") or "Fleet Trip Expense"
+		unpaid_link = _desk_form_path(unpaid_doctype, unpaid_rows[0].name)
 		unpaid_route = {
 			"type": "form",
-			"doctype": "Fleet Trip Expense",
-			"name": unpaid_expenses[0],
+			"doctype": unpaid_doctype,
+			"name": unpaid_rows[0].name,
 		}
-	elif unpaid_expenses:
-		unpaid_link = f"/app/fleet-trip-expense?way_bill={way_bill_name}"
-		unpaid_route = {
-			"type": "list",
-			"doctype": "Fleet Trip Expense",
-			"filters": {"way_bill": way_bill_name},
-		}
+	elif len(unpaid_doctypes) == 1:
+		unpaid_doctype = next(iter(unpaid_doctypes))
+		if unpaid_doctype == "Expense Claim":
+			unpaid_link = "/app/expense-claim"
+			unpaid_route = {
+				"type": "list",
+				"doctype": unpaid_doctype,
+				"filters": {"custom_project_waybill": way_bill_name},
+			}
+		else:
+			unpaid_link = f"/app/fleet-trip-expense?way_bill={way_bill_name}"
+			unpaid_route = {
+				"type": "list",
+				"doctype": unpaid_doctype,
+				"filters": {"way_bill": way_bill_name},
+			}
 	else:
 		unpaid_link = None
 		unpaid_route = None

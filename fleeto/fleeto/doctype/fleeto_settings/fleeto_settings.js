@@ -1,5 +1,27 @@
 frappe.ui.form.on("Fleeto Settings", {
 	refresh(frm) {
+		frm.set_query("expense_account", "expense_accrual_mappings", function (doc, cdt, cdn) {
+			const row = locals[cdt][cdn];
+			return {
+				filters: {
+					company: row.company,
+					root_type: "Expense",
+					is_group: 0,
+				},
+			};
+		});
+
+		frm.set_query("accrual_account", "expense_accrual_mappings", function (doc, cdt, cdn) {
+			const row = locals[cdt][cdn];
+			return {
+				filters: {
+					company: row.company,
+					root_type: "Liability",
+					is_group: 0,
+				},
+			};
+		});
+
 		frm.set_query("debit_account", "customer_invoice_account_mappings", function (doc, cdt, cdn) {
 			const row = locals[cdt][cdn];
 			return {
@@ -21,5 +43,9 @@ frappe.ui.form.on("Fleeto Settings", {
 				},
 			};
 		});
+	},
+
+	expense_accrual_mappings_add(frm, cdt, cdn) {
+		frappe.model.set_value(cdt, cdn, "expense_type", "Diesel");
 	},
 });

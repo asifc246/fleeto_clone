@@ -15,13 +15,13 @@
   {
    "fieldname": "section_break_expense_accrual",
    "fieldtype": "Section Break",
-   "label": "Expense Accrual Accounts"
+   "label": "Diesel Accrual Accounts"
   },
   {
-   "description": "Accounts used when posting Trip Expense Journal Entries (expense accrual), including diesel on Project Waybill submit.",
+   "description": "Expense and accrual accounts for Diesel Fleet Trip Expenses only. Other waybill expenses use Expense Claim Type accounts in HRMS.",
    "fieldname": "expense_accrual_mappings",
    "fieldtype": "Table",
-   "label": "Expense Accrual Mappings",
+   "label": "Diesel Accrual Mappings",
    "options": "Fleeto Expense Accrual Mapping",
    "reqd": 1
   },
@@ -51,7 +51,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-08-31 16:02:42.241904",
+ "modified": "2026-09-15 17:13:00.000000",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleeto Settings",
