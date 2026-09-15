@@ -21,11 +21,12 @@
    "reqd": 1
   },
   {
+   "default": "Diesel",
    "fieldname": "expense_type",
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Expense Type",
-   "options": "Diesel\nTrip Money\nDelay Allowance\nRoad Fees\nEmergency Maintenance\nOther",
+   "options": "Diesel",
    "reqd": 1
   },
   {
@@ -37,7 +38,7 @@
    "reqd": 1
   },
   {
-   "description": "Credit account used in the expense accrual Journal Entry.",
+   "description": "Credit account for the Diesel journal entry.",
    "fieldname": "accrual_account",
    "fieldtype": "Link",
    "in_list_view": 1,
@@ -49,7 +50,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-07-03 12:00:00.000000",
+ "modified": "2026-09-15 17:13:00.000000",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleeto Expense Accrual Mapping",

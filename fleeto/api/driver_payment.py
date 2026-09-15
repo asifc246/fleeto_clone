@@ -11,6 +11,7 @@ from fleeto.api.trip_expense import (
 	enrich_trip_expense_row_for_display,
 	get_driver_accounting_details,
 	get_driver_payable_account,
+	get_expense_claim_posted_total,
 	get_trip_expense_payable_amount,
 	post_trip_expense,
 	round_company_currency_amount,
@@ -461,7 +462,7 @@ def get_non_diesel_posted_total(way_bill_name: str, exclude_name: str | None = N
 			""",
 			(way_bill_name, DIESEL_EXPENSE_TYPE),
 		)[0][0]
-	return flt(total)
+	return flt(total) + get_expense_claim_posted_total(way_bill_name, exclude_name)
 
 
 def _get_way_bill_diesel_amount(way_bill) -> float:

@@ -61,8 +61,20 @@ def get_transporter_route_price(transporter, transport_route):
 	return flt(get_supplier_route_prices(transporter).get(transport_route))
 
 
+def _normalize_waybill_names(waybill_names):
+	names = []
+	seen = set()
+	for name in waybill_names or []:
+		name = (name or "").strip()
+		if not name or name in seen:
+			continue
+		seen.add(name)
+		names.append(name)
+	return names
+
+
 def _load_waybill_docs(waybill_names):
-	waybill_names = [name for name in (waybill_names or []) if (name or "").strip()]
+	waybill_names = _normalize_waybill_names(waybill_names)
 	if not waybill_names:
 		return []
 
@@ -131,12 +143,18 @@ def _validate_processing_request(customer, company, waybill_names):
 		frappe.throw(_("Customer is required."), title=_("Missing Customer"))
 	if not company:
 		frappe.throw(_("Company is required."), title=_("Missing Company"))
+	waybill_names = _normalize_waybill_names(waybill_names)
 	if not waybill_names:
 		frappe.throw(_("Select at least one waybill."), title=_("No Waybills Selected"))
 
 	waybills = _load_waybill_docs(waybill_names)
-	if len(waybills) != len(set(waybill_names)):
-		frappe.throw(_("One or more selected waybills were not found."), title=_("Invalid Waybill"))
+	loaded_names = {waybill.name for waybill in waybills}
+	missing = [name for name in waybill_names if name not in loaded_names]
+	if missing:
+		frappe.throw(
+			_("One or more selected waybills were not found: {0}.").format(", ".join(missing)),
+			title=_("Invalid Waybill"),
+		)
 
 	for waybill in waybills:
 		if (waybill.customer or "").strip() != customer:
@@ -244,23 +262,6 @@ def _format_waybill_remark(waybill_details):
 	return ", ".join(_get_waybill_names_for_remark(waybill_details))
 
 
-def _vehicle_owner_is_third_party(vehicle):
-	vehicle = (vehicle or "").strip()
-	if not vehicle:
-		return False
-	owner = (frappe.db.get_value("Vehicle", vehicle, "custom_owner") or "").strip()
-	if not owner:
-		return False
-	return bool(frappe.db.get_value("Vehicles Owner", owner, "third_party"))
-
-
-def _get_je_vehicle(vehicle):
-	vehicle = (vehicle or "").strip()
-	if not vehicle or _vehicle_owner_is_third_party(vehicle):
-		return None
-	return vehicle
-
-
 def _create_batch_journal_entry(customer, company, waybill_details, posting_date):
 	accounts = get_customer_invoice_accounts(company)
 	total_revenue = sum(flt(row.get("revenue")) for row in waybill_details if flt(row.get("revenue")) > 0)
@@ -302,7 +303,7 @@ def _create_batch_journal_entry(customer, company, waybill_details, posting_date
 			is_debit=False,
 			project=waybill.project,
 			cost_center=cost_center,
-			vehicle=_get_je_vehicle(waybill.vehicle),
+			vehicle=(waybill.vehicle or "").strip() or None,
 			vehicle_field=vehicle_field,
 			user_remark=_("Project Waybill {0}").format(waybill.name),
 		)

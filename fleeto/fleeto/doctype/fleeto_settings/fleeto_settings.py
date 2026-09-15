@@ -47,13 +47,21 @@ class FleetoSettings(Document):
 		seen = set()
 		for row in self.get("expense_accrual_mappings") or []:
 			company = (row.company or "").strip()
-			expense_type = (row.expense_type or "").strip()
-			if not company or not expense_type:
-				continue
-			key = (company, expense_type.lower())
-			if key in seen:
+			expense_type = (row.expense_type or "").strip() or "Diesel"
+			row.expense_type = expense_type
+			if expense_type.lower() != "diesel":
 				frappe.throw(
-					_("Duplicate Expense Accrual mapping for {0} / {1}.").format(company, expense_type),
+					_(
+						"Fleeto Settings accrual mappings are only for Diesel. "
+						"Remove {0} and set its expense account on Expense Claim Type."
+					).format(expense_type),
+					title=_("Diesel Mapping Only"),
+				)
+			if not company:
+				continue
+			if company in seen:
+				frappe.throw(
+					_("Duplicate Diesel accrual mapping for company {0}.").format(company),
 					title=_("Duplicate Mapping"),
 				)
-			seen.add(key)
+			seen.add(company)

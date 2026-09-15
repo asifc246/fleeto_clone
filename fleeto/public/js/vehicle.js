@@ -2,6 +2,20 @@ frappe.ui.form.on("Vehicle", {
 	refresh(frm) {
 		setup_mark_vehicle_available_button(frm);
 	},
+
+	validate(frm) {
+		const license_plate = (frm.doc.license_plate || "").trim();
+		if (!license_plate) return;
+		if (/^[0-9]+ [A-Z]{3}$/.test(license_plate)) return;
+		frappe.msgprint({
+			title: __("Invalid License Plate"),
+			indicator: "red",
+			message: __("License Plate must be like {0} (numbers, a space, then 3 capital letters).", [
+				"1324 ADB",
+			]),
+		});
+		frappe.validated = false;
+	},
 });
 
 function setup_mark_vehicle_available_button(frm) {

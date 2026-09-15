@@ -75,7 +75,16 @@ doc_events = {
     "Sales Invoice": {
         "on_submit": "fleeto.api.sales_invoice.on_submit_sales_invoice",
         "on_cancel": "fleeto.api.sales_invoice.on_cancel_sales_invoice"
-    }
+    },
+	"Expense Claim": {
+		"validate": [
+			"fleeto.api.trip_expense.validate_expense_claim_trip_cap",
+			"fleeto.api.trip_expense.apply_project_cost_center_on_expense_claim",
+		],
+	},
+	"Vehicle": {
+		"validate": "fleeto.api.vehicle.validate_vehicle_license_plate",
+	},
 }
 
 override_doctype_class = {
