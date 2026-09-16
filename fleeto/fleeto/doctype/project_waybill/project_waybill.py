@@ -184,6 +184,47 @@ class ProjectWaybill(Document):
         if default_company:
             self.company = default_company
 
+    # def _sync_scope_from_assignment(self):
+    #     if cint(self.outsource_transport):
+    #         if self.project:
+    #             project_customer, project_company = frappe.db.get_value(
+    #                 "Project", self.project, ["customer", "company"]
+    #             ) or (None, None)
+    #             if project_customer:
+    #                 self.customer = project_customer
+    #             if project_company and not self.company:
+    #                 self.company = project_company
+    #         return
+
+    #     if self.project:
+    #         scope = get_way_bill_scope_from_project(self.project, self.company)
+    #         if not scope:
+    #             frappe.throw(
+    #                 _("No active Fleet Truck Driver Assignment was found for project {0}.").format(
+    #                     self.project
+    #                 ),
+    #                 title=_("No Active Assignment"),
+    #             )
+    #         if scope.get("customer"):
+    #             self.customer = scope["customer"]
+    #         if scope.get("company"):
+    #             self.company = scope["company"]
+    #         return
+
+    #     if self.customer:
+    #         scope = get_way_bill_scope_from_customer(self.customer, self.company)
+    #         if not scope:
+    #             frappe.throw(
+    #                 _("No active Fleet Truck Driver Assignment was found for customer {0}.").format(
+    #                     self.customer
+    #                 ),
+    #                 title=_("No Active Assignment"),
+    #             )
+    #         if scope.get("project"):
+    #             self.project = scope["project"]
+    #         if scope.get("company"):
+    #             self.company = scope["company"]
+
     def _sync_scope_from_assignment(self):
         if cint(self.outsource_transport):
             if self.project:
@@ -220,8 +261,8 @@ class ProjectWaybill(Document):
                     ),
                     title=_("No Active Assignment"),
                 )
-            if scope.get("project"):
-                self.project = scope["project"]
+            # Keep project empty for Customer-only Way Bills
+            self.project = None
             if scope.get("company"):
                 self.company = scope["company"]
 

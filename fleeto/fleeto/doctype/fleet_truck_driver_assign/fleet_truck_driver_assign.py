@@ -13,6 +13,7 @@ from fleeto.api.truck_driver_assign import (
 	sync_assignment_fleet_locked,
 	sync_primary_driver_fields,
 	sync_project_assigned_trucks,
+	sync_customer_assigned_trucks
 )
 
 
@@ -103,7 +104,11 @@ class FleetTruckDriverAssign(Document):
 		driver_ids = get_driver_ids_from_assignment(self)
 		assert_vehicle_and_drivers_available(self.vehicle, driver_ids, exclude_assignment=self.name)
 		sync_assignment_fleet_locked(self)
-		sync_project_assigned_trucks(self)
+		# sync_project_assigned_trucks(self)
+		if self.based_on == "Project":
+			sync_project_assigned_trucks(self)
+		elif self.based_on == "Customer":
+			sync_customer_assigned_trucks(self)
 
 	def _sync_active_driver_changes(self, previous):
 		previous_driver_ids = set(get_driver_ids_from_assignment(previous))
@@ -120,7 +125,11 @@ class FleetTruckDriverAssign(Document):
 
 		if added_drivers or removed_drivers or previous.driver != self.driver:
 			sync_assignment_fleet_locked(self)
-			sync_project_assigned_trucks(self)
+			# sync_project_assigned_trucks(self)
+			if self.based_on == "Project":
+				sync_project_assigned_trucks(self)
+			elif self.based_on == "Customer":
+				sync_customer_assigned_trucks(self)
 
 	def set_driver_from_name(self):
 		for row in self.get("driver_list", []):

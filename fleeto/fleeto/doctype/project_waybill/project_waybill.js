@@ -366,52 +366,101 @@ const ALL_ACTIVITIES = [
 	});
 
 	frappe.ui.form.on("Route Details", {
+		// route_master(frm, cdt, cdn) {
+		// 	let row = locals[cdt][cdn];
+
+		// 	if (!frm.doc.project) {
+		// 		frappe.msgprint(__("Select a Project before choosing a route."));
+		// 		frappe.model.set_value(cdt, cdn, "route_master", "");
+		// 		return;
+		// 	}
+
+		// 	if (row.route_master) {
+		// 		frappe.call({
+		// 			method: "fleeto.api.project_route.get_project_route_rates",
+		// 			args: {
+		// 				project: frm.doc.project,
+		// 				transport_route: row.route_master,
+		// 			},
+		// 			callback(r) {
+		// 				const rates = r.message || {};
+		// 				if (!rates.transport_route) {
+		// 					frappe.msgprint(
+		// 						__("Selected route does not belong to the current Project.")
+		// 					);
+		// 					frappe.model.set_value(cdt, cdn, "route_master", "");
+		// 					return;
+		// 				}
+
+		// 				frm._fleeto_custom_calculation = cint(rates.custom_calculation);
+		// 				apply_project_route_rates_to_row(row, rates);
+		// 				frm.refresh_field("route_details");
+
+		// 				if (project_uses_custom_calculation(frm)) {
+		// 					if (frm.doc.docstatus === 0) {
+		// 						calculate_trip_totals_silent(frm, true);
+		// 					}
+		// 				} else {
+		// 					calculate_row_fuel(frm, cdt, cdn);
+		// 				}
+		// 			},
+		// 		});
+		// 	} else {
+		// 		clear_project_route_rates_on_row(cdt, cdn);
+		// 		if (frm.doc.docstatus === 0) {
+		// 			calculate_trip_totals_silent(frm, true);
+		// 		}
+		// 	}
+		// },
+
 		route_master(frm, cdt, cdn) {
-			let row = locals[cdt][cdn];
+        const row = locals[cdt][cdn];
 
-			if (!frm.doc.project) {
-				frappe.msgprint(__("Select a Project before choosing a route."));
-				frappe.model.set_value(cdt, cdn, "route_master", "");
-				return;
-			}
+        // 1. Guard check: Neither project nor customer is selected
+        if (!frm.doc.project && !frm.doc.customer) {
+            frappe.msgprint(__("Select a Project or Customer before choosing a route."));
+            frappe.model.set_value(cdt, cdn, "route_master", "");
+            return;
+        }
 
-			if (row.route_master) {
-				frappe.call({
-					method: "fleeto.api.project_route.get_project_route_rates",
-					args: {
-						project: frm.doc.project,
-						transport_route: row.route_master,
-					},
-					callback(r) {
-						const rates = r.message || {};
-						if (!rates.transport_route) {
-							frappe.msgprint(
-								__("Selected route does not belong to the current Project.")
-							);
-							frappe.model.set_value(cdt, cdn, "route_master", "");
-							return;
-						}
+        // 2. Clear rates if route_master is cleared
+        if (!row.route_master) {
+            clear_project_route_rates_on_row(cdt, cdn);
+            if (frm.doc.docstatus === 0) {
+                calculate_trip_totals_silent(frm, true);
+            }
+            return;
+        }
 
-						frm._fleeto_custom_calculation = cint(rates.custom_calculation);
-						apply_project_route_rates_to_row(row, rates);
-						frm.refresh_field("route_details");
+        // 3. Project takes priority (handles both "project only" and "both project and customer")
+        if (frm.doc.project) {
+            frappe.call({
+                method: "fleeto.api.project_route.get_project_route_rates",
+                args: {
+                    project: frm.doc.project,
+                    transport_route: row.route_master,
+                },
+                callback(r) {
+                    handle_route_rate_response(frm, cdt, cdn, row, r.message || {}, __("current Project"));
+                },
+            });
+            return;
+        }
 
-						if (project_uses_custom_calculation(frm)) {
-							if (frm.doc.docstatus === 0) {
-								calculate_trip_totals_silent(frm, true);
-							}
-						} else {
-							calculate_row_fuel(frm, cdt, cdn);
-						}
-					},
-				});
-			} else {
-				clear_project_route_rates_on_row(cdt, cdn);
-				if (frm.doc.docstatus === 0) {
-					calculate_trip_totals_silent(frm, true);
-				}
-			}
-		},
+        // 4. Customer-only scenario (runs ONLY when project is blank/empty)
+        if (frm.doc.customer) {
+            frappe.call({
+                method: "fleeto.api.project_route.get_customer_route_rates",
+                args: {
+                    customer: frm.doc.customer,
+                    transport_route: row.route_master,
+                },
+                callback(r) {
+                    handle_route_rate_response(frm, cdt, cdn, row, r.message || {}, __("current Customer"));
+                },
+            });
+        }
+    },
 
 		km(frm, cdt, cdn) {
 			if (project_uses_custom_calculation(frm)) {
@@ -496,7 +545,27 @@ frappe.ui.form.on("Waybill Material Details",{
     }
 })
 
+function handle_route_rate_response(frm, cdt, cdn, row, rates, scope_label) {
+    if (!rates.transport_route) {
+        frappe.msgprint(
+            __("Selected route does not belong to the {0}.").replace("{0}", scope_label)
+        );
+        frappe.model.set_value(cdt, cdn, "route_master", "");
+        return;
+    }
 
+    frm._fleeto_custom_calculation = cint(rates.custom_calculation);
+    apply_project_route_rates_to_row(row, rates);
+    frm.refresh_field("route_details");
+
+    if (project_uses_custom_calculation(frm)) {
+        if (frm.doc.docstatus === 0) {
+            calculate_trip_totals_silent(frm, true);
+        }
+    } else {
+        calculate_row_fuel(frm, cdt, cdn);
+    }
+}
 
 function update_activity_options(frm) {
     let rows = frm.doc.route_details || [];
@@ -1466,7 +1535,7 @@ function update_all_row_tooltips(frm) {
 
 				frappe
 					.run_serially([
-						() => frm.set_value("project", details.project || ""),
+						// () => frm.set_value("project", details.project || ""),
 						() =>
 							details.company && details.company !== frm.doc.company
 								? frm.set_value("company", details.company)
@@ -1538,15 +1607,35 @@ function update_all_row_tooltips(frm) {
 	function set_fleet_queries(frm) {
 		if (frm.doc.docstatus === 1) return;
 
-		frm.set_query("route_master", "route_details", () => {
-			if (!frm.doc.project) {
-				return { filters: { name: ["in", []] } };
-			}
+		// frm.set_query("route_master", "route_details", () => {
+		// 	if (!frm.doc.project) {
+		// 		return {};
+		// 		// return { filters: { name: ["in", []] } };
+		// 	}
+		// 	return {
+		// 		query: "fleeto.api.project_route.waybill_route_query",
+		// 		filters: { project: frm.doc.project },
+		// 	};
+		// });
+
+			frm.set_query("route_master", "route_details", () => {
+		// If neither project nor customer is chosen, return no routes
+		if (!frm.doc.project && !frm.doc.customer) {
 			return {
-				query: "fleeto.api.project_route.waybill_route_query",
-				filters: { project: frm.doc.project },
+				filters: {
+					name: ["in", []],
+				},
 			};
-		});
+		}
+
+		return {
+			query: "fleeto.api.project_route.waybill_route_query",
+			filters: {
+				project: frm.doc.project || "",
+				customer: frm.doc.customer || "",
+			},
+		};
+	});
 
 		frm.set_query("vehicle", () => {
 			if (cint(frm.doc.outsource_transport)) {
@@ -1636,6 +1725,7 @@ function update_all_row_tooltips(frm) {
 
 		frm._fleeto_syncing_fleet = true;
 		if (source_field === "driver") {
+			console.log(data.vehicle,"pling")
 			frm.set_value("vehicle", data.vehicle || "");
 		} else if (source_field === "vehicle") {
 			frm.set_value("driver", data.driver || "");
@@ -1645,31 +1735,61 @@ function update_all_row_tooltips(frm) {
 		show_dispatch_availability_warning(data);
 	}
 
-	function set_vehicle_from_driver(frm) {
-		if (!frm.doc.driver) {
-			frm.set_value("vehicle", "");
-			set_fleet_queries(frm);
-			return;
-		}
-		if (!frm.doc.project || !frm.doc.customer) {
-			set_fleet_queries(frm);
-			return;
-		}
+	// function set_vehicle_from_driver(frm) {
+	// 	if (!frm.doc.driver) {
+	// 		frm.set_value("vehicle", "");
+	// 		set_fleet_queries(frm);
+	// 		return;
+	// 	}
+	// 	if (!frm.doc.project || !frm.doc.customer) {
+	// 		set_fleet_queries(frm);
+	// 		return;
+	// 	}
 
-		frappe.call({
-			method: "fleeto.api.truck_driver_assign.get_fleet_details_for_driver",
-			args: {
-				driver: frm.doc.driver,
-				project: frm.doc.project || "",
-				customer: frm.doc.customer || "",
-				company: frm.doc.company || "",
-				way_bill_name: frm.is_new() ? "" : frm.doc.name,
-			},
-			callback(r) {
-				apply_fleet_sync_result(frm, r.message || {}, "driver");
-			},
-		});
-	}
+	// 	frappe.call({
+	// 		method: "fleeto.api.truck_driver_assign.get_fleet_details_for_driver",
+	// 		args: {
+	// 			driver: frm.doc.driver,
+	// 			project: frm.doc.project || "",
+	// 			customer: frm.doc.customer || "",
+	// 			company: frm.doc.company || "",
+	// 			way_bill_name: frm.is_new() ? "" : frm.doc.name,
+	// 		},
+	// 		callback(r) {
+	// 			apply_fleet_sync_result(frm, r.message || {}, "driver");
+	// 		},
+	// 	});
+	// }
+
+	function set_vehicle_from_driver(frm) {
+    if (!frm.doc.driver) {
+        set_fleet_queries(frm);
+        return;
+    }
+    if (cint(frm.doc.outsource_transport)) {
+        set_fleet_queries(frm);
+        return;
+    }
+    // Must have at least project OR customer
+    if (!frm.doc.project && !frm.doc.customer) {
+        set_fleet_queries(frm);
+        return;
+    }
+
+    frappe.call({
+        method: "fleeto.api.truck_driver_assign.get_fleet_details_for_driver",
+        args: {
+            driver: frm.doc.driver,
+            project: frm.doc.project || "",
+            customer: frm.doc.customer || "",
+            company: frm.doc.company || "",
+            way_bill_name: frm.is_new() ? "" : frm.doc.name,
+        },
+        callback(r) {
+            apply_fleet_sync_result(frm, r.message || {}, "driver");
+        },
+    });
+}
 
 	function show_dispatch_availability_warning(data) {
 		if (!data || data.available_for_dispatch !== false) return;
@@ -1681,35 +1801,66 @@ function update_all_row_tooltips(frm) {
 		});
 	}
 
-	function set_driver_from_vehicle(frm) {
-		if (!frm.doc.vehicle) {
-			set_fleet_queries(frm);
-			return;
-		}
-		if (cint(frm.doc.outsource_transport)) {
-			set_fleet_queries(frm);
-			return;
-		}
-		if (!frm.doc.project || !frm.doc.customer) {
-			set_fleet_queries(frm);
-			return;
-		}
+	// function set_driver_from_vehicle(frm) {
+	// 	if (!frm.doc.vehicle) {
+	// 		set_fleet_queries(frm);
+	// 		return;
+	// 	}
+	// 	if (cint(frm.doc.outsource_transport)) {
+	// 		set_fleet_queries(frm);
+	// 		return;
+	// 	}
+	// 	if (!frm.doc.project || !frm.doc.customer) {
+	// 		set_fleet_queries(frm);
+	// 		return;
+	// 	}
 
-		frappe.call({
-			method: "fleeto.api.truck_driver_assign.get_fleet_details_for_vehicle",
-			args: {
-				vehicle: frm.doc.vehicle,
-				project: frm.doc.project || "",
-				customer: frm.doc.customer || "",
-				company: frm.doc.company || "",
-				way_bill_name: frm.is_new() ? "" : frm.doc.name,
-				outsource_transport: cint(frm.doc.outsource_transport),
-			},
-			callback(r) {
-				apply_fleet_sync_result(frm, r.message || {}, "vehicle");
-			},
-		});
-	}
+	// 	frappe.call({
+	// 		method: "fleeto.api.truck_driver_assign.get_fleet_details_for_vehicle",
+	// 		args: {
+	// 			vehicle: frm.doc.vehicle,
+	// 			project: frm.doc.project || "",
+	// 			customer: frm.doc.customer || "",
+	// 			company: frm.doc.company || "",
+	// 			way_bill_name: frm.is_new() ? "" : frm.doc.name,
+	// 			outsource_transport: cint(frm.doc.outsource_transport),
+	// 		},
+	// 		callback(r) {
+	// 			apply_fleet_sync_result(frm, r.message || {}, "vehicle");
+	// 		},
+	// 	});
+	// }
+
+	function set_driver_from_vehicle(frm) {
+    if (!frm.doc.vehicle) {
+        set_fleet_queries(frm);
+        return;
+    }
+    if (cint(frm.doc.outsource_transport)) {
+        set_fleet_queries(frm);
+        return;
+    }
+    // Must have either project or customer
+    if (!frm.doc.project && !frm.doc.customer) {
+        set_fleet_queries(frm);
+        return;
+    }
+
+    frappe.call({
+        method: "fleeto.api.truck_driver_assign.get_fleet_details_for_vehicle",
+        args: {
+            vehicle: frm.doc.vehicle,
+            project: frm.doc.project || "",
+            customer: frm.doc.customer || "",
+            company: frm.doc.company || "",
+            way_bill_name: frm.is_new() ? "" : frm.doc.name,
+            outsource_transport: cint(frm.doc.outsource_transport),
+        },
+        callback(r) {
+            apply_fleet_sync_result(frm, r.message || {}, "vehicle");
+        },
+    });
+}
 
 	function setup_sales_order_search(frm) {
     const html_field_name = 'order_number_or_booking_number_search';

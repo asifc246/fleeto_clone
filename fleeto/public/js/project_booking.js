@@ -775,15 +775,35 @@ function set_fleet_queries(frm) {
 	// 	return;
 	// }
 
-	frm.set_query("project_route", "custom_route_details", () => {
-		if (!frm.doc.custom_booking_project) {
-			return { filters: { name: ["in", []] } };
-		}
-		return {
-			query: "fleeto.api.project_route.waybill_route_query",
-			filters: { project: frm.doc.custom_booking_project },
-		};
-	});
+	// frm.set_query("project_route", "custom_route_details", () => {
+	// 	if (!frm.doc.custom_booking_project) {
+	// 		// return { filters: { name: ["in", []] } };
+    //         return {};
+	// 	}
+	// 	return {
+	// 		query: "fleeto.api.project_route.waybill_route_query",
+	// 		filters: { project: frm.doc.custom_booking_project },
+	// 	};
+	// });
+
+    frm.set_query("project_route", "custom_route_details", () => {
+    // If neither project nor customer is chosen, return no routes
+    if (!frm.doc.custom_booking_project && !frm.doc.customer) {
+        return {
+            filters: {
+                name: ["in", []],
+            },
+        };
+    }
+
+    return {
+        query: "fleeto.api.project_route.waybill_route_query",
+        filters: {
+            project: frm.doc.custom_booking_project || "",
+            customer: frm.doc.customer || "",
+        },
+    };
+});
 
     frm.set_query("custom_operation_template", () => {
         if (!frm.doc.custom_booking_project) {
