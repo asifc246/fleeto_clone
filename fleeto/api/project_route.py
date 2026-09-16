@@ -74,6 +74,74 @@ def _get_project_route_row_for_project(project: str, transport_route: str):
 
 	return None
 
+CUSTOMER_ROUTE_TABLE_FIELD = "custom_fleeto_customer_routes"  # Adjust if your Customer child table fieldname is different (e.g., custom_route_details)
+
+
+def _customer_has_route_table_field() -> bool:
+    meta = frappe.get_meta("Customer")
+    return meta.has_field(CUSTOMER_ROUTE_TABLE_FIELD)
+
+
+def _get_customer_route_row(customer_doc, transport_route: str):
+    routes = customer_doc.get(CUSTOMER_ROUTE_TABLE_FIELD) or []
+    for row in routes:
+        if (getattr(row, "transport_route", None) or "").strip() == transport_route:
+            return row
+    return None
+
+
+def _get_customer_route_row_for_customer(customer: str, transport_route: str):
+    customer = (customer or "").strip()
+    transport_route = (transport_route or "").strip()
+    if not customer or not transport_route:
+        return None
+
+    if not frappe.db.exists("Customer", customer):
+        return None
+
+    # 1. In-memory check if child table field exists on Customer meta
+    if _customer_has_route_table_field():
+        customer_doc = frappe.get_doc("Customer", customer)
+        row = _get_customer_route_row(customer_doc, transport_route)
+        if row:
+            return row
+
+    # 2. Database query fallback against the child table (Fleet Route)
+    child_doctype = "Fleet Route"
+    if frappe.db.has_column(child_doctype, "parent") and frappe.db.has_column(
+        child_doctype, "transport_route"
+    ):
+        fields = [
+            "transport_route",
+            "route_name",
+            "loading",
+            "off_loading",
+            "km",
+            "fuel_average",
+            "diesel_liters",
+            "diesel_price",
+            "diesel_amount",
+            "trip_amount",
+            "route_type",
+            "required_time",
+            "revenue",
+            "lolo",
+        ]
+        available = [field for field in fields if frappe.db.has_column(child_doctype, field)]
+        filters = {
+            "parent": customer,
+            "transport_route": transport_route,
+        }
+        if frappe.db.has_column(child_doctype, "parenttype"):
+            filters["parenttype"] = "Customer"
+        if frappe.db.has_column(child_doctype, "parentfield"):
+            filters["parentfield"] = CUSTOMER_ROUTE_TABLE_FIELD
+
+        row = frappe.db.get_value(child_doctype, filters, available, as_dict=True)
+        return frappe._dict(row) if row else None
+
+    return None
+
 
 def get_project_route_billing_amounts(project: str, transport_route: str) -> dict:
 	row = _get_project_route_row_for_project(project, transport_route)
@@ -173,6 +241,45 @@ def _get_project_transport_route_names(project: str) -> list[str]:
 
 	return []
 
+def _get_customer_transport_route_names(customer: str) -> list[str]:
+    customer = (customer or "").strip()
+    if not customer or not frappe.db.exists("Customer", customer) or not _customer_has_route_table_field():
+        return []
+
+    customer_doc = frappe.get_doc("Customer", customer)
+    names: list[str] = []
+    for row in customer_doc.get(CUSTOMER_ROUTE_TABLE_FIELD) or []:
+        transport_route = (row.transport_route or "").strip()
+        if transport_route:
+            names.append(transport_route)
+    if names:
+        return names
+
+    if frappe.db.has_column("Fleet Route", "parent") and frappe.db.has_column(
+        "Fleet Route", "transport_route"
+    ):
+        conditions = ["parent = %(customer)s", "IFNULL(transport_route, '') != ''"]
+        params = {"customer": customer}
+        if frappe.db.has_column("Fleet Route", "parenttype"):
+            conditions.append("parenttype = 'Customer'")
+        if frappe.db.has_column("Fleet Route", "parentfield"):
+            conditions.append("parentfield = %(parentfield)s")
+            params["parentfield"] = CUSTOMER_ROUTE_TABLE_FIELD
+        return [
+            name
+            for name in frappe.db.sql_list(
+                f"""
+                SELECT DISTINCT transport_route
+                FROM `tabFleet Route`
+                WHERE {" AND ".join(conditions)}
+                """,
+                params,
+            )
+            if name
+        ]
+
+    return []
+
 
 def validate_project_routes(doc, method=None):
 	seen: set[str] = set()
@@ -192,49 +299,129 @@ def validate_project_routes(doc, method=None):
 		seen.add(transport_route)
 
 
+# @frappe.whitelist()
+# @frappe.validate_and_sanitize_search_inputs
+# def global_transport_route_query(doctype, txt, searchfield, start, page_len, filters):
+# 	return frappe.db.sql(
+# 		"""
+# 		SELECT name, route_name, loading, off_loading
+# 		FROM `tabTransport Route`
+# 		WHERE route_name LIKE %(txt)s
+# 		ORDER BY route_name
+# 		LIMIT %(start)s, %(page_len)s
+# 		""",
+# 		{"txt": f"%{txt}%", "start": start, "page_len": page_len},
+# 	)
+
 @frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
 def global_transport_route_query(doctype, txt, searchfield, start, page_len, filters):
-	return frappe.db.sql(
-		"""
-		SELECT name, route_name, loading, off_loading
-		FROM `tabTransport Route`
-		WHERE route_name LIKE %(txt)s
-		ORDER BY route_name
-		LIMIT %(start)s, %(page_len)s
-		""",
-		{"txt": f"%{txt}%", "start": start, "page_len": page_len},
-	)
+    filters = filters or {}
+    parent_doc = (filters.get("parent") or filters.get("project") or filters.get("customer") or "").strip()
+    parenttype = (filters.get("parenttype") or "").strip()
 
+    conditions = ["(name LIKE %(txt)s OR route_name LIKE %(txt)s)"]
+    params = {
+        "txt": f"%{txt}%",
+        "start": cint(start),
+        "page_len": cint(page_len),
+    }
+
+    # Optional: Exclude routes already added to the parent child table
+    if parent_doc and frappe.db.has_column("Fleet Route", "parent"):
+        exclude_query = {"parent": parent_doc}
+        if parenttype and frappe.db.has_column("Fleet Route", "parenttype"):
+            exclude_query["parenttype"] = parenttype
+
+        existing_routes = frappe.get_all(
+            "Fleet Route",
+            filters=exclude_query,
+            pluck="transport_route",
+            distinct=True,
+        )
+        existing_routes = [r for r in existing_routes if r]
+        if existing_routes:
+            conditions.append("name NOT IN %(existing_routes)s")
+            params["existing_routes"] = tuple(existing_routes)
+
+    where_clause = " AND ".join(conditions)
+
+    return frappe.db.sql(
+        f"""
+        SELECT name, route_name, loading, off_loading
+        FROM `tabTransport Route`
+        WHERE {where_clause}
+        ORDER BY route_name
+        LIMIT %(start)s, %(page_len)s
+        """,
+        params,
+    )
+
+
+# @frappe.whitelist()
+# @frappe.validate_and_sanitize_search_inputs
+# def waybill_route_query(doctype, txt, searchfield, start, page_len, filters):
+# 	project = (filters.get("project") if filters else "") or ""
+# 	project = project.strip()
+# 	if not project:
+# 		return []
+
+# 	transport_routes = _get_project_transport_route_names(project)
+# 	if not transport_routes:
+# 		return []
+
+# 	return frappe.db.sql(
+# 		"""
+# 		SELECT name, route_name, loading, off_loading
+# 		FROM `tabTransport Route`
+# 		WHERE name IN %(transport_routes)s
+# 			AND route_name LIKE %(txt)s
+# 		ORDER BY route_name
+# 		LIMIT %(start)s, %(page_len)s
+# 		""",
+# 		{
+# 			"transport_routes": transport_routes,
+# 			"txt": f"%{txt}%",
+# 			"start": cint(start),
+# 			"page_len": cint(page_len),
+# 		},
+# 	)
 
 @frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
 def waybill_route_query(doctype, txt, searchfield, start, page_len, filters):
-	project = (filters.get("project") if filters else "") or ""
-	project = project.strip()
-	if not project:
-		return []
+    filters = filters or {}
+    project = (filters.get("project") or "").strip()
+    customer = (filters.get("customer") or "").strip()
 
-	transport_routes = _get_project_transport_route_names(project)
-	if not transport_routes:
-		return []
+    if not project and not customer:
+        return []
 
-	return frappe.db.sql(
-		"""
-		SELECT name, route_name, loading, off_loading
-		FROM `tabTransport Route`
-		WHERE name IN %(transport_routes)s
-			AND route_name LIKE %(txt)s
-		ORDER BY route_name
-		LIMIT %(start)s, %(page_len)s
-		""",
-		{
-			"transport_routes": transport_routes,
-			"txt": f"%{txt}%",
-			"start": cint(start),
-			"page_len": cint(page_len),
-		},
-	)
+    # Precedence: Project first, fallback to Customer
+    if project:
+        transport_routes = _get_project_transport_route_names(project)
+    else:
+        transport_routes = _get_customer_transport_route_names(customer)
+
+    if not transport_routes:
+        return []
+
+    return frappe.db.sql(
+        """
+        SELECT name, route_name, loading, off_loading
+        FROM `tabTransport Route`
+        WHERE name IN %(transport_routes)s
+            AND (name LIKE %(txt)s OR route_name LIKE %(txt)s)
+        ORDER BY route_name
+        LIMIT %(start)s, %(page_len)s
+        """,
+        {
+            "transport_routes": tuple(transport_routes),
+            "txt": f"%{txt}%",
+            "start": cint(start),
+            "page_len": cint(page_len),
+        },
+    )
 
 
 @frappe.whitelist()
@@ -298,6 +485,31 @@ def get_project_route_rates(project: str, transport_route: str):
 		custom_calculation = bool(cint(frappe.db.get_value("Project", project, "custom_custom_calculation")))
 
 	return _project_route_payload(row, transport_route, custom_calculation=custom_calculation)
+
+@frappe.whitelist()
+def get_customer_route_rates(customer: str, transport_route: str):
+    customer = (customer or "").strip()
+    transport_route = (transport_route or "").strip()
+    if not customer or not transport_route:
+        frappe.throw(_("Customer and Route are required."))
+
+    if not frappe.db.exists("Customer", customer):
+        frappe.throw(_("Customer {0} not found.").format(customer))
+    if not frappe.db.exists(TRANSPORT_ROUTE_DOCTYPE, transport_route):
+        frappe.throw(_("Transport Route {0} not found.").format(transport_route))
+
+    row = _get_customer_route_row_for_customer(customer, transport_route)
+    if not row:
+        frappe.throw(_("Route {0} is not configured on Customer {1}.").format(transport_route, customer))
+
+    custom_calculation = False
+    customer_meta = frappe.get_meta("Customer")
+    if customer_meta.has_field("custom_custom_calculation"):
+        custom_calculation = bool(cint(frappe.db.get_value("Customer", customer, "custom_custom_calculation")))
+    elif customer_meta.has_field("custom_calculation"):
+        custom_calculation = bool(cint(frappe.db.get_value("Customer", customer, "custom_calculation")))
+
+    return _project_route_payload(row, transport_route, custom_calculation=custom_calculation)
 
 
 @frappe.whitelist()

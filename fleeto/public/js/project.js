@@ -149,16 +149,6 @@ frappe.ui.form.on('Operations Table', {
     }
 });
 
-frappe.ui.form.on('Your Parent DocType', {
-    refresh: function(frm) {
-        render_operations_route_details(frm);
-    },
-    validate: function(frm) {
-        // Optional safety check before saving
-        return validate_all_operation_templates(frm);
-    }
-});
-
 function validate_all_operation_templates(frm) {
     const rows = frm.doc.custom_operations || [];
     const template_names = rows.map(r => r.operation_template).filter(Boolean);
