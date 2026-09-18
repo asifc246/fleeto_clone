@@ -770,40 +770,117 @@ async function render_activity_details(frm) {
     }
 }
 
+// function set_fleet_queries(frm) {
+// 	// if (frm.doc.docstatus === 1) {
+// 	// 	return;
+// 	// }
+
+// 	// frm.set_query("project_route", "custom_route_details", () => {
+// 	// 	if (!frm.doc.custom_booking_project) {
+// 	// 		// return { filters: { name: ["in", []] } };
+//     //         return {};
+// 	// 	}
+// 	// 	return {
+// 	// 		query: "fleeto.api.project_route.waybill_route_query",
+// 	// 		filters: { project: frm.doc.custom_booking_project },
+// 	// 	};
+// 	// });
+
+//     frm.set_query("project_route", "custom_route_details", () => {
+//     // If neither project nor customer is chosen, return no routes
+//     if (!frm.doc.custom_booking_project && !frm.doc.customer) {
+//         return {
+//             filters: {
+//                 name: ["in", []],
+//             },
+//         };
+//     }
+
+//     return {
+//         query: "fleeto.api.project_route.waybill_route_query",
+//         filters: {
+//             project: frm.doc.custom_booking_project || "",
+//             customer: frm.doc.customer || "",
+//         },
+//     };
+// });
+
+//     frm.set_query("custom_operation_template", () => {
+//         if (!frm.doc.custom_booking_project) {
+//             return { filters: { name: ["in", []] } };
+//         }
+//         return {
+//             query: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_project_operation_templates",
+//             filters: { project: frm.doc.custom_booking_project },
+//         };
+//     });
+// }
+
 function set_fleet_queries(frm) {
-	// if (frm.doc.docstatus === 1) {
-	// 	return;
-	// }
-
-	// frm.set_query("project_route", "custom_route_details", () => {
-	// 	if (!frm.doc.custom_booking_project) {
-	// 		// return { filters: { name: ["in", []] } };
-    //         return {};
-	// 	}
-	// 	return {
-	// 		query: "fleeto.api.project_route.waybill_route_query",
-	// 		filters: { project: frm.doc.custom_booking_project },
-	// 	};
-	// });
-
     frm.set_query("project_route", "custom_route_details", () => {
-    // If neither project nor customer is chosen, return no routes
-    if (!frm.doc.custom_booking_project && !frm.doc.customer) {
+        const project = frm.doc.custom_booking_project;
+        const customer = frm.doc.customer;
+
+        let allow_all = false;
+
+        // 1. Priority check: If Project exists, ONLY check the Project
+        if (project) {
+            frappe.call({
+                method: "frappe.client.get_value",
+                args: {
+                    doctype: "Project",
+                    filters: { name: project },
+                    fieldname: "custom_allow_all_routes"
+                },
+                async: false,
+                callback: function(r) {
+                    if (r.message && r.message.custom_allow_all_routes) {
+                        allow_all = true;
+                    }
+                }
+            });
+        } 
+        // 2. Fallback: Only check Customer if Project is NOT given
+        else if (customer) {
+            frappe.call({
+                method: "frappe.client.get_value",
+                args: {
+                    doctype: "Customer",
+                    filters: { name: customer },
+                    fieldname: "custom_allow_all_routes"
+                },
+                async: false,
+                callback: function(r) {
+                    if (r.message && r.message.custom_allow_all_routes) {
+                        allow_all = true;
+                    }
+                }
+            });
+        }
+
+        // If allow_all is checked on the prioritized record, show all routes
+        if (allow_all) {
+            return {};
+        }
+
+        // If neither project nor customer is chosen, return no routes
+        if (!project && !customer) {
+            return {
+                filters: {
+                    name: ["in", []],
+                },
+            };
+        }
+
+        // Standard filter query: pass project if present, otherwise pass customer
         return {
+            query: "fleeto.api.project_route.waybill_route_query",
             filters: {
-                name: ["in", []],
+                project: project || "",
+                customer: project ? "" : (customer || ""),
             },
         };
-    }
-
-    return {
-        query: "fleeto.api.project_route.waybill_route_query",
-        filters: {
-            project: frm.doc.custom_booking_project || "",
-            customer: frm.doc.customer || "",
-        },
-    };
-});
+    });
 
     frm.set_query("custom_operation_template", () => {
         if (!frm.doc.custom_booking_project) {

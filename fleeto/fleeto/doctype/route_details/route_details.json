@@ -25,6 +25,7 @@
  ],
  "fields": [
   {
+   "columns": 2,
    "description": "Routes configured on the linked Project under the Fleeto Routes tab.",
    "fieldname": "route_master",
    "fieldtype": "Link",
@@ -41,12 +42,14 @@
    "read_only": 1
   },
   {
+   "columns": 2,
    "fieldname": "loading",
    "fieldtype": "Data",
    "label": "Loading",
    "read_only": 1
   },
   {
+   "columns": 2,
    "fieldname": "off_loading",
    "fieldtype": "Data",
    "label": "Off Loading",
@@ -110,13 +113,16 @@
    "label": "Shipment Number"
   },
   {
+   "columns": 2,
    "fieldname": "activity",
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Activity",
-   "options": "\nEmpty Collection\nEmpty Delivery\nFull Receive\nFull Collection\nFull Delivery\nPort Shuttling\nPull Out\nDamage Collection\nDamage Delivery\nDamage Return\nDamage Repair\nLive Loading\nInbound\nOutbound"
+   "options": "\nEmpty Collection\nEmpty Delivery\nFull Receive\nFull Collection\nFull Delivery\nPort Shuttling\nPull Out\nDamage Collection\nDamage Delivery\nDamage Return\nDamage Repair\nLive Loading\nInbound\nOutbound",
+   "reqd": 1
   },
   {
+   "columns": 2,
    "fieldname": "revenue",
    "fieldtype": "Currency",
    "label": "Revenue",
@@ -132,7 +138,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-09-12 15:45:08.129174",
+ "modified": "2026-09-18 22:25:10.876381",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Route Details",
