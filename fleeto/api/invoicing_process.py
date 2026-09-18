@@ -68,6 +68,8 @@ def _normalize_waybill_names(waybill_names):
 		name = (name or "").strip()
 		if not name or name in seen:
 			continue
+		if name.lower() in {"total", "totals"}:
+			continue
 		seen.add(name)
 		names.append(name)
 	return names
@@ -365,7 +367,47 @@ def _create_waybill_purchase_order(waybill, posting_date):
 	po.set_missing_values()
 	po.insert(ignore_permissions=True)
 	po.submit()
+	_link_purchase_order_to_waybill(waybill.name, po.name, po.status)
 	return po.name
+
+
+def _link_purchase_order_to_waybill(waybill_name, purchase_order, status=None):
+	waybill_name = (waybill_name or "").strip()
+	purchase_order = (purchase_order or "").strip()
+	if not waybill_name or not purchase_order:
+		return
+
+	if not frappe.get_meta("Project Waybill").has_field("purchase_order"):
+		return
+
+	values = {"purchase_order": purchase_order}
+	if frappe.get_meta("Project Waybill").has_field("purchase_order_status"):
+		values["purchase_order_status"] = (
+			status or frappe.db.get_value("Purchase Order", purchase_order, "status") or ""
+		)
+
+	frappe.db.set_value("Project Waybill", waybill_name, values, update_modified=True)
+
+
+def sync_waybill_purchase_order_status(doc, method=None):
+	if not frappe.get_meta("Project Waybill").has_field("purchase_order"):
+		return
+	if not frappe.get_meta("Project Waybill").has_field("purchase_order_status"):
+		return
+
+	waybills = frappe.get_all(
+		"Project Waybill",
+		filters={"purchase_order": doc.name},
+		pluck="name",
+	)
+	status = "Cancelled" if method == "on_cancel" else (doc.status or "")
+	for waybill_name in waybills:
+		frappe.db.set_value(
+			"Project Waybill",
+			waybill_name,
+			{"purchase_order_status": status},
+			update_modified=True,
+		)
 
 
 def _mark_waybills_invoiced(waybill_names):

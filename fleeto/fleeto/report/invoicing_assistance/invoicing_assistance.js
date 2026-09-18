@@ -11,19 +11,40 @@ function get_report_filter_values(report) {
 	return values;
 }
 
+function is_waybill_data_row(row) {
+	const waybill = (row?.waybill || "").toString().trim();
+	if (!waybill || waybill === __("Total") || waybill === "Total") {
+		return false;
+	}
+	if (row?.is_total_row || row?.indent === -1) {
+		return false;
+	}
+	return true;
+}
+
 function get_selected_waybills(report) {
 	const checked = typeof report.get_checked_items === "function" ? report.get_checked_items() : [];
-	if (checked.length) {
-		return checked.map((row) => row.waybill).filter(Boolean);
-	}
-	return (report.data || [])
-		.filter((row) => (row.invoicing_status || "Uninvoiced") === "Uninvoiced")
+	const source = checked.length ? checked : report.data || [];
+	return source
+		.filter(is_waybill_data_row)
+		.filter((row) => {
+			if (checked.length) {
+				return true;
+			}
+			return (row.invoicing_status || "Uninvoiced") === "Uninvoiced";
+		})
 		.map((row) => row.waybill)
 		.filter(Boolean);
 }
 
 function format_currency_value(value) {
-	return frappe.format(value, { fieldtype: "Currency" });
+	const formatted = frappe.format(flt(value), { fieldtype: "Currency" });
+	if (typeof formatted === "string" && formatted.includes("<")) {
+		const tmp = document.createElement("div");
+		tmp.innerHTML = formatted;
+		return (tmp.textContent || tmp.innerText || "").trim() || String(flt(value));
+	}
+	return formatted;
 }
 
 function render_summary_card(label, value, tone) {
