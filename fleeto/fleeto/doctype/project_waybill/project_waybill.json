@@ -18,6 +18,8 @@
   "column_break_kkhc",
   "operation_type",
   "sales_invoice",
+  "purchase_order",
+  "purchase_order_status",
   "status",
   "invoicing_status",
   "remarks",
@@ -534,6 +536,24 @@
    "label": "Sales Invoice",
    "no_copy": 1,
    "options": "Sales Invoice",
+   "read_only": 1
+  },
+  {
+   "fieldname": "purchase_order",
+   "fieldtype": "Link",
+   "label": "Purchase Order",
+   "no_copy": 1,
+   "options": "Purchase Order",
+   "read_only": 1
+  },
+  {
+   "depends_on": "purchase_order",
+   "fetch_from": "purchase_order.status",
+   "fetch_if_empty": 1,
+   "fieldname": "purchase_order_status",
+   "fieldtype": "Data",
+   "label": "Purchase Order Status",
+   "no_copy": 1,
    "read_only": 1
   },
   {

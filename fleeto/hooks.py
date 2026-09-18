@@ -86,6 +86,11 @@ doc_events = {
 	"Vehicle": {
 		"validate": "fleeto.api.vehicle.validate_vehicle_license_plate",
 	},
+	"Purchase Order": {
+		"on_submit": "fleeto.api.invoicing_process.sync_waybill_purchase_order_status",
+		"on_update_after_submit": "fleeto.api.invoicing_process.sync_waybill_purchase_order_status",
+		"on_cancel": "fleeto.api.invoicing_process.sync_waybill_purchase_order_status",
+	},
 }
 
 override_doctype_class = {
