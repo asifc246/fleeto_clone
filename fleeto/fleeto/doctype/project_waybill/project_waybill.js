@@ -1604,164 +1604,489 @@ function update_all_row_tooltips(frm) {
 		});
 	}
 
-	function set_fleet_queries(frm) {
-		if (frm.doc.docstatus === 1) return;
+	// function set_fleet_queries(frm) {
+	// 	if (frm.doc.docstatus === 1) return;
 
-		// frm.set_query("route_master", "route_details", () => {
-		// 	if (!frm.doc.project) {
-		// 		return {};
-		// 		// return { filters: { name: ["in", []] } };
-		// 	}
-		// 	return {
-		// 		query: "fleeto.api.project_route.waybill_route_query",
-		// 		filters: { project: frm.doc.project },
-		// 	};
-		// });
+	// 	// frm.set_query("route_master", "route_details", () => {
+	// 	// 	if (!frm.doc.project) {
+	// 	// 		return {};
+	// 	// 		// return { filters: { name: ["in", []] } };
+	// 	// 	}
+	// 	// 	return {
+	// 	// 		query: "fleeto.api.project_route.waybill_route_query",
+	// 	// 		filters: { project: frm.doc.project },
+	// 	// 	};
+	// 	// });
 
-			frm.set_query("route_master", "route_details", () => {
-		// If neither project nor customer is chosen, return no routes
-		if (!frm.doc.project && !frm.doc.customer) {
-			return {
-				filters: {
-					name: ["in", []],
-				},
-			};
-		}
-
-		return {
-			query: "fleeto.api.project_route.waybill_route_query",
-			filters: {
-				project: frm.doc.project || "",
-				customer: frm.doc.customer || "",
-			},
-		};
-	});
-
-		frm.set_query("vehicle", () => {
-			if (cint(frm.doc.outsource_transport)) {
-				return {
-					query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
-					filters: {
-						outsource_transport: 1,
-					},
-				};
-			}
-			return {
-				query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
-				filters: {
-					project: frm.doc.project || "",
-					customer: frm.doc.customer || "",
-					company: frm.doc.company || "",
-					current_vehicle: frm.doc.vehicle || "",
-				},
-			};
-		});
-
-		frm.set_query("driver", () => {
-			if (cint(frm.doc.outsource_transport)) {
-				return {
-					filters: {
-						custom_driver_type: "Hired Employee",
-					},
-				};
-			}
-			return {
-				query: "fleeto.api.truck_driver_assign.driver_query_for_way_bill",
-				filters: {
-					project: frm.doc.project || "",
-					customer: frm.doc.customer || "",
-					company: frm.doc.company || "",
-					current_driver: frm.doc.driver || "",
-				},
-			};
-		});
-
-		frm.set_query("operation_template", () => {
-			if (!frm.doc.project) {
-				return { filters: { name: ["in", []] } };
-			}
-			return {
-				query: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_project_operation_templates",
-				filters: { project: frm.doc.project },
-			};
-		});
-
-		if (cint(frm.doc.outsource_transport)) {
-			frm.set_query("transporter", () => ({
-				filters: {
-					is_transporter: 1,
-				},
-			}));
-		} else {
-			frm.set_query("transporter", () => ({
-				filters: {
-					is_transporter: 1,
-					supplier_group: "Subcontractors & Transport",
-				},
-			}));
-		}
-	}
-
-	function apply_fleet_sync_result(frm, data, source_field) {
-		if (data.belongs_to_scope === false) {
-			frm._fleeto_syncing_fleet = true;
-			if (source_field === "driver" || data.rejected_driver) {
-				frm.set_value("driver", "");
-			}
-			if (source_field === "vehicle" || data.rejected_vehicle) {
-				frm.set_value("vehicle", "");
-			}
-			frm._fleeto_syncing_fleet = false;
-			set_fleet_queries(frm);
-			frappe.msgprint({
-				title: __("Not Assigned"),
-				message:
-					data.scope_message ||
-					__("The selected driver or vehicle is not assigned to this project and customer."),
-				indicator: "orange",
-			});
-			return;
-		}
-
-		frm._fleeto_syncing_fleet = true;
-		if (source_field === "driver") {
-			console.log(data.vehicle,"pling")
-			frm.set_value("vehicle", data.vehicle || "");
-		} else if (source_field === "vehicle") {
-			frm.set_value("driver", data.driver || "");
-		}
-		frm._fleeto_syncing_fleet = false;
-		set_fleet_queries(frm);
-		show_dispatch_availability_warning(data);
-	}
-
-	// function set_vehicle_from_driver(frm) {
-	// 	if (!frm.doc.driver) {
-	// 		frm.set_value("vehicle", "");
-	// 		set_fleet_queries(frm);
-	// 		return;
-	// 	}
-	// 	if (!frm.doc.project || !frm.doc.customer) {
-	// 		set_fleet_queries(frm);
-	// 		return;
+	// 		frm.set_query("route_master", "route_details", () => {
+	// 	// If neither project nor customer is chosen, return no routes
+	// 	if (!frm.doc.project && !frm.doc.customer) {
+	// 		return {
+	// 			filters: {
+	// 				name: ["in", []],
+	// 			},
+	// 		};
 	// 	}
 
-	// 	frappe.call({
-	// 		method: "fleeto.api.truck_driver_assign.get_fleet_details_for_driver",
-	// 		args: {
-	// 			driver: frm.doc.driver,
+	// 	return {
+	// 		query: "fleeto.api.project_route.waybill_route_query",
+	// 		filters: {
 	// 			project: frm.doc.project || "",
 	// 			customer: frm.doc.customer || "",
-	// 			company: frm.doc.company || "",
-	// 			way_bill_name: frm.is_new() ? "" : frm.doc.name,
 	// 		},
-	// 		callback(r) {
-	// 			apply_fleet_sync_result(frm, r.message || {}, "driver");
-	// 		},
+	// 	};
+	// });
+
+	// 	frm.set_query("vehicle", () => {
+	// 		if (cint(frm.doc.outsource_transport)) {
+	// 			return {
+	// 				query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
+	// 				filters: {
+	// 					outsource_transport: 1,
+	// 				},
+	// 			};
+	// 		}
+	// 		return {
+	// 			query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
+	// 			filters: {
+	// 				project: frm.doc.project || "",
+	// 				customer: frm.doc.customer || "",
+	// 				company: frm.doc.company || "",
+	// 				current_vehicle: frm.doc.vehicle || "",
+	// 			},
+	// 		};
 	// 	});
+
+	// 	frm.set_query("driver", () => {
+	// 		if (cint(frm.doc.outsource_transport)) {
+	// 			return {
+	// 				filters: {
+	// 					custom_driver_type: "Hired Employee",
+	// 				},
+	// 			};
+	// 		}
+	// 		return {
+	// 			query: "fleeto.api.truck_driver_assign.driver_query_for_way_bill",
+	// 			filters: {
+	// 				project: frm.doc.project || "",
+	// 				customer: frm.doc.customer || "",
+	// 				company: frm.doc.company || "",
+	// 				current_driver: frm.doc.driver || "",
+	// 			},
+	// 		};
+	// 	});
+
+	// 	frm.set_query("operation_template", () => {
+	// 		if (!frm.doc.project) {
+	// 			return { filters: { name: ["in", []] } };
+	// 		}
+	// 		return {
+	// 			query: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_project_operation_templates",
+	// 			filters: { project: frm.doc.project },
+	// 		};
+	// 	});
+
+	// 	if (cint(frm.doc.outsource_transport)) {
+	// 		frm.set_query("transporter", () => ({
+	// 			filters: {
+	// 				is_transporter: 1,
+	// 			},
+	// 		}));
+	// 	} else {
+	// 		frm.set_query("transporter", () => ({
+	// 			filters: {
+	// 				is_transporter: 1,
+	// 				supplier_group: "Subcontractors & Transport",
+	// 			},
+	// 		}));
+	// 	}
 	// }
 
-	function set_vehicle_from_driver(frm) {
+	function set_fleet_queries(frm) {
+    if (frm.doc.docstatus === 1) return;
+
+    // Helper: Checks master flags prioritizing Project over Customer
+    const check_master_flags = () => {
+        let allow_all_routes = false;
+        let allow_all_driver_vehicle = false;
+
+        if (frm.doc.project) {
+            frappe.call({
+                method: "frappe.client.get_value",
+                args: {
+                    doctype: "Project",
+                    filters: { name: frm.doc.project },
+                    fieldname: ["custom_allow_all_routes", "custom_allow_all_driver_and_vehicle"]
+                },
+                async: false,
+                callback: function(r) {
+                    if (r.message) {
+                        allow_all_routes = Boolean(r.message.custom_allow_all_routes);
+                        allow_all_driver_vehicle = Boolean(r.message.custom_allow_all_driver_and_vehicle);
+                    }
+                }
+            });
+        } else if (frm.doc.customer) {
+            frappe.call({
+                method: "frappe.client.get_value",
+                args: {
+                    doctype: "Customer",
+                    filters: { name: frm.doc.customer },
+                    fieldname: ["custom_allow_all_routes", "custom_allow_all_driver_and_vehicle"]
+                },
+                async: false,
+                callback: function(r) {
+                    if (r.message) {
+                        allow_all_routes = Boolean(r.message.custom_allow_all_routes);
+                        allow_all_driver_vehicle = Boolean(r.message.custom_allow_all_driver_and_vehicle);
+                    }
+                }
+            });
+        }
+
+        return { allow_all_routes, allow_all_driver_vehicle };
+    };
+
+    // 1. Route Master Query
+    frm.set_query("route_master", "route_details", () => {
+        const { allow_all_routes } = check_master_flags();
+
+        if (allow_all_routes) {
+            return {};
+        }
+
+        if (!frm.doc.project && !frm.doc.customer) {
+            return {
+                filters: {
+                    name: ["in", []],
+                },
+            };
+        }
+
+        return {
+            query: "fleeto.api.project_route.waybill_route_query",
+            filters: {
+                project: frm.doc.project || "",
+                customer: frm.doc.project ? "" : (frm.doc.customer || ""),
+            },
+        };
+    });
+
+    // 2. Vehicle Query
+    frm.set_query("vehicle", () => {
+        if (cint(frm.doc.outsource_transport)) {
+            return {
+                query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
+                filters: {
+                    outsource_transport: 1,
+                },
+            };
+        }
+
+        const { allow_all_driver_vehicle } = check_master_flags();
+
+        // If allow-all is enabled, filter strictly by status availability
+        if (allow_all_driver_vehicle) {
+            return {
+                filters: {
+					// custom_fleet_status: ["in", ["Available", ""]],
+                    custom_allocation_status: ["in", ["Available", ""]],
+                },
+            };
+        }
+
+        return {
+            query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
+            filters: {
+                project: frm.doc.project || "",
+                customer: frm.doc.project ? "" : (frm.doc.customer || ""),
+                company: frm.doc.company || "",
+                current_vehicle: frm.doc.vehicle || "",
+            },
+        };
+    });
+
+    // 3. Driver Query
+    frm.set_query("driver", () => {
+        if (cint(frm.doc.outsource_transport)) {
+            return {
+                filters: {
+                    custom_driver_type: "Hired Employee",
+                },
+            };
+        }
+
+        const { allow_all_driver_vehicle } = check_master_flags();
+
+        // If allow-all is enabled, filter strictly by status availability
+        if (allow_all_driver_vehicle) {
+            return {
+                filters: {
+                    // custom_fleet_availability: ["in", ["Available", ""]],
+                    custom_allocation_status: ["in", ["Available", ""]],
+                    
+                },
+            };
+        }
+
+        return {
+            query: "fleeto.api.truck_driver_assign.driver_query_for_way_bill",
+            filters: {
+                project: frm.doc.project || "",
+                customer: frm.doc.project ? "" : (frm.doc.customer || ""),
+                company: frm.doc.company || "",
+                current_driver: frm.doc.driver || "",
+            },
+        };
+    });
+
+    // 4. Operation Template Query
+    frm.set_query("operation_template", () => {
+        if (!frm.doc.project) {
+            return { filters: { name: ["in", []] } };
+        }
+        return {
+            query: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_project_operation_templates",
+            filters: { project: frm.doc.project },
+        };
+    });
+
+    // 5. Transporter Query
+    if (cint(frm.doc.outsource_transport)) {
+        frm.set_query("transporter", () => ({
+            filters: {
+                is_transporter: 1,
+            },
+        }));
+    } else {
+        frm.set_query("transporter", () => ({
+            filters: {
+                is_transporter: 1,
+                supplier_group: "Subcontractors & Transport",
+            },
+        }));
+    }
+}
+
+// 	function apply_fleet_sync_result(frm, data, source_field) {
+// 		if (data.belongs_to_scope === false) {
+// 			frm._fleeto_syncing_fleet = true;
+// 			if (source_field === "driver" || data.rejected_driver) {
+// 				frm.set_value("driver", "");
+// 			}
+// 			if (source_field === "vehicle" || data.rejected_vehicle) {
+// 				frm.set_value("vehicle", "");
+// 			}
+// 			frm._fleeto_syncing_fleet = false;
+// 			set_fleet_queries(frm);
+// 			frappe.msgprint({
+// 				title: __("Not Assigned"),
+// 				message:
+// 					data.scope_message ||
+// 					__("The selected driver or vehicle is not assigned to this project and customer."),
+// 				indicator: "orange",
+// 			});
+// 			return;
+// 		}
+
+// 		frm._fleeto_syncing_fleet = true;
+// 		if (source_field === "driver") {
+// 			console.log(data.vehicle,"pling")
+// 			frm.set_value("vehicle", data.vehicle || "");
+// 		} else if (source_field === "vehicle") {
+// 			frm.set_value("driver", data.driver || "");
+// 		}
+// 		frm._fleeto_syncing_fleet = false;
+// 		set_fleet_queries(frm);
+// 		show_dispatch_availability_warning(data);
+// 	}
+
+// 	// function set_vehicle_from_driver(frm) {
+// 	// 	if (!frm.doc.driver) {
+// 	// 		frm.set_value("vehicle", "");
+// 	// 		set_fleet_queries(frm);
+// 	// 		return;
+// 	// 	}
+// 	// 	if (!frm.doc.project || !frm.doc.customer) {
+// 	// 		set_fleet_queries(frm);
+// 	// 		return;
+// 	// 	}
+
+// 	// 	frappe.call({
+// 	// 		method: "fleeto.api.truck_driver_assign.get_fleet_details_for_driver",
+// 	// 		args: {
+// 	// 			driver: frm.doc.driver,
+// 	// 			project: frm.doc.project || "",
+// 	// 			customer: frm.doc.customer || "",
+// 	// 			company: frm.doc.company || "",
+// 	// 			way_bill_name: frm.is_new() ? "" : frm.doc.name,
+// 	// 		},
+// 	// 		callback(r) {
+// 	// 			apply_fleet_sync_result(frm, r.message || {}, "driver");
+// 	// 		},
+// 	// 	});
+// 	// }
+
+// 	function set_vehicle_from_driver(frm) {
+//     if (!frm.doc.driver) {
+//         set_fleet_queries(frm);
+//         return;
+//     }
+//     if (cint(frm.doc.outsource_transport)) {
+//         set_fleet_queries(frm);
+//         return;
+//     }
+//     // Must have at least project OR customer
+//     if (!frm.doc.project && !frm.doc.customer) {
+//         set_fleet_queries(frm);
+//         return;
+//     }
+
+//     frappe.call({
+//         method: "fleeto.api.truck_driver_assign.get_fleet_details_for_driver",
+//         args: {
+//             driver: frm.doc.driver,
+//             project: frm.doc.project || "",
+//             customer: frm.doc.customer || "",
+//             company: frm.doc.company || "",
+//             way_bill_name: frm.is_new() ? "" : frm.doc.name,
+//         },
+//         callback(r) {
+//             apply_fleet_sync_result(frm, r.message || {}, "driver");
+//         },
+//     });
+// }
+
+// Helper: Checks master flags prioritizing Project over Customer
+function check_master_flags(frm) {
+    let allow_all_routes = false;
+    let allow_all_driver_vehicle = false;
+
+    if (frm.doc.project) {
+        frappe.call({
+            method: "frappe.client.get_value",
+            args: {
+                doctype: "Project",
+                filters: { name: frm.doc.project },
+                fieldname: ["custom_allow_all_routes", "custom_allow_all_driver_and_vehicle"],
+            },
+            async: false,
+            callback: function (r) {
+                if (r.message) {
+                    allow_all_routes = Boolean(r.message.custom_allow_all_routes);
+                    allow_all_driver_vehicle = Boolean(r.message.custom_allow_all_driver_and_vehicle);
+                }
+            },
+        });
+    } else if (frm.doc.customer) {
+        frappe.call({
+            method: "frappe.client.get_value",
+            args: {
+                doctype: "Customer",
+                filters: { name: frm.doc.customer },
+                fieldname: ["custom_allow_all_routes", "custom_allow_all_driver_and_vehicle"],
+            },
+            async: false,
+            callback: function (r) {
+                if (r.message) {
+                    allow_all_routes = Boolean(r.message.custom_allow_all_routes);
+                    allow_all_driver_vehicle = Boolean(r.message.custom_allow_all_driver_and_vehicle);
+                }
+            },
+        });
+    }
+
+    return { allow_all_routes, allow_all_driver_vehicle };
+}
+
+// function apply_fleet_sync_result(frm, data, source_field) {
+//     if (data.belongs_to_scope === false) {
+//         frm._fleeto_syncing_fleet = true;
+//         if (source_field === "driver" || data.rejected_driver) {
+//             frm.set_value("driver", "");
+//         }
+//         if (source_field === "vehicle" || data.rejected_vehicle) {
+//             frm.set_value("vehicle", "");
+//         }
+//         frm._fleeto_syncing_fleet = false;
+//         set_fleet_queries(frm);
+//         frappe.msgprint({
+//             title: __("Not Assigned"),
+//             message:
+//                 data.scope_message ||
+//                 __("The selected driver or vehicle is not assigned to this project and customer."),
+//             indicator: "orange",
+//         });
+//         return;
+//     }
+
+//     const { allow_all_driver_vehicle } = check_master_flags(frm);
+
+//     // If allow_all is active, do not auto-populate the paired field
+//     if (!allow_all_driver_vehicle) {
+//         frm._fleeto_syncing_fleet = true;
+//         if (source_field === "driver") {
+//             frm.set_value("vehicle", data.vehicle || "");
+//         } else if (source_field === "vehicle") {
+//             frm.set_value("driver", data.driver || "");
+//         }
+//         frm._fleeto_syncing_fleet = false;
+//     }
+
+//     set_fleet_queries(frm);
+//     show_dispatch_availability_warning(data);
+// }
+
+function apply_fleet_sync_result(frm, data, source_field) {
+    if (data.belongs_to_scope === false) {
+        frm._fleeto_syncing_fleet = true;
+        if (source_field === "driver" || data.rejected_driver) {
+            frm.set_value("driver", "");
+        }
+        if (source_field === "vehicle" || data.rejected_vehicle) {
+            frm.set_value("vehicle", "");
+        }
+        frm._fleeto_syncing_fleet = false;
+        set_fleet_queries(frm);
+        frappe.msgprint({
+            title: __("Not Assigned"),
+            message:
+                data.scope_message ||
+                __("The selected driver or vehicle is not assigned to this project and customer."),
+            indicator: "orange",
+        });
+        return;
+    }
+
+    const { allow_all_driver_vehicle } = check_master_flags(frm);
+
+    frm._fleeto_syncing_fleet = true;
+
+    if (source_field === "vehicle") {
+        // Populate if driver is returned (either scoped assignment or general active assignment)
+        if (data.driver) {
+            frm.set_value("driver", data.driver);
+        } else if (!allow_all_driver_vehicle) {
+            frm.set_value("driver", "");
+        }
+    } else if (source_field === "driver") {
+        // Populate if vehicle is returned
+        if (data.vehicle) {
+            frm.set_value("vehicle", data.vehicle);
+        } else if (!allow_all_driver_vehicle) {
+            frm.set_value("vehicle", "");
+        }
+    }
+
+    frm._fleeto_syncing_fleet = false;
+
+    set_fleet_queries(frm);
+    show_dispatch_availability_warning(data);
+}	
+
+function set_vehicle_from_driver(frm) {
+    if (frm._fleeto_syncing_fleet) return;
+
     if (!frm.doc.driver) {
         set_fleet_queries(frm);
         return;

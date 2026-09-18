@@ -195,10 +195,10 @@ async function render_sales_invoice_pricing_ui(frm) {
     let field = frm.fields_dict.custom_trip_config_html;
     if (!field) return;
 
-    if (!frm.doc.project) {
+    if (!frm.doc.project && !frm.doc.customer) {
         field.$wrapper.html(`
             <div class="alert alert-warning mb-0 text-center font-weight-bold" style="border:1px solid #ffeeba; background-color:#fff3cd; color:#856404; border-radius:8px;">
-                <i class="fa fa-info-circle mr-1"></i> Please select a <strong>Project</strong> above to view and configure transport rates.
+                <i class="fa fa-info-circle mr-1"></i> Please select a <strong>Project</strong> / <strong>Customer</strong> above to view and configure transport rates.
             </div>
         `);
         return;
@@ -215,7 +215,19 @@ async function render_sales_invoice_pricing_ui(frm) {
         });
     }
 
-    let routes = await get_routes_for_project(frm.doc.project);
+    // let routes = await get_routes_for_project(frm.doc.project);
+
+    let routes = await get_routes_for_project(frm.doc.project || frm.doc.customer);
+
+    // let routes = [];
+
+    // if (frm.doc.project) {
+    // routes = await get_routes_for_project(frm.doc.project);
+    // }
+
+    // if ((!routes || routes.length === 0) && frm.doc.customer) {
+    // routes = await get_routes_for_customer(frm.doc.customer);
+    // }
 
     let route_options = `<option value="">Select Route Leg (${routes.length} found)...</option>` +
         routes.map(r => `<option value="${frappe.utils.escape_html(r.name)}" data-loading="${frappe.utils.escape_html(r.loading || '')}" data-offloading="${frappe.utils.escape_html(r.off_loading || '')}">${frappe.utils.escape_html(r.route_name || r.name)}</option>`).join('');

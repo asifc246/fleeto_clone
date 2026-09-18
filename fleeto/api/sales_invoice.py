@@ -131,34 +131,107 @@ def _get_project_transport_route_names(project):
     return [r[0] for r in wb_routes if r[0]]
 
 
-@frappe.whitelist()
-def get_project_routes(project: str):
-    """
-    Returns all routes configured under Project's custom_fleeto_project_routes child table.
-    """
-    project = (project or "").strip()
-    if not project or not frappe.db.exists("Project", project):
-        return []
+# @frappe.whitelist()
+# def get_project_routes(project: str):
+#     """
+#     Returns all routes configured under Project's custom_fleeto_project_routes child table.
+#     """
+#     project = (project or "").strip()
+#     if not project or not frappe.db.exists("Project", project):
+#         return []
 
-    project_doc = frappe.get_cached_doc("Project", project)
-    rows = project_doc.get(PROJECT_ROUTE_TABLE_FIELD) or []
+#     project_doc = frappe.get_cached_doc("Project", project)
+#     rows = project_doc.get(PROJECT_ROUTE_TABLE_FIELD) or []
 
-    if not rows:
-        fallback_names = _get_project_transport_route_names(project)
-        rows = [frappe._dict(transport_route=name) for name in fallback_names]
+#     if not rows:
+#         fallback_names = _get_project_transport_route_names(project)
+#         rows = [frappe._dict(transport_route=name) for name in fallback_names]
 
-    routes = []
-    seen = set()
+#     routes = []
+#     seen = set()
 
+#     for row in rows:
+#         transport_route = (
+#             getattr(row, "route", None)
+#             or getattr(row, "transport_route", None)
+#             or getattr(row, "route_master", None)
+#             or getattr(row, "route_name", None)
+#             or ""
+#         ).strip()
+
+#         if not transport_route or transport_route in seen:
+#             continue
+
+#         seen.add(transport_route)
+
+#         route_master_data = frappe.db.get_value(
+#             TRANSPORT_ROUTE_DOCTYPE,
+#             transport_route,
+#             ["route_name", "loading", "off_loading"],
+#             as_dict=True
+#         ) or {}
+
+#         routes.append({
+#             "name": transport_route,
+#             "transport_route": transport_route,
+#             "route_name": getattr(row, "route_name", None) or route_master_data.get("route_name") or transport_route,
+#             "loading": getattr(row, "loading", None) or route_master_data.get("loading") or "",
+#             "off_loading": getattr(row, "off_loading", None) or route_master_data.get("off_loading") or ""
+#         })
+
+#     return routes
+
+PROJECT_ROUTE_TABLE_FIELD = "custom_fleeto_project_routes"
+CUSTOMER_ROUTE_TABLE_FIELD = "custom_fleeto_customer_routes"
+TRANSPORT_ROUTE_DOCTYPE = "Transport Route"
+
+
+def _extract_route_rows(doc, child_table_field):
+    """Helper to extract distinct route names from a child table."""
+    rows = doc.get(child_table_field) or []
+    extracted = []
     for row in rows:
-        transport_route = (
+        r = (
             getattr(row, "route", None)
             or getattr(row, "transport_route", None)
             or getattr(row, "route_master", None)
             or getattr(row, "route_name", None)
             or ""
         ).strip()
+        if r:
+            extracted.append(r)
+    return extracted
 
+
+@frappe.whitelist()
+def get_project_routes(project: str):
+    """
+    Returns routes for the given project.
+    Falls back to Customer's custom_fleeto_customer_routes if Project has none.
+    """
+    project = (project or "").strip()
+    if not project or not frappe.db.exists("Project", project):
+        return []
+
+    # 1. Fetch from Project
+    project_doc = frappe.get_cached_doc("Project", project)
+    route_names = _extract_route_rows(project_doc, PROJECT_ROUTE_TABLE_FIELD)
+
+    # 2. Fallback: Check submitted waybills
+    if not route_names:
+        route_names = _get_project_transport_route_names(project)
+
+    # 3. Fallback: Check Project's Customer routes
+    customer = project_doc.customer
+    if not route_names and customer and frappe.db.exists("Customer", customer):
+        customer_doc = frappe.get_cached_doc("Customer", customer)
+        route_names = _extract_route_rows(customer_doc, CUSTOMER_ROUTE_TABLE_FIELD)
+
+    # 4. Format payload for JS
+    routes = []
+    seen = set()
+
+    for transport_route in route_names:
         if not transport_route or transport_route in seen:
             continue
 
@@ -174,9 +247,9 @@ def get_project_routes(project: str):
         routes.append({
             "name": transport_route,
             "transport_route": transport_route,
-            "route_name": getattr(row, "route_name", None) or route_master_data.get("route_name") or transport_route,
-            "loading": getattr(row, "loading", None) or route_master_data.get("loading") or "",
-            "off_loading": getattr(row, "off_loading", None) or route_master_data.get("off_loading") or ""
+            "route_name": route_master_data.get("route_name") or transport_route,
+            "loading": route_master_data.get("loading") or "",
+            "off_loading": route_master_data.get("off_loading") or ""
         })
 
     return routes
