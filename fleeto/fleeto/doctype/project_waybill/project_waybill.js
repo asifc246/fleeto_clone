@@ -433,33 +433,73 @@ const ALL_ACTIVITIES = [
         }
 
         // 3. Project takes priority (handles both "project only" and "both project and customer")
-        if (frm.doc.project) {
-            frappe.call({
-                method: "fleeto.api.project_route.get_project_route_rates",
-                args: {
-                    project: frm.doc.project,
-                    transport_route: row.route_master,
-                },
-                callback(r) {
-                    handle_route_rate_response(frm, cdt, cdn, row, r.message || {}, __("current Project"));
-                },
-            });
-            return;
-        }
+        // if (frm.doc.project) {
+        //     frappe.call({
+        //         method: "fleeto.api.project_route.get_project_route_rates",
+        //         args: {
+        //             project: frm.doc.project,
+        //             transport_route: row.route_master,
+        //         },
+        //         callback(r) {
+        //             handle_route_rate_response(frm, cdt, cdn, row, r.message || {}, __("current Project"));
+        //         },
+        //     });
+        //     return;
+        // }
 
-        // 4. Customer-only scenario (runs ONLY when project is blank/empty)
-        if (frm.doc.customer) {
-            frappe.call({
-                method: "fleeto.api.project_route.get_customer_route_rates",
-                args: {
-                    customer: frm.doc.customer,
-                    transport_route: row.route_master,
-                },
-                callback(r) {
-                    handle_route_rate_response(frm, cdt, cdn, row, r.message || {}, __("current Customer"));
-                },
-            });
-        }
+        // // 4. Customer-only scenario (runs ONLY when project is blank/empty)
+        // if (frm.doc.customer) {
+        //     frappe.call({
+        //         method: "fleeto.api.project_route.get_customer_route_rates",
+        //         args: {
+        //             customer: frm.doc.customer,
+        //             transport_route: row.route_master,
+        //         },
+        //         callback(r) {
+        //             handle_route_rate_response(frm, cdt, cdn, row, r.message || {}, __("current Customer"));
+        //         },
+        //     });
+        // }
+
+		const flags = check_master_flags(frm);
+
+		// 1. Project-specific rates (if project exists AND all routes is NOT allowed)
+		if (frm.doc.project && !flags.allow_all_routes) {
+			frappe.call({
+				method: "fleeto.api.project_route.get_project_route_rates",
+				args: {
+					project: frm.doc.project,
+					transport_route: row.route_master,
+				},
+				callback(r) {
+					handle_route_rate_response(frm, cdt, cdn, row, r.message || {}, __("current Project"));
+				},
+			});
+		}
+		// 2. Customer-specific rates (if customer exists AND all routes is NOT allowed)
+		else if (frm.doc.customer && !flags.allow_all_routes && !frm.doc.project) {
+			frappe.call({
+				method: "fleeto.api.project_route.get_customer_route_rates",
+				args: {
+					customer: frm.doc.customer,
+					transport_route: row.route_master,
+				},
+				callback(r) {
+					handle_route_rate_response(frm, cdt, cdn, row, r.message || {}, __("current Customer"));
+				},
+			});
+		}
+		// 3. Fallback: runs when allow_all_routes is true, OR neither project nor customer is present
+		else {
+			frappe.db.get_value(
+				"Transport Route",
+				row.route_master,
+				["route_name", "activity", "loading", "off_loading", "route_type"],
+				(rates) => {
+                    apply_booking_rates_to_row(frm, cdt, cdn, rates || {});
+                }
+			);
+		}
     },
 
 		km(frm, cdt, cdn) {
@@ -483,7 +523,7 @@ const ALL_ACTIVITIES = [
 		trip_amount(frm) {
 			calculate_trip_totals_silent(frm, true);
 		},
-		activity(frm,cdt,cn){
+		activity(frm,cdt,cdn){
 			update_activity_options(frm);
 
 			let row = locals[cdt][cdn]; // Declare row here
@@ -593,6 +633,34 @@ function update_activity_options(frm) {
     frm.refresh_field("route_details");
 }
 
+function apply_booking_rates_to_row(frm, cdt, cdn, rates) {
+    let row = locals[cdt][cdn];
+    row.route_name = rates.route_name || "";
+    row.activity = rates.activity || "";
+    row.loading = rates.loading || "";
+    row.off_loading = rates.off_loading || "";
+    row.route_type = rates.route_type || "";
+    row.required_time = flt(rates.required_time);
+    row.km = flt(rates.km);
+    row.fuel_average = flt(rates.fuel_average);
+    row.diesel_price = flt(rates.diesel_price);
+    row.trip_amount = flt(rates.trip_amount);
+
+    calculate_booking_row_fuel(frm, cdt, cdn);
+}
+
+function calculate_booking_row_fuel(frm, cdt, cdn) {
+    let row = locals[cdt][cdn];
+    const km = flt(row.km);
+    const avg = flt(row.fuel_average);
+    const price = flt(row.diesel_price);
+
+    row.diesel_liters = avg > 0 ? flt(km / avg, 2) : 0;
+    row.diesel_amount = flt(row.diesel_liters * price, 2);
+
+    frm.refresh_field("route_details");
+    calculate_booking_route_totals(frm);
+}
 
 // Fetch and cache descriptions from 'Activity Description' DocType
 function load_activity_descriptions(frm, callback) {

@@ -18,8 +18,6 @@
   "column_break_kkhc",
   "operation_type",
   "sales_invoice",
-  "purchase_order",
-  "purchase_order_status",
   "status",
   "invoicing_status",
   "remarks",
@@ -539,24 +537,6 @@
    "read_only": 1
   },
   {
-   "fieldname": "purchase_order",
-   "fieldtype": "Link",
-   "label": "Purchase Order",
-   "no_copy": 1,
-   "options": "Purchase Order",
-   "read_only": 1
-  },
-  {
-   "depends_on": "purchase_order",
-   "fetch_from": "purchase_order.status",
-   "fetch_if_empty": 1,
-   "fieldname": "purchase_order_status",
-   "fieldtype": "Data",
-   "label": "Purchase Order Status",
-   "no_copy": 1,
-   "read_only": 1
-  },
-  {
    "fieldname": "invoicing_status",
    "fieldtype": "Select",
    "label": "Invoicing Status",
@@ -609,7 +589,8 @@
   {
    "fieldname": "remarks",
    "fieldtype": "Small Text",
-   "label": "Remarks"
+   "label": "Remarks",
+   "reqd": 1
   },
   {
    "fieldname": "voy",
@@ -707,7 +688,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-09-14 17:26:43.040163",
+ "modified": "2026-09-19 09:56:28.047749",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",
