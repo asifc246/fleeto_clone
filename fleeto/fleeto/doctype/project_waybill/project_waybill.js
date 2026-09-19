@@ -66,6 +66,13 @@ const ALL_ACTIVITIES = [
 
 			set_fleet_queries(frm);
 			apply_project_field_visibility(frm);
+
+			if (frm.doc.docstatus === 1) {
+            setup_unlock_button(frm)
+            apply_grid_controls(frm);
+            lock_submitted_child_rows(frm, 'containers');
+            lock_submitted_child_rows(frm, 'route_details'); // replace with your actual fieldname
+        }
 		},
 
 		setup(frm) {
@@ -125,6 +132,13 @@ const ALL_ACTIVITIES = [
                 }
             }
         );
+
+		if (frm.doc.docstatus === 1) {
+            setup_unlock_button(frm)
+            apply_grid_controls(frm);
+            lock_submitted_child_rows(frm, 'containers');
+            lock_submitted_child_rows(frm, 'route_details'); // replace with your actual fieldname
+        }
 		},
 
 		validate(frm) {
@@ -3405,4 +3419,180 @@ function show_multi_selection_dialog(frm, routes, containers, materials, contain
     }
 
     frm.refresh_field('material_details');
+}
+
+function setup_unlock_button(frm) {
+    if (frm.doc.docstatus !== 1) return;
+
+    frm.add_custom_button(__('Update & Lock Tables'), () => {
+        frappe.confirm(__('Lock existing rows and allow adding new rows?'), () => {
+            frappe.call({
+                method: 'fleeto.fleeto.doctype.project_waybill.project_waybill.flag_submitted_child_records',
+                args: {
+                    docname: frm.doc.name,
+                    doctype: frm.doc.doctype
+                },
+                freeze: true,
+                freeze_message: __('Locking existing records...'),
+                callback: function (r) {
+                    if (r.message) {
+                        frm.custom_tables_unlocked = true;
+                        frm.reload_doc().then(() => {
+                            apply_grid_controls(frm);
+                            frappe.show_alert({
+                                message: __('Existing rows locked. Adding new rows enabled.'),
+                                indicator: 'green'
+                            });
+                        });
+                    }
+                }
+            });
+        });
+    }, __('Actions'));
+
+    frm.add_custom_button(__('Unlock Tables'), () => {
+        frappe.confirm(__('Are you sure you want to unlock all existing rows?'), () => {
+            frappe.call({
+                method: 'fleeto.fleeto.doctype.project_waybill.project_waybill.unflag_submitted_child_records',
+                args: {
+                    docname: frm.doc.name,
+                    doctype: frm.doc.doctype
+                },
+                freeze: true,
+                freeze_message: __('Unlocking records...'),
+                callback: function (r) {
+                    if (r.message) {
+                        const tables = ['custom_containers', 'custom_route_details'];
+                        frm.custom_tables_unlocked = true;
+
+                        tables.forEach((fieldname) => {
+                            (frm.doc[fieldname] || []).forEach((row) => {
+                                row.is_submitted_record = 0;
+                            });
+                        });
+
+                        apply_grid_controls(frm);
+
+                        frappe.show_alert({
+                            message: __('Child rows unlocked successfully.'),
+                            indicator: 'green'
+                        });
+                    }
+                }
+            });
+        });
+    }, __('Actions'));
+}
+
+function apply_grid_controls(frm) {
+    const tables = ['containers', 'route_details'];
+
+    tables.forEach((fieldname) => {
+        const field = frm.get_field(fieldname);
+        if (!field || !field.grid) return;
+
+        const grid = field.grid;
+
+        // Allow appending new rows while preserving general interaction
+        grid.cannot_add_rows = false;
+        grid.cannot_delete_rows = false;
+        grid.static_rows = false;
+
+        // Ensure "Add Row" button is visible
+        grid.wrapper.find('.grid-add-row').removeClass('hidden').show();
+
+        // 1. Lock individual rows in the inline grid view
+        (grid.grid_rows || []).forEach((grid_row) => {
+            const is_locked = Boolean(grid_row.doc.is_submitted_record);
+
+            (grid.docfields || []).forEach((df) => {
+                if (df.fieldname !== 'is_submitted_record') {
+                    grid_row.toggle_editable(df.fieldname, !is_locked);
+                }
+            });
+
+            // Prevent selecting/deleting locked rows via checkbox
+            if (is_locked && grid_row.wrapper) {
+                grid_row.wrapper.find('.grid-row-check input').prop('disabled', true);
+            }
+
+            // 2. Lock fields inside the modal form if it is already open
+            if (grid_row.grid_form && grid_row.grid_form.set_df_property) {
+                (grid.docfields || []).forEach((df) => {
+                    if (df.fieldname !== 'is_submitted_record') {
+                        grid_row.grid_form.set_df_property(df.fieldname, 'read_only', is_locked ? 1 : 0);
+                    }
+                });
+            }
+        });
+
+        // 3. Hook into child row modal opens so newly expanded rows lock correctly
+        if (!grid._row_open_hooked) {
+            grid._row_open_hooked = true;
+            grid.wrapper.on('click', '.grid-row-open', function () {
+                const docname = $(this).closest('.grid-row').attr('data-name');
+                const row = grid.get_row(docname);
+                if (!row || !row.grid_form) return;
+
+                const is_locked = Boolean(row.doc.is_submitted_record);
+                (grid.docfields || []).forEach((df) => {
+                    if (df.fieldname !== 'is_submitted_record') {
+                        row.grid_form.set_df_property(df.fieldname, 'read_only', is_locked ? 1 : 0);
+                    }
+                });
+                row.grid_form.refresh();
+            });
+        }
+
+        grid.refresh();
+    });
+}
+
+function lock_submitted_child_rows(frm, table_fieldname) {
+    const grid = frm.fields_dict[table_fieldname]?.grid;
+    if (!grid) return;
+
+    function enforce_lock() {
+        grid.grid_rows.forEach(row => {
+            if (row.doc && cint(row.doc.is_submitted_record)) {
+                // 1. Permanently override the row's select method
+                row.select = function() {
+                    this.wrapper.removeClass('grid-row-selected');
+                    this.row.find('.grid-row-check').prop('checked', false);
+                    return false;
+                };
+
+                // 2. Uncheck and disable the UI element
+                const $check = row.row.find('.grid-row-check');
+                $check.prop('checked', false);
+                $check.prop('disabled', true);
+                $check.css({
+                    'pointer-events': 'none',
+                    'opacity': '0.3',
+                    'cursor': 'not-allowed'
+                });
+                row.wrapper.removeClass('grid-row-selected');
+            }
+        });
+
+        // 3. Keep Delete button hidden if no editable rows are selected
+        const valid_checked = grid.wrapper.find('.grid-row-check:checked:not(:disabled)').length;
+        if (valid_checked === 0) {
+            grid.wrapper.find('.grid-delete-row').hide();
+        }
+    }
+
+    // Intercept the Header "Select All" checkbox
+    grid.wrapper.off('change.lock_header').on('change.lock_header', '.grid-header .grid-row-check', function() {
+        setTimeout(enforce_lock, 0);
+    });
+
+    // Run whenever the grid re-renders rows
+    const original_refresh = grid.refresh.bind(grid);
+    grid.refresh = function() {
+        original_refresh();
+        enforce_lock();
+    };
+
+    enforce_lock();
 }

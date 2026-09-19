@@ -13,6 +13,7 @@
   "naming_series",
   "project",
   "customer",
+  "project_name",
   "customer_po",
   "cro_number",
   "column_break_kkhc",
@@ -136,6 +137,10 @@
   {
    "fieldname": "customer_po",
    "fieldtype": "Data",
+   "in_filter": 1,
+   "in_global_search": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
    "label": "Customer PO / Order Number"
   },
   {
@@ -328,6 +333,7 @@
    "fieldtype": "Section Break"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "route_details",
    "fieldtype": "Table",
    "label": "Route Details",
@@ -454,6 +460,7 @@
    "label": "Container Qty"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "containers",
    "fieldtype": "Table",
    "label": "Containers",
@@ -631,6 +638,10 @@
   {
    "fieldname": "cro_number",
    "fieldtype": "Data",
+   "in_filter": 1,
+   "in_global_search": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
    "label": "CRO Number"
   },
   {
@@ -682,13 +693,23 @@
    "fieldname": "customer_name",
    "fieldtype": "Data",
    "label": "Customer Name"
+  },
+  {
+   "fetch_from": "project.project_name",
+   "fieldname": "project_name",
+   "fieldtype": "Data",
+   "in_filter": 1,
+   "in_global_search": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Project Name"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-09-19 09:56:28.047749",
+ "modified": "2026-09-19 17:31:23.597284",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",
