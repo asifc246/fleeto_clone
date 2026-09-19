@@ -9,6 +9,7 @@
   "container_number",
   "container_type",
   "container_weight",
+  "container_seal",
   "is_submitted_record"
  ],
  "fields": [
@@ -43,13 +44,19 @@
    "fieldtype": "Check",
    "hidden": 1,
    "label": "Is Submitted Record"
+  },
+  {
+   "fieldname": "container_seal",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Container Seal"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-09-06 00:49:09.965918",
+ "modified": "2026-09-19 09:59:43.247523",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Booking Container",

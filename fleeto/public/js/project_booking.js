@@ -382,9 +382,36 @@ frappe.ui.form.on("Booking Route Details", {
             return;
         }
 
+        // const project_val = frm.doc.custom_booking_project || frm.doc.project || "";
+
+        // if (project_val) {
+        //     frappe.call({
+        //         method: "fleeto.api.project_route.get_project_route_rates",
+        //         args: {
+        //             project: project_val,
+        //             transport_route: row.project_route,
+        //         },
+        //         callback(r) {
+        //             const rates = r.message || {};
+        //             apply_booking_rates_to_row(frm, cdt, cdn, rates);
+        //         },
+        //     });
+        // } else {
+        //     frappe.db.get_value(
+        //         "Transport Route",
+        //         row.project_route,
+        //         ["route_name", "activity", "loading", "off_loading", "route_type"],
+        //         (rates) => {
+        //             apply_booking_rates_to_row(frm, cdt, cdn, rates || {});
+        //         }
+        //     );
+        // }
+
+        const flags = check_master_flags(frm);
         const project_val = frm.doc.custom_booking_project || frm.doc.project || "";
 
-        if (project_val) {
+        // If project exists AND allow_all_routes is not set, fetch project-specific rates
+        if (project_val && !flags.allow_all_routes) {
             frappe.call({
                 method: "fleeto.api.project_route.get_project_route_rates",
                 args: {
@@ -397,6 +424,7 @@ frappe.ui.form.on("Booking Route Details", {
                 },
             });
         } else {
+            // When no project is set OR when allow_all_routes is true, use standard route values
             frappe.db.get_value(
                 "Transport Route",
                 row.project_route,
@@ -488,7 +516,46 @@ function update_activity_options(frm) {
     frm.refresh_field("custom_route_details");
 }
 
+function check_master_flags(frm) {
+    let allow_all_routes = false;
+    let allow_all_driver_vehicle = false;
 
+    if (frm.doc.project) {
+        frappe.call({
+            method: "frappe.client.get_value",
+            args: {
+                doctype: "Project",
+                filters: { name: frm.doc.project },
+                fieldname: ["custom_allow_all_routes", "custom_allow_all_driver_and_vehicle"],
+            },
+            async: false,
+            callback: function (r) {
+                if (r.message) {
+                    allow_all_routes = Boolean(r.message.custom_allow_all_routes);
+                    allow_all_driver_vehicle = Boolean(r.message.custom_allow_all_driver_and_vehicle);
+                }
+            },
+        });
+    } else if (frm.doc.customer) {
+        frappe.call({
+            method: "frappe.client.get_value",
+            args: {
+                doctype: "Customer",
+                filters: { name: frm.doc.customer },
+                fieldname: ["custom_allow_all_routes", "custom_allow_all_driver_and_vehicle"],
+            },
+            async: false,
+            callback: function (r) {
+                if (r.message) {
+                    allow_all_routes = Boolean(r.message.custom_allow_all_routes);
+                    allow_all_driver_vehicle = Boolean(r.message.custom_allow_all_driver_and_vehicle);
+                }
+            },
+        });
+    }
+
+    return { allow_all_routes, allow_all_driver_vehicle };
+}
 
 // Fetch and cache descriptions from 'Activity Description' DocType
 function load_activity_descriptions(frm, callback) {
