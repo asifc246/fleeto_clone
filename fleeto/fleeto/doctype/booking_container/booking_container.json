@@ -49,14 +49,14 @@
    "fieldname": "container_seal",
    "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Container Seal"
+   "label": "#Seal"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-09-19 09:59:43.247523",
+ "modified": "2026-09-19 11:47:06.192157",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Booking Container",

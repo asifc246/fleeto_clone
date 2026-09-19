@@ -1020,6 +1020,7 @@ def get_pending_so_details(sales_order, current_waybill=None):
             "container_number": c_no,
             "container_type": c.get("container_type") or "20DC",
             "container_weight": cint(c.get("container_weight") or 1000),
+            "container_seal":c.get("container_seal")
         })
 
     # 2. Parse Sales Order Materials using unique_name
@@ -1093,6 +1094,7 @@ def get_pending_so_details(sales_order, current_waybill=None):
                     "container_number": "",
                     "container_type": c["container_type"],
                     "container_weight": c["container_weight"],
+                    "container_seal":c["container_seal"]
                 })
             else:
                 has_pending = False
