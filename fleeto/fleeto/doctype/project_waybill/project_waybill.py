@@ -75,6 +75,15 @@ class ProjectWaybill(Document):
                     )
 
             self._validate_truck_driver_assign()
+
+        if self.get("containers"):
+            for row in self.containers:
+                frappe.db.set_value(row.doctype, row.name, "is_submitted_record", 1)
+
+        # Update child rows in 'route_details' if not empty
+        if self.get("route_details"):
+            for row in self.route_details:
+                frappe.db.set_value(row.doctype, row.name, "is_submitted_record", 1)
         sync_trip_allocation_for_way_bill(self)
         self.update_booking_status_by_route_completion()
         self.update_sales_order_route_details()
@@ -1190,3 +1199,52 @@ def get_project_operation_templates(doctype, txt, searchfield, start, page_len, 
         "start": start,
         "page_len": page_len
     })
+
+@frappe.whitelist()
+def flag_submitted_child_records(docname, doctype):
+    """
+    Standalone function without 'self'.
+    Fetches the doc, flags existing child rows, and saves the flag in the database.
+    """
+    if not docname or not doctype:
+        frappe.throw(_("Missing required parameters: docname and doctype"))
+
+    doc = frappe.get_doc(doctype, docname)
+
+    if doc.docstatus != 1:
+        frappe.throw(_("This action is only allowed on submitted documents."))
+
+    tables = ['containers', 'route_details']
+
+    for table_name in tables:
+        child_rows = doc.get(table_name) or []
+        for row in child_rows:
+            if not row.is_submitted_record:
+                # Update DB directly for submitted child records
+                frappe.db.set_value(row.doctype, row.name, "is_submitted_record", 1)
+
+    frappe.db.commit()
+    return True
+
+@frappe.whitelist()
+def unflag_submitted_child_records(docname, doctype):
+    if not docname or not doctype:
+        frappe.throw(_("Missing required parameters: docname and doctype"))
+
+    doc = frappe.get_doc(doctype, docname)
+
+    if doc.docstatus != 1:
+        frappe.throw(_("This action is only allowed on submitted documents."))
+
+    tables = ['containers', 'route_details']
+
+    for table_name in tables:
+        child_rows = doc.get(table_name) or []
+        for row in child_rows:
+            if row.is_submitted_record:
+                frappe.db.set_value(row.doctype, row.name, "is_submitted_record", 0, update_modified=False)
+
+    # Touch parent modified timestamp so frm.reload_doc() detects the change
+    frappe.db.set_value(doctype, docname, "modified", frappe.utils.now())
+    frappe.db.commit()
+    return True
