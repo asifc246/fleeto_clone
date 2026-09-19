@@ -173,6 +173,7 @@ frappe.ui.form.on("Sales Order", {
                             child.container_number = c.container_no || c.container_number || "";
                             child.container_type = c.container_type || "20DC";
                             child.container_weight = cint(c.container_weight || 1000);
+                            child.container_seal = c.container_seal || '';
                         });
                     }
 
@@ -1334,7 +1335,8 @@ function setup_cro_search_autocomplete(frm) {
                         'custom_trailer_type':source_doc.custom_trailer_type,
                         'custom_truck_qty':source_doc.custom_truck_qty,
                         'custom_delivery_number':source_doc.custom_delivery_number,
-                        'custom_shipment_number':source_doc.custom_shipment_number
+                        'custom_shipment_number':source_doc.custom_shipment_number,
+                        'custom_yard':source_doc.custom_yard
                     });
 
                     if (source_doc.custom_route_details && source_doc.custom_route_details.length > 0) {
@@ -1384,6 +1386,7 @@ function setup_cro_search_autocomplete(frm) {
                             row.container_type = c.container_type;
                             row.container_number = container_val;
                             row.container_no = container_val;
+                            row.container_seal = c.container_seal || '';
                         });
                         frm.refresh_field("custom_containers");
                     }

@@ -2478,6 +2478,7 @@ function set_vehicle_from_driver(frm) {
                                 row.container_number = c.container_number;
                                 row.container_type = c.container_type || '20DC';
                                 row.container_weight = cint(c.container_weight || 1000);
+								row.container_seal = c.container_seal;
                             });
                             frm.refresh_field('containers');
                             await frm.set_value('container_qty', pending_containers.length);
@@ -2725,6 +2726,7 @@ function apply_records_to_form(frm, kept_routes, kept_containers, kept_materials
         row.container_number = c.container_number || c.container_no || '';
         row.container_type = c.container_type || '';
         row.container_weight = flt(c.container_weight || 0);
+		row.container_seal = c.container_seal || '';
         row.shipment_number = c.shipment_number || '';
     });
     frm.set_value('container_qty', kept_containers.length);
@@ -2924,6 +2926,7 @@ function show_multi_selection_dialog(frm, routes, containers, materials, contain
                         </td>
                         <td style="vertical-align: middle;">${container_type}</td>
                         <td style="text-align: right; vertical-align: middle;">${cint(c.container_weight || 0)} KG</td>
+						<td style="vertical-align: middle;">${c.container_seal}</td>
                     </tr>
                 `;
             }).join('');
@@ -2935,6 +2938,7 @@ function show_multi_selection_dialog(frm, routes, containers, materials, contain
                     <th style="width: 200px;">Container Number</th>
                     <th>Type</th>
                     <th style="width: 100px; text-align: right;">Weight</th>
+					<th>Seal</th>
                 </tr>
             `;
         }
