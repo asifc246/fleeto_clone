@@ -42,7 +42,7 @@ frappe.ui.form.on('Project Waybill', {
             "project_waybill": frm.doc.name,
             "container_number": container_number,
             "container_type": container_type,
-            "date_and_time": frappe.datetime.now_datetime()
+            "gate_in_time": frappe.datetime.now_datetime()
         };
         frappe.new_doc('EIR');
     }

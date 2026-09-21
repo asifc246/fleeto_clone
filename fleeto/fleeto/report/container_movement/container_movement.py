@@ -1,0 +1,362 @@
+import frappe
+from frappe import _
+from frappe.utils import cstr, date_diff, get_datetime, getdate
+
+STATUS_IN_YARD = "In Yard"
+STATUS_IN_TRANSIT = "In Transit"
+STATUS_PARTIAL = "Partial"
+
+STATUS_ORDER = (STATUS_IN_YARD, STATUS_IN_TRANSIT, STATUS_PARTIAL)
+
+STATUS_CHART_COLORS = {
+	STATUS_IN_YARD: "#15803d",
+	STATUS_IN_TRANSIT: "#2563eb",
+	STATUS_PARTIAL: "#6b7280",
+}
+
+
+def execute(filters=None):
+	filters = frappe._dict(filters or {})
+	columns = get_columns()
+	data = get_data(filters)
+	chart = get_chart_data(data)
+	summary = get_report_summary(data)
+	return columns, data, None, chart, summary
+
+
+def get_columns():
+	return [
+		{
+			"label": _("Container No"),
+			"fieldname": "container_number",
+			"fieldtype": "Data",
+			"width": 120,
+		},
+		{
+			"label": _("Type"),
+			"fieldname": "container_type",
+			"fieldtype": "Data",
+			"width": 70,
+		},
+		{
+			"label": _("Status"),
+			"fieldname": "movement_status",
+			"fieldtype": "Data",
+			"width": 110,
+		},
+		{
+			"label": _("Movement"),
+			"fieldname": "movement_path",
+			"fieldtype": "Data",
+			"width": 220,
+		},
+		{
+			"label": _("Current Yard"),
+			"fieldname": "current_yard",
+			"fieldtype": "Link",
+			"options": "Warehouse",
+			"width": 140,
+		},
+		{
+			"label": _("Waybill"),
+			"fieldname": "project_waybill",
+			"fieldtype": "Link",
+			"options": "Project Waybill",
+			"width": 140,
+		},
+		{
+			"label": _("OUT Yard"),
+			"fieldname": "out_yard",
+			"fieldtype": "Link",
+			"options": "Warehouse",
+			"width": 130,
+		},
+		{
+			"label": _("OUT Time"),
+			"fieldname": "out_time",
+			"fieldtype": "Datetime",
+			"width": 150,
+		},
+		{
+			"label": _("IN Yard"),
+			"fieldname": "in_yard",
+			"fieldtype": "Link",
+			"options": "Warehouse",
+			"width": 130,
+		},
+		{
+			"label": _("IN Time"),
+			"fieldname": "in_time",
+			"fieldtype": "Datetime",
+			"width": 150,
+		},
+		{
+			"label": _("Days"),
+			"fieldname": "dwell_days",
+			"fieldtype": "Int",
+			"width": 70,
+		},
+		{
+			"label": _("OUT EIR"),
+			"fieldname": "out_eir",
+			"fieldtype": "Link",
+			"options": "EIR",
+			"width": 120,
+		},
+		{
+			"label": _("IN EIR"),
+			"fieldname": "in_eir",
+			"fieldtype": "Link",
+			"options": "EIR",
+			"width": 120,
+		},
+		{
+			"label": _("Customer"),
+			"fieldname": "customer",
+			"fieldtype": "Link",
+			"options": "Customer",
+			"width": 130,
+		},
+		{
+			"label": _("Project"),
+			"fieldname": "project",
+			"fieldtype": "Link",
+			"options": "Project",
+			"width": 130,
+		},
+	]
+
+
+def get_data(filters):
+	conditions = ["e.docstatus = 1"]
+	values = {}
+
+	if filters.get("from_date"):
+		conditions.append(
+			"IFNULL(e.gate_in_time, e.gate_out_time) >= %(from_date)s"
+		)
+		values["from_date"] = get_datetime(filters.from_date)
+
+	if filters.get("to_date"):
+		conditions.append(
+			"IFNULL(e.gate_in_time, e.gate_out_time) < DATE_ADD(%(to_date)s, INTERVAL 1 DAY)"
+		)
+		values["to_date"] = getdate(filters.to_date)
+
+	if filters.get("yard"):
+		conditions.append("e.yard = %(yard)s")
+		values["yard"] = filters.yard
+
+	if filters.get("project_waybill"):
+		conditions.append("e.project_waybill = %(project_waybill)s")
+		values["project_waybill"] = filters.project_waybill
+
+	if filters.get("container_number"):
+		conditions.append("e.container_number LIKE %(container_number)s")
+		values["container_number"] = f"%{filters.container_number.strip()}%"
+
+	if filters.get("container_type"):
+		conditions.append("e.container_type = %(container_type)s")
+		values["container_type"] = filters.container_type
+
+	if filters.get("customer"):
+		conditions.append("IFNULL(e.customer, w.customer) = %(customer)s")
+		values["customer"] = filters.customer
+
+	if filters.get("project"):
+		conditions.append("w.project = %(project)s")
+		values["project"] = filters.project
+
+	where_sql = " AND ".join(conditions)
+
+	eirs = frappe.db.sql(
+		f"""
+		select
+			e.name,
+			e.gate_pass_type,
+			e.container_number,
+			e.container_type,
+			e.yard,
+			e.gate_in_time,
+			e.gate_out_time,
+			e.days_in_yard,
+			e.project_waybill,
+			e.destination,
+			IFNULL(e.customer, w.customer) as customer,
+			w.project,
+			w.status as waybill_status
+		from `tabEIR` e
+		left join `tabProject Waybill` w on w.name = e.project_waybill
+		where {where_sql}
+		order by IFNULL(e.gate_in_time, e.gate_out_time) desc, e.creation desc
+		""",
+		values,
+		as_dict=True,
+	)
+
+	pairs = {}
+	for eir in eirs:
+		container = cstr(eir.container_number).strip()
+		waybill = cstr(eir.project_waybill).strip()
+		yard = cstr(eir.yard).strip()
+		key = (container.upper(), waybill.upper() or yard.upper())
+		row = pairs.setdefault(
+			key,
+			{
+				"container_number": container,
+				"container_type": eir.container_type,
+				"project_waybill": waybill or None,
+				"customer": eir.customer,
+				"project": eir.project,
+				"out_eir": None,
+				"out_yard": None,
+				"out_time": None,
+				"in_eir": None,
+				"in_yard": None,
+				"in_time": None,
+				"days_in_yard": 0,
+			},
+		)
+
+		if eir.gate_pass_type == "OUT":
+			out_ts = eir.gate_out_time or eir.gate_in_time
+			if not row["out_time"] or (out_ts and out_ts >= row["out_time"]):
+				row["out_eir"] = eir.name
+				row["out_yard"] = eir.yard
+				row["out_time"] = out_ts
+				if eir.days_in_yard:
+					row["days_in_yard"] = eir.days_in_yard
+				if eir.container_type:
+					row["container_type"] = eir.container_type
+		elif eir.gate_pass_type == "IN":
+			in_ts = eir.gate_in_time
+			if in_ts and (not row["in_time"] or in_ts >= row["in_time"]):
+				row["in_eir"] = eir.name
+				row["in_yard"] = eir.yard
+				row["in_time"] = in_ts
+				if eir.container_type:
+					row["container_type"] = eir.container_type
+
+	serial_warehouses = _get_serial_warehouses([row["container_number"] for row in pairs.values()])
+
+	data = []
+	for row in pairs.values():
+		_apply_status(row, serial_warehouses)
+		if filters.get("movement_status") and row["movement_status"] != filters.movement_status:
+			continue
+		data.append(row)
+
+	data.sort(
+		key=lambda r: (
+			r.get("in_time") or r.get("out_time") or get_datetime("1900-01-01"),
+		),
+		reverse=True,
+	)
+	return data
+
+
+def _get_serial_warehouses(container_numbers):
+	names = sorted({cstr(n).strip() for n in container_numbers if cstr(n).strip()})
+	if not names:
+		return {}
+	rows = frappe.get_all(
+		"Serial No",
+		filters={"name": ["in", names]},
+		fields=["name", "warehouse"],
+	)
+	return {cstr(r.name).strip(): r.warehouse for r in rows}
+
+
+def _apply_status(row, serial_warehouses):
+	has_out = bool(row.get("out_eir"))
+	has_in = bool(row.get("in_eir"))
+	serial_wh = serial_warehouses.get(cstr(row.get("container_number")).strip())
+	out_time = row.get("out_time")
+	in_time = row.get("in_time")
+
+	if has_in and (not has_out or not out_time or not in_time or in_time >= out_time):
+		row["movement_status"] = STATUS_IN_YARD
+		row["current_yard"] = row.get("in_yard") or serial_wh
+		if has_out:
+			row["movement_path"] = f"{row.get('out_yard') or '—'} → {row.get('in_yard') or 'Yard'}"
+		else:
+			row["movement_path"] = f"→ {row.get('in_yard') or 'Yard'}"
+	elif has_out:
+		row["movement_status"] = STATUS_IN_TRANSIT
+		row["current_yard"] = None
+		row["movement_path"] = f"{row.get('out_yard') or 'Yard'} → Transit"
+	else:
+		row["movement_status"] = STATUS_PARTIAL
+		row["current_yard"] = serial_wh
+		row["movement_path"] = "—"
+
+	if out_time and in_time and out_time >= in_time:
+		row["dwell_days"] = row.get("days_in_yard") or date_diff(
+			getdate(out_time), getdate(in_time)
+		)
+	elif in_time and not out_time:
+		row["dwell_days"] = date_diff(getdate(), getdate(in_time))
+	elif out_time and not in_time:
+		row["dwell_days"] = row.get("days_in_yard") or 0
+	else:
+		row["dwell_days"] = 0
+
+
+def get_chart_data(data):
+	counts = {status: 0 for status in STATUS_ORDER}
+	for row in data:
+		status = row.get("movement_status")
+		if status in counts:
+			counts[status] += 1
+
+	labels = [s for s in STATUS_ORDER if counts[s]]
+	values = [counts[s] for s in labels]
+	colors = [STATUS_CHART_COLORS[s] for s in labels]
+
+	if not labels:
+		return None
+
+	return {
+		"data": {
+			"labels": labels,
+			"datasets": [{"name": _("Containers"), "values": values}],
+		},
+		"type": "donut",
+		"colors": colors,
+		"height": 280,
+	}
+
+
+def get_report_summary(data):
+	counts = {status: 0 for status in STATUS_ORDER}
+	for row in data:
+		status = row.get("movement_status")
+		if status in counts:
+			counts[status] += 1
+
+	return [
+		{
+			"value": len(data),
+			"indicator": "Blue",
+			"label": _("Total Movements"),
+			"datatype": "Int",
+		},
+		{
+			"value": counts[STATUS_IN_YARD],
+			"indicator": "Green",
+			"label": _(STATUS_IN_YARD),
+			"datatype": "Int",
+		},
+		{
+			"value": counts[STATUS_IN_TRANSIT],
+			"indicator": "Blue",
+			"label": _(STATUS_IN_TRANSIT),
+			"datatype": "Int",
+		},
+		{
+			"value": counts[STATUS_PARTIAL],
+			"indicator": "Grey",
+			"label": _(STATUS_PARTIAL),
+			"datatype": "Int",
+		},
+	]

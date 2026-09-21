@@ -1084,11 +1084,7 @@ function update_all_row_tooltips(frm) {
 					callback(r) {
 						const expenseTypes = r.message || [];
 						if (!expenseTypes.length) {
-							frappe.msgprint(
-								__(
-									"No expense types found. Add a Diesel mapping in Fleeto Settings, and create Expense Claim Types with default accounts for other expenses."
-								)
-							);
+							frappe.msgprint(__("No expense found in this waybill"));
 							return;
 						}
 
@@ -1469,9 +1465,17 @@ function update_all_row_tooltips(frm) {
 				new_status: next_status,
 			},
 			freeze: true,
-			callback() {
+			callback(r) {
+				const created_eirs = (r.message && r.message.created_eirs) || [];
+				let message = __("Project Waybill status updated to {0}", [next_status]);
+				if (created_eirs.length) {
+					message = __(
+						"Status updated to {0}. Auto EIR created: {1}",
+						[next_status, created_eirs.join(", ")]
+					);
+				}
 				frappe.show_alert({
-					message: __("Project Waybill status updated to {0}", [next_status]),
+					message,
 					indicator: "green",
 				});
 				frm.reload_doc();

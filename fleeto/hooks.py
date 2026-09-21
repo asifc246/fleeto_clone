@@ -302,3 +302,5 @@ fixtures = [
 	{"dt": "Role Profile", "filters": [["name", "in", ["Fleeto Operations", "Fleeto Administration"]]]},
 	{"dt": "Custom DocPerm", "filters": [["role", "in", ["Fleeto User", "Fleeto Manager"]]]},
 ]
+
+after_migrate = ["fleeto.api.eir_setup.after_migrate"]

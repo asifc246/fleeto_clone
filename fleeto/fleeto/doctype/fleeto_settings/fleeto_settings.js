@@ -22,6 +22,17 @@ frappe.ui.form.on("Fleeto Settings", {
 			};
 		});
 
+		frm.set_query("payable_account", "expense_claim_payable_mappings", function (doc, cdt, cdn) {
+			const row = locals[cdt][cdn];
+			return {
+				filters: {
+					company: row.company,
+					root_type: "Liability",
+					is_group: 0,
+				},
+			};
+		});
+
 		frm.set_query("debit_account", "customer_invoice_account_mappings", function (doc, cdt, cdn) {
 			const row = locals[cdt][cdn];
 			return {

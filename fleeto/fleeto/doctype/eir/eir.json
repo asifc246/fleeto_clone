@@ -8,15 +8,21 @@
  "field_order": [
   "section_break_4vdc",
   "amended_from",
+  "customer",
   "gate_pass_type",
   "container_number",
-  "stock_entry_ref",
   "container_type",
+  "transporter",
+  "vehicle",
+  "driver",
   "column_break_fldh",
   "project_waybill",
   "yard",
-  "date_and_time",
-  "destination"
+  "gate_in_time",
+  "gate_out_time",
+  "days_in_yard",
+  "destination",
+  "stock_entry_ref"
  ],
  "fields": [
   {
@@ -34,36 +40,91 @@
    "search_index": 1
   },
   {
-   "fieldname": "gate_pass_type",
-   "fieldtype": "Select",
-   "label": "EIR Type",
-   "options": "IN\nOUT"
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Customer",
+   "options": "Customer"
   },
   {
-   "fieldname": "project_waybill",
-   "fieldtype": "Link",
-   "label": "Project Waybill",
-   "options": "Project Waybill"
+   "fieldname": "gate_pass_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "EIR Type",
+   "options": "IN\nOUT",
+   "reqd": 1
   },
   {
    "fieldname": "container_number",
    "fieldtype": "Data",
-   "label": "Container Number"
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Container Number",
+   "reqd": 1
+  },
+  {
+   "fieldname": "container_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Container Type",
+   "options": "\n20DC\n40DC\n20HC\n40HC",
+   "reqd": 1
+  },
+  {
+   "fieldname": "transporter",
+   "fieldtype": "Link",
+   "label": "Transporter",
+   "options": "Supplier"
+  },
+  {
+   "fieldname": "vehicle",
+   "fieldtype": "Link",
+   "label": "Vehicle",
+   "options": "Vehicle"
+  },
+  {
+   "fieldname": "driver",
+   "fieldtype": "Link",
+   "label": "Driver",
+   "options": "Driver"
   },
   {
    "fieldname": "column_break_fldh",
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "yard",
+   "fieldname": "project_waybill",
    "fieldtype": "Link",
-   "label": "Yard",
-   "options": "Warehouse"
+   "label": "Project Waybill",
+   "options": "Project Waybill",
+   "read_only": 1
   },
   {
-   "fieldname": "date_and_time",
+   "fieldname": "yard",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Yard",
+   "options": "Warehouse",
+   "reqd": 1
+  },
+  {
+   "fieldname": "gate_in_time",
    "fieldtype": "Datetime",
    "label": "Gate In Time"
+  },
+  {
+   "fieldname": "gate_out_time",
+   "fieldtype": "Datetime",
+   "label": "Gate Out Time"
+  },
+  {
+   "fieldname": "days_in_yard",
+   "fieldtype": "Int",
+   "label": "Days in Yard",
+   "read_only": 1
   },
   {
    "fieldname": "destination",
@@ -74,26 +135,19 @@
    "fieldname": "stock_entry_ref",
    "fieldtype": "Link",
    "label": "Stock Entry Ref",
-   "options": "Stock Entry"
-  },
-  {
-   "fieldname": "container_type",
-   "fieldtype": "Select",
-   "in_list_view": 1,
-   "label": "Container Type",
-   "options": "\n20DC\n40DC\n20HC\n40HC",
-   "reqd": 1
+   "options": "Stock Entry",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-09-02 09:45:24.481695",
+ "modified": "2026-09-21 11:46:08.098692",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "EIR",
- "naming_rule": "Expression (old style)",
+ "naming_rule": "Expression",
  "owner": "Administrator",
  "permissions": [
   {
@@ -105,6 +159,30 @@
    "read": 1,
    "report": 1,
    "role": "System Manager",
+   "share": 1,
+   "submit": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Fleeto User",
+   "submit": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Fleeto Manager",
    "share": 1,
    "submit": 1,
    "write": 1

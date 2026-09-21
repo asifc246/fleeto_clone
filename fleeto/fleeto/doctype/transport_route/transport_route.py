@@ -28,3 +28,6 @@ class TransportRoute(Document):
 			{"route_name": self.route_name, "name": ["not in", [self.name, self.route_name]]},
 		):
 			frappe.throw(_("Route {0} already exists.").format(self.route_name))
+
+		self.loading = (self.loading or "").strip()
+		self.off_loading = (self.off_loading or "").strip()

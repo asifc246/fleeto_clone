@@ -363,6 +363,29 @@ def _get_expense_claim_default_account(expense_type: str, company: str) -> str:
 	)
 
 
+def get_expense_claim_payable_account(company: str, expense_type: str) -> str:
+	company = (company or "").strip()
+	expense_type = _normalize_expense_type(expense_type)
+	if not company or not expense_type:
+		frappe.throw(_("Company and Expense Type are required for payable account mapping."))
+
+	settings = frappe.get_cached_doc("Fleeto Settings")
+	for row in settings.get("expense_claim_payable_mappings") or []:
+		row_company = (row.company or "").strip()
+		row_type = _normalize_expense_type(row.expense_type)
+		if row_company == company and row_type.lower() == expense_type.lower():
+			mapped = (row.payable_account or "").strip()
+			if mapped:
+				return mapped
+
+	frappe.throw(
+		_(
+			"Set a payable account for Expense Type {0} and company {1} in Fleeto Settings."
+		).format(expense_type, company),
+		title=_("Payable Account Missing"),
+	)
+
+
 def _ensure_expense_claim_type(expense_type: str, company: str) -> str:
 	_get_expense_claim_default_account(expense_type, company)
 	return expense_type
@@ -407,12 +430,7 @@ def _create_expense_claim_from_way_bill(way_bill, amount, expense_type: str, rem
 	employee = driver_details["party"]
 	company = way_bill.company
 	claim_type = _ensure_expense_claim_type(expense_type, company)
-	payable_account = frappe.get_cached_value("Company", company, "default_expense_claim_payable_account")
-	if not payable_account:
-		frappe.throw(
-			_("Set Default Expense Claim Payable Account on Company {0}.").format(company),
-			title=_("Payable Account Missing"),
-		)
+	payable_account = get_expense_claim_payable_account(company, expense_type)
 
 	amount_value = round_company_currency_amount(amount, company)
 	project = _get_way_bill_project(way_bill)
@@ -793,12 +811,24 @@ def _get_expense_claim_type_options(company: str | None = None) -> list[str]:
 	if not frappe.db.exists("DocType", "Expense Claim Type"):
 		return []
 
+	payable_types = set()
+	if company:
+		settings = frappe.get_cached_doc("Fleeto Settings")
+		for row in settings.get("expense_claim_payable_mappings") or []:
+			if (row.company or "").strip() != company:
+				continue
+			row_type = _normalize_expense_type(row.expense_type)
+			if row_type and not _is_diesel_expense(row_type) and (row.payable_account or "").strip():
+				payable_types.add(row_type)
+
 	types = frappe.get_all("Expense Claim Type", pluck="name", order_by="name")
 	options = []
 	for name in types:
 		if _is_diesel_expense(name):
 			continue
 		if company:
+			if name not in payable_types:
+				continue
 			account = frappe.db.get_value(
 				"Expense Claim Account",
 				{"parent": name, "company": company},

@@ -6,6 +6,8 @@
  "field_order": [
   "section_break_expense_accrual",
   "expense_accrual_mappings",
+  "section_break_expense_claim_payable",
+  "expense_claim_payable_mappings",
   "section_break_customer_invoicing",
   "customer_invoice_account_mappings",
   "section_break_secl",
@@ -24,6 +26,18 @@
    "label": "Diesel Accrual Mappings",
    "options": "Fleeto Expense Accrual Mapping",
    "reqd": 1
+  },
+  {
+   "fieldname": "section_break_expense_claim_payable",
+   "fieldtype": "Section Break",
+   "label": "Expense Claim Payable Accounts"
+  },
+  {
+   "description": "Payable account per Expense Claim Type and company. Required for non-diesel waybill expenses.",
+   "fieldname": "expense_claim_payable_mappings",
+   "fieldtype": "Table",
+   "label": "Expense Claim Payable Mappings",
+   "options": "Fleeto Expense Claim Payable Mapping"
   },
   {
    "fieldname": "section_break_customer_invoicing",
@@ -51,7 +65,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-09-15 17:13:00.000000",
+ "modified": "2026-09-21 09:50:00.000000",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleeto Settings",
