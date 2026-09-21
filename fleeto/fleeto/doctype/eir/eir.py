@@ -1,181 +1,357 @@
-# Copyright (c) 2026, atta and contributors
-# For license information, please see license.txt
-
 import frappe
+from frappe import _
 from frappe.model.document import Document
+from frappe.utils import date_diff, get_datetime, getdate, now_datetime
+
 
 class EIR(Document):
-    
-    def before_submit(self):
-        """Validate container status in the yard before allowing submission."""
-        self.validate_and_prepare_container()
+	def validate(self):
+		self._normalize_times_and_days()
 
-    def on_submit(self):
-        """Create and submit a Stock Entry upon Yard Gate Pass submission."""
-        self.create_stock_entry()
+	def before_submit(self):
+		self._normalize_times_and_days()
+		self.validate_and_prepare_container()
 
-    def on_cancel(self):
-        """Cancel the associated Stock Entry upon Yard Gate Pass cancellation."""
-        self.cancel_stock_entry()
+	def on_submit(self):
+		self.create_stock_entry()
 
-    def validate_and_prepare_container(self):
-        if not self.container_type:
-            frappe.throw("Please select the 'Container Type' first.")
+	def on_cancel(self):
+		self.cancel_stock_entry()
 
-        serial_doc = frappe.db.get_value(
-            "Serial No",
-            self.container_number,
-            ["name", "warehouse", "status", "item_code"],
-            as_dict=True
-        )
+	def _normalize_times_and_days(self):
+		now = now_datetime()
+		if self.gate_pass_type == "IN":
+			if not self.gate_in_time:
+				self.gate_in_time = now
+			self.gate_out_time = None
+			self.days_in_yard = max(0, date_diff(getdate(), getdate(self.gate_in_time)))
+		elif self.gate_pass_type == "OUT":
+			if not self.gate_out_time:
+				self.gate_out_time = now
+			in_time = self._get_last_gate_in_time()
+			if in_time:
+				self.gate_in_time = get_datetime(in_time)
+				self.days_in_yard = max(
+					0, date_diff(getdate(self.gate_out_time), getdate(self.gate_in_time))
+				)
+			else:
+				self.gate_in_time = None
+				self.days_in_yard = 0
+				frappe.msgprint(
+					_(
+						"No prior IN EIR found for container {0} in yard {1}. "
+						"Days in Yard cannot be calculated."
+					).format(self.container_number, self.yard),
+					indicator="orange",
+					alert=True,
+				)
 
-        # 🌟 Mandatory type matching for both IN and OUT 🌟
-        if serial_doc and serial_doc.item_code != self.container_type:
-            frappe.throw(
-                f"Container number <b>{self.container_number}</b> is already registered in the system as "
-                f"<b>{serial_doc.item_code}</b>. Please correct the 'Container Type' to match the system record."
-            )
+	def _get_last_gate_in_time(self):
+		container = (self.container_number or "").strip()
+		yard = (self.yard or "").strip()
+		if not container or not yard:
+			return None
 
-        if self.gate_pass_type == 'IN':
-            if serial_doc:
-                if serial_doc.warehouse:
-                    frappe.throw(
-                        f"Sorry, container number <b>{self.container_number}</b> "
-                        f"has already been received and is currently in yard: <b>{serial_doc.warehouse}</b>. "
-                        "An OUT EIR must be registered first."
-                    )
-            else:
-                self.create_new_serial_number()
-                
-        elif self.gate_pass_type == 'OUT':
-            if not serial_doc or not serial_doc.warehouse:
-                frappe.throw(
-                    f"Sorry, an OUT EIR cannot be created for container number <b>{self.container_number}</b> "
-                    "because it is not currently located in any yard."
-                )
-            if serial_doc.warehouse != self.yard:
-                frappe.throw(
-                    f"Sorry, the container is located in yard <b>{serial_doc.warehouse}</b>, "
-                    f"not in the selected yard <b>{self.yard}</b>."
-                )
+		filters = {
+			"container_number": container,
+			"yard": yard,
+			"gate_pass_type": "IN",
+			"docstatus": 1,
+		}
+		if not self.is_new():
+			filters["name"] = ["!=", self.name]
 
-    def create_new_serial_number(self):
-        """Helper method to create a new serial number for the container based on its type."""
-        container_item_code = self.container_type 
-        
-        if not frappe.db.exists("Item", container_item_code):
-            frappe.throw(
-                f"The Item <b>{container_item_code}</b> does not exist in the system. "
-                "Please ensure the Items (20DC, 40DC, 20HC, 40HC) are created."
-            )
+		return frappe.db.get_value(
+			"EIR",
+			filters,
+			"gate_in_time",
+			order_by="gate_in_time desc, creation desc",
+		)
 
-        new_serial = frappe.new_doc("Serial No")
-        new_serial.item_code = container_item_code
-        new_serial.serial_no = self.container_number
-        new_serial.company = self.get("company") or frappe.defaults.get_user_default("Company")
-        
-        new_serial.flags.ignore_permissions = True
-        new_serial.insert()
-        
-        frappe.msgprint(
-            f"The new container <b>{self.container_number}</b> has been automatically registered as "
-            f"<b>{container_item_code}</b> in the system."
-        )
+	def validate_and_prepare_container(self):
+		if not self.container_type:
+			frappe.throw(_("Please select the Container Type first."))
 
-    def create_stock_entry(self):
-        if self.stock_entry_ref:
-            frappe.throw(
-                f"A Stock Entry  has already been created for this gate pass: "
-                f"<b>{self.stock_entry_ref}</b>"
-            )
+		if not self.container_number:
+			frappe.throw(_("Please enter the Container Number."))
 
-        if self.gate_pass_type not in ("IN", "OUT"):
-            frappe.throw("Gate Pass Type must be either IN or OUT.")
+		if not self.yard:
+			frappe.throw(_("Please select the Yard."))
 
-        if not self.container_number or not self.yard:
-            frappe.throw("Please specify both the Container Number and the Yard warehouse.")
+		serial_doc = frappe.db.get_value(
+			"Serial No",
+			self.container_number,
+			["name", "warehouse", "status", "item_code"],
+			as_dict=True,
+		)
 
-        # Fetch company details from the Serial No if available
-        serial_company = frappe.db.get_value("Serial No", self.container_number, "company")
-        company = serial_company or self.get("company") or frappe.defaults.get_user_default("Company")
-        
-        stock_type = "Material Receipt" if self.gate_pass_type == "IN" else "Material Issue"
+		if serial_doc and serial_doc.item_code != self.container_type:
+			frappe.throw(
+				_(
+					"Container number <b>{0}</b> is already registered as <b>{1}</b>. "
+					"Please correct the Container Type."
+				).format(self.container_number, serial_doc.item_code)
+			)
 
-        # 🌟 Create Serial and Batch Bundle for v15 compatibility 🌟
-        bundle_type = "Inward" if self.gate_pass_type == "IN" else "Outward"
-        bundle_qty = 1 if self.gate_pass_type == "IN" else -1
+		self.flags.eir_bootstrap_stock = False
 
-        try:
-            bundle = frappe.get_doc({
-                "doctype": "Serial and Batch Bundle",
-                "item_code": self.container_type,
-                "warehouse": self.yard,
-                "type_of_transaction": bundle_type,
-                "voucher_type": "Stock Entry ",
-                "has_serial_no": 1,
-                "has_batch_no": 0,
-                "company": company,
-                "entries": [
-                    {
-                        "serial_no": self.container_number,
-                        "qty": bundle_qty,
-                        "warehouse": self.yard
-                    }
-                ]
-            })
-            bundle.flags.ignore_permissions = True
-            bundle.insert() 
-        except Exception as e:
-            frappe.throw(f"An error occurred while creating the Serial and Batch Bundle: {str(e)}")
+		if self.gate_pass_type == "IN":
+			if serial_doc:
+				if serial_doc.warehouse:
+					frappe.throw(
+						_(
+							"Container <b>{0}</b> is already in yard <b>{1}</b>. "
+							"Register an OUT EIR first."
+						).format(self.container_number, serial_doc.warehouse)
+					)
+			else:
+				self.create_new_serial_number()
 
-        # Create the Stock Entry  and link it with the bundle
-        stock_entry = frappe.new_doc("Stock Entry")
-        stock_entry.company = company
-        stock_entry.stock_entry_type = stock_type
-        stock_entry.remarks = f"Automatically created from Yard Gate Pass {self.name} - Waybill {self.project_waybill or '-'}"
+		elif self.gate_pass_type == "OUT":
+			has_prior_eir = self._has_prior_submitted_eir()
+			if not serial_doc:
+				if has_prior_eir:
+					frappe.throw(
+						_(
+							"OUT EIR cannot be created for container <b>{0}</b> "
+							"because it is not currently in any yard."
+						).format(self.container_number)
+					)
+				self.create_new_serial_number()
+				self.flags.eir_bootstrap_stock = True
+			elif not serial_doc.warehouse:
+				if has_prior_eir:
+					frappe.throw(
+						_(
+							"OUT EIR cannot be created for container <b>{0}</b> "
+							"because it is not currently in any yard."
+						).format(self.container_number)
+					)
+				self.flags.eir_bootstrap_stock = True
+			elif serial_doc.warehouse != self.yard:
+				frappe.throw(
+					_(
+						"Container is in yard <b>{0}</b>, not <b>{1}</b>."
+					).format(serial_doc.warehouse, self.yard)
+				)
 
-        item_row = stock_entry.append("items", {})
-        
-        item_row.item_code = self.container_type
-        item_row.qty = 1
-        item_row.allow_zero_valuation_rate = 1
-        
-        # 🌟 New modification to ensure the Serial Number appears in reports 🌟
-        item_row.use_serial_batch_fields = 1       # Enable Use Serial No / Batch Fields
-        item_row.serial_no = self.container_number # Populate the direct Serial Number field to display in reports
-        
-        item_row.serial_and_batch_bundle = bundle.name
+	def _has_prior_submitted_eir(self):
+		container = (self.container_number or "").strip()
+		if not container:
+			return False
 
-        if self.gate_pass_type == "IN":
-            item_row.t_warehouse = self.yard
-        else:
-            item_row.s_warehouse = self.yard
+		filters = {
+			"container_number": container,
+			"docstatus": 1,
+		}
+		if not self.is_new():
+			filters["name"] = ["!=", self.name]
 
-        stock_entry.flags.ignore_permissions = True
-        
-        try:
-            stock_entry.insert()
-            stock_entry.submit() 
-        except Exception as e:
-            frappe.throw(f"An error occurred while creating the Stock Entry: {str(e)}")
+		return bool(frappe.db.exists("EIR", filters))
 
-        self.db_set("stock_entry_ref", stock_entry.name, update_modified=False)
-        
-        frappe.msgprint(
-            f"Stock Entry <b>{stock_entry.name}</b> has been successfully created and submitted for Item <b>{self.container_type}</b>.", 
-            alert=True
-        )
+	def create_new_serial_number(self):
+		container_item_code = self.container_type
 
-    def cancel_stock_entry(self):
-        if not self.stock_entry_ref:
-            return
+		if not frappe.db.exists("Item", container_item_code):
+			frappe.throw(
+				_(
+					"Item <b>{0}</b> does not exist. Create Items 20DC, 40DC, 20HC, 40HC first."
+				).format(container_item_code)
+			)
 
-        if not frappe.db.exists("Stock Entry", self.stock_entry_ref):
-            return
+		new_serial = frappe.new_doc("Serial No")
+		new_serial.item_code = container_item_code
+		new_serial.serial_no = self.container_number
+		new_serial.company = self.get("company") or frappe.defaults.get_user_default("Company")
+		new_serial.flags.ignore_permissions = True
+		new_serial.insert()
 
-        stock_entry = frappe.get_doc("Stock Entry", self.stock_entry_ref)
+		frappe.msgprint(
+			_("Container <b>{0}</b> registered as <b>{1}</b>.").format(
+				self.container_number, container_item_code
+			)
+		)
 
-        if stock_entry.docstatus == 1:
-            stock_entry.flags.ignore_permissions = True
-            stock_entry.cancel() # This action will automatically cancel the associated Bundle
-            frappe.msgprint(f"Associated Stock Entry <b>{stock_entry.name}</b> has been automatically cancelled.", alert=True)
+	def create_stock_entry(self):
+		if self.stock_entry_ref:
+			frappe.throw(
+				_("Stock Entry already exists for this gate pass: <b>{0}</b>").format(
+					self.stock_entry_ref
+				)
+			)
+
+		if self.gate_pass_type not in ("IN", "OUT"):
+			frappe.throw(_("EIR Type must be either IN or OUT."))
+
+		if not self.container_number or not self.yard:
+			frappe.throw(_("Please specify both the Container Number and the Yard."))
+
+		bootstrap = bool(self.flags.get("eir_bootstrap_stock"))
+		receipt = None
+
+		try:
+			if self.gate_pass_type == "OUT" and bootstrap:
+				receipt = self._submit_stock_entry(
+					"Material Receipt",
+					remarks=self._bootstrap_receipt_remarks(),
+				)
+				frappe.msgprint(
+					_(
+						"Opening stock created for container <b>{0}</b> in <b>{1}</b> "
+						"(first EIR — no prior yard stock)."
+					).format(self.container_number, self.yard),
+					indicator="blue",
+					alert=True,
+				)
+
+			stock_type = "Material Receipt" if self.gate_pass_type == "IN" else "Material Issue"
+			stock_entry = self._submit_stock_entry(stock_type)
+		except Exception:
+			if receipt and receipt.docstatus == 1:
+				receipt.flags.ignore_permissions = True
+				receipt.cancel()
+			raise
+
+		self.db_set("stock_entry_ref", stock_entry.name, update_modified=False)
+		frappe.msgprint(
+			_("Stock Entry <b>{0}</b> created for <b>{1}</b>.").format(
+				stock_entry.name, self.container_type
+			),
+			alert=True,
+		)
+
+	def _bootstrap_receipt_remarks(self):
+		return _("Bootstrap stock for EIR {0}").format(self.name)
+
+	def _eir_stock_remarks(self):
+		return _("Automatically created from EIR {0} - Waybill {1}").format(
+			self.name, self.project_waybill or "-"
+		)
+
+	def _submit_stock_entry(self, stock_type, remarks=None):
+		serial_company = frappe.db.get_value("Serial No", self.container_number, "company")
+		company = serial_company or self.get("company") or frappe.defaults.get_user_default("Company")
+
+		is_in = stock_type == "Material Receipt"
+		bundle_type = "Inward" if is_in else "Outward"
+		bundle_qty = 1 if is_in else -1
+
+		try:
+			bundle = frappe.get_doc(
+				{
+					"doctype": "Serial and Batch Bundle",
+					"item_code": self.container_type,
+					"warehouse": self.yard,
+					"type_of_transaction": bundle_type,
+					"voucher_type": "Stock Entry",
+					"has_serial_no": 1,
+					"has_batch_no": 0,
+					"company": company,
+					"entries": [
+						{
+							"serial_no": self.container_number,
+							"qty": bundle_qty,
+							"warehouse": self.yard,
+						}
+					],
+				}
+			)
+			bundle.flags.ignore_permissions = True
+			bundle.insert()
+		except Exception as e:
+			frappe.throw(_("Error creating Serial and Batch Bundle: {0}").format(str(e)))
+
+		stock_entry = frappe.new_doc("Stock Entry")
+		stock_entry.company = company
+		stock_entry.stock_entry_type = stock_type
+		stock_entry.remarks = remarks or self._eir_stock_remarks()
+
+		item_row = stock_entry.append("items", {})
+		item_row.item_code = self.container_type
+		item_row.qty = 1
+		item_row.allow_zero_valuation_rate = 1
+		item_row.use_serial_batch_fields = 1
+		item_row.serial_no = self.container_number
+		item_row.serial_and_batch_bundle = bundle.name
+
+		if is_in:
+			item_row.t_warehouse = self.yard
+		else:
+			item_row.s_warehouse = self.yard
+
+		stock_entry.flags.ignore_permissions = True
+
+		try:
+			stock_entry.insert()
+			stock_entry.submit()
+		except Exception as e:
+			frappe.throw(_("Error creating Stock Entry: {0}").format(str(e)))
+
+		return stock_entry
+
+	def cancel_stock_entry(self):
+		if self.stock_entry_ref and frappe.db.exists("Stock Entry", self.stock_entry_ref):
+			stock_entry = frappe.get_doc("Stock Entry", self.stock_entry_ref)
+			if stock_entry.docstatus == 1:
+				stock_entry.flags.ignore_permissions = True
+				stock_entry.cancel()
+				frappe.msgprint(
+					_("Associated Stock Entry <b>{0}</b> cancelled.").format(stock_entry.name),
+					alert=True,
+				)
+
+		bootstrap_name = frappe.db.get_value(
+			"Stock Entry",
+			{
+				"remarks": self._bootstrap_receipt_remarks(),
+				"stock_entry_type": "Material Receipt",
+				"docstatus": 1,
+			},
+			"name",
+		)
+		if bootstrap_name:
+			bootstrap = frappe.get_doc("Stock Entry", bootstrap_name)
+			bootstrap.flags.ignore_permissions = True
+			bootstrap.cancel()
+			frappe.msgprint(
+				_("Bootstrap Stock Entry <b>{0}</b> cancelled.").format(bootstrap.name),
+				alert=True,
+			)
+
+
+@frappe.whitelist()
+def get_last_gate_in(
+	container_number: str | None = None,
+	yard: str | None = None,
+	exclude: str | None = None,
+	gate_out_time: str | None = None,
+):
+	container_number = (container_number or "").strip()
+	yard = (yard or "").strip()
+	if not container_number or not yard:
+		return None
+
+	filters = {
+		"container_number": container_number,
+		"yard": yard,
+		"gate_pass_type": "IN",
+		"docstatus": 1,
+	}
+	exclude = (exclude or "").strip()
+	if exclude and not exclude.startswith("new-"):
+		filters["name"] = ["!=", exclude]
+
+	gate_in_time = frappe.db.get_value(
+		"EIR",
+		filters,
+		"gate_in_time",
+		order_by="gate_in_time desc, creation desc",
+	)
+	if not gate_in_time:
+		return None
+
+	out_dt = get_datetime(gate_out_time) if gate_out_time else now_datetime()
+	return {
+		"gate_in_time": gate_in_time,
+		"days_in_yard": max(0, date_diff(getdate(out_dt), getdate(gate_in_time))),
+	}

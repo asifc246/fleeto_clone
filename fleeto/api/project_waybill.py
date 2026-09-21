@@ -169,7 +169,12 @@ def advance_way_bill_status(way_bill_name: str, new_status: str | None = None):
 	apply_way_bill_status_timestamps(way_bill, previous_status=current_status)
 	way_bill.save()
 
+	from fleeto.api.eir_automation import auto_create_eirs_for_waybill
+
+	created_eirs = auto_create_eirs_for_waybill(way_bill, requested_status)
+
 	return {
 		"status": way_bill.status,
 		"next_status": get_next_way_bill_status(way_bill.status),
+		"created_eirs": created_eirs,
 	}
