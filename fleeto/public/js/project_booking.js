@@ -363,6 +363,7 @@ frappe.ui.form.on("Sales Order", {
     },
     custom_truck_qty: function(frm) {
         generate_material_rows(frm);
+        update_activity_options(frm)
     },
     custom_weight: function(frm) {
         generate_material_rows(frm);
@@ -468,7 +469,10 @@ frappe.ui.form.on("Booking Route Details", {
     custom_route_details_remove: function(frm) {
         // Recalculate options if rows are deleted
         update_activity_options(frm);
-    }
+    },
+    route_type(frm, cdt, cdn) {
+        handle_round_trip_route(frm, cdt, cdn);
+    },
 });
 
 frappe.ui.form.on('Booking Container', {
@@ -483,6 +487,7 @@ frappe.ui.form.on('Booking Container', {
 
 frappe.ui.form.on("Booking Material Details",{
     custom_material_details_add: function(frm) {
+        console.log("hre")
         update_activity_options(frm);
 
     },
@@ -1464,6 +1469,7 @@ function apply_project_field_visibility(frm) {
             const target_field = row.field;
             if (frm.fields_dict[target_field]) {
                 frm.set_df_property(target_field, 'hidden', 1);
+                frm.set_df_property(target_field, 'reqd', 0);
             }
         });
     });
@@ -1678,4 +1684,52 @@ function generate_material_rows(frm) {
     }
 
     frm.refresh_field('custom_material_details');
+}
+
+// Reusable Helper Function
+function handle_round_trip_route(frm, cdt, cdn) {
+    const row = locals[cdt][cdn];
+    if (!row || row.route_type !== "RoundTrip") return;
+
+    if (!row.loading || !row.off_loading) {
+        frappe.msgprint({
+            title: __("Missing Locations"),
+            indicator: "orange",
+            message: __("Please select a route with valid Loading and Off Loading points before choosing RoundTrip.")
+        });
+        return;
+    }
+
+    const reverse_loading = row.off_loading;
+    const reverse_off_loading = row.loading;
+
+    frappe.db.get_list("Transport Route", {
+        filters: {
+            loading: reverse_loading,
+            off_loading: reverse_off_loading
+        },
+        fields: ["name", "route_name", "activity", "loading", "off_loading", "route_type"],
+        limit: 1
+    }).then((routes) => {
+        if (routes && routes.length > 0) {
+            const reverse_route = routes[0];
+            const table_fieldname = row.parentfield || "custom_route_details";
+
+            const new_row = frm.add_child(table_fieldname);
+            frappe.model.set_value(new_row.doctype, new_row.name, "project_route", reverse_route.name);
+            frappe.model.set_value(new_row.doctype, new_row.name, "route_type", "OneWay");
+
+            frm.refresh_field(table_fieldname);
+            frm.script_manager.trigger("project_route", new_row.doctype, new_row.name);
+        } else {
+            frappe.msgprint({
+                title: __("Route Not Found"),
+                indicator: "red",
+                message: __(
+                    "No return route found for <b>{0} &rarr; {1}</b>.<br>Please add this route in <b>Project fleeto routes / Transport Route</b> master.",
+                    [reverse_loading, reverse_off_loading]
+                )
+            });
+        }
+    });
 }

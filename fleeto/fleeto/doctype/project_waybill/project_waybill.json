@@ -682,7 +682,7 @@
   {
    "fieldname": "delivery_number",
    "fieldtype": "Data",
-   "label": "Delivery Number"
+   "label": "Sales Order Number"
   },
   {
    "fieldname": "shipment_number",
@@ -714,7 +714,7 @@
    "link_fieldname": "project_waybill"
   }
  ],
- "modified": "2026-09-21 19:14:18.754424",
+ "modified": "2026-09-22 07:22:50.571445",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",
