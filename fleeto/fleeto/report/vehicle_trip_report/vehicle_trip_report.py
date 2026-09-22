@@ -51,32 +51,44 @@ def get_columns():
 			"label": _("Routes"),
 			"fieldname": "routes",
 			"fieldtype": "Data",
-			"width": 260,
+			"width": 220,
 		},
 		{
 			"label": _("KM"),
 			"fieldname": "total_trip_km",
 			"fieldtype": "Float",
 			"precision": 0,
-			"width": 80,
+			"width": 70,
 		},
 		{
-			"label": _("Diesel"),
-			"fieldname": "posted_diesel",
+			"label": _("Revenue"),
+			"fieldname": "revenue",
 			"fieldtype": "Currency",
 			"width": 110,
 		},
 		{
-			"label": _("Other Expenses"),
-			"fieldname": "posted_other_expenses",
+			"label": _("Trip Money"),
+			"fieldname": "trip_amount",
 			"fieldtype": "Currency",
-			"width": 120,
+			"width": 110,
 		},
 		{
-			"label": _("Outstanding"),
+			"label": _("Diesel Cost"),
+			"fieldname": "diesel_cost",
+			"fieldtype": "Currency",
+			"width": 110,
+		},
+		{
+			"label": _("Profit"),
+			"fieldname": "profit",
+			"fieldtype": "Currency",
+			"width": 110,
+		},
+		{
+			"label": _("Outstanding Trip Money"),
 			"fieldname": "expense_outstanding",
 			"fieldtype": "Currency",
-			"width": 110,
+			"width": 150,
 		},
 		{
 			"label": _("Driver"),
@@ -104,6 +116,8 @@ def get_columns():
 def get_data(filters):
 	conditions, values = get_conditions(filters)
 	has_driver_name = frappe.db.has_column("Driver", "full_name")
+	has_route_revenue = frappe.db.has_column("Route Details", "revenue")
+	has_route_lolo = frappe.db.has_column("Route Details", "lolo")
 
 	driver_name_select = (
 		"IFNULL(NULLIF(d.full_name, ''), pw.driver) AS driver_name"
@@ -111,6 +125,32 @@ def get_data(filters):
 		else "pw.driver AS driver_name"
 	)
 	driver_join = "LEFT JOIN `tabDriver` d ON d.name = pw.driver" if has_driver_name else ""
+
+	revenue_expr = "0"
+	if has_route_revenue and has_route_lolo:
+		revenue_expr = "IFNULL(route_money.revenue, 0) + IFNULL(route_money.lolo, 0)"
+	elif has_route_revenue:
+		revenue_expr = "IFNULL(route_money.revenue, 0)"
+	elif has_route_lolo:
+		revenue_expr = "IFNULL(route_money.lolo, 0)"
+
+	route_money_join = ""
+	if has_route_revenue or has_route_lolo:
+		select_parts = []
+		if has_route_revenue:
+			select_parts.append("SUM(IFNULL(rd.revenue, 0)) AS revenue")
+		if has_route_lolo:
+			select_parts.append("SUM(IFNULL(rd.lolo, 0)) AS lolo")
+		route_money_join = f"""
+		LEFT JOIN (
+			SELECT
+				rd.parent AS waybill,
+				{", ".join(select_parts)}
+			FROM `tabRoute Details` rd
+			WHERE rd.parenttype = 'Project Waybill'
+			GROUP BY rd.parent
+		) route_money ON route_money.waybill = pw.name
+		"""
 
 	rows = frappe.db.sql(
 		f"""
@@ -124,6 +164,9 @@ def get_data(filters):
 			pw.customer,
 			IFNULL(routes.routes, '') AS routes,
 			IFNULL(pw.total_trip_km, 0) AS total_trip_km,
+			IFNULL(pw.total_trip_amount, 0) AS trip_amount,
+			IFNULL(pw.total_diesel_cost, 0) AS diesel_cost,
+			{revenue_expr} AS revenue,
 			IFNULL(expenses.posted_diesel, 0) AS posted_diesel,
 			IFNULL(expenses.posted_other_expenses, 0) AS posted_other_expenses,
 			IFNULL(expenses.expense_outstanding, 0) AS expense_outstanding,
@@ -143,10 +186,17 @@ def get_data(filters):
 			WHERE rd.parenttype = 'Project Waybill'
 			GROUP BY rd.parent
 		) routes ON routes.waybill = pw.name
+		{route_money_join}
 		LEFT JOIN (
 			SELECT
 				fte.way_bill AS waybill,
-				SUM(CASE WHEN fte.expense_type = 'Diesel' THEN IFNULL(fte.amount, 0) ELSE 0 END) AS posted_diesel,
+				SUM(
+					CASE
+						WHEN fte.expense_type = 'Diesel'
+						THEN IFNULL(fte.amount, 0)
+						ELSE 0
+					END
+				) AS posted_diesel,
 				SUM(
 					CASE
 						WHEN fte.expense_type != 'Diesel'
@@ -154,7 +204,13 @@ def get_data(filters):
 						ELSE 0
 					END
 				) AS posted_other_expenses,
-				SUM(IFNULL(fte.outstanding_amount, 0)) AS expense_outstanding
+				SUM(
+					CASE
+						WHEN fte.expense_type != 'Diesel'
+						THEN IFNULL(fte.outstanding_amount, 0)
+						ELSE 0
+					END
+				) AS expense_outstanding
 			FROM `tabFleet Trip Expense` fte
 			WHERE fte.docstatus = 1
 			GROUP BY fte.way_bill
@@ -172,7 +228,25 @@ def get_data(filters):
 			row.routes = "—"
 
 	_apply_expense_claim_totals(rows)
+	_apply_trip_money_and_profit(rows)
 	return rows
+
+
+def _apply_trip_money_and_profit(rows):
+	for row in rows:
+		planned_trip = flt(row.get("trip_amount"))
+		other_as_trip = flt(row.get("posted_other_expenses"))
+		row.trip_amount = max(planned_trip, other_as_trip)
+
+		planned_diesel = flt(row.get("diesel_cost"))
+		posted_diesel = flt(row.get("posted_diesel"))
+		row.diesel_cost = max(planned_diesel, posted_diesel)
+
+		row.posted_other_expenses = 0
+		row.posted_diesel = 0
+		row.profit = flt(
+			flt(row.get("revenue")) - flt(row.get("diesel_cost")) - flt(row.get("trip_amount"))
+		)
 
 
 def _apply_expense_claim_totals(rows):
@@ -241,8 +315,10 @@ def get_report_summary(data, filters=None):
 	trips = len(data)
 	active = sum(1 for row in data if (row.get("status") or "") in {"Loading", "Leave", "Arrive"})
 	delivered = sum(1 for row in data if (row.get("status") or "") == "Delivered")
-	diesel = sum(flt(row.get("posted_diesel")) for row in data)
-	other = sum(flt(row.get("posted_other_expenses")) for row in data)
+	revenue = sum(flt(row.get("revenue")) for row in data)
+	trip_amount = sum(flt(row.get("trip_amount")) for row in data)
+	diesel_cost = sum(flt(row.get("diesel_cost")) for row in data)
+	profit = sum(flt(row.get("profit")) for row in data)
 	outstanding = sum(flt(row.get("expense_outstanding")) for row in data)
 
 	summary = []
@@ -255,9 +331,16 @@ def get_report_summary(data, filters=None):
 			{"value": trips, "label": _("Trips"), "datatype": "Int", "indicator": "Blue"},
 			{"value": active, "label": _("On Road"), "datatype": "Int", "indicator": "Orange"},
 			{"value": delivered, "label": _("Delivered"), "datatype": "Int", "indicator": "Green"},
-			{"value": diesel, "label": _("Diesel"), "datatype": "Currency", "indicator": "Red"},
-			{"value": other, "label": _("Other Expenses"), "datatype": "Currency", "indicator": "Purple"},
-			{"value": outstanding, "label": _("Outstanding"), "datatype": "Currency", "indicator": "Orange"},
+			{"value": revenue, "label": _("Revenue"), "datatype": "Currency", "indicator": "Blue"},
+			{"value": trip_amount, "label": _("Trip Money"), "datatype": "Currency", "indicator": "Purple"},
+			{"value": diesel_cost, "label": _("Diesel Cost"), "datatype": "Currency", "indicator": "Red"},
+			{
+				"value": profit,
+				"label": _("Profit"),
+				"datatype": "Currency",
+				"indicator": "Green" if profit >= 0 else "Red",
+			},
+			{"value": outstanding, "label": _("Outstanding Trip Money"), "datatype": "Currency", "indicator": "Orange"},
 		]
 	)
 	return summary
