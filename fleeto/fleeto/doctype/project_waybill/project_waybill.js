@@ -1466,16 +1466,8 @@ function update_all_row_tooltips(frm) {
 			},
 			freeze: true,
 			callback(r) {
-				const created_eirs = (r.message && r.message.created_eirs) || [];
-				let message = __("Project Waybill status updated to {0}", [next_status]);
-				if (created_eirs.length) {
-					message = __(
-						"Status updated to {0}. Auto EIR created: {1}",
-						[next_status, created_eirs.join(", ")]
-					);
-				}
 				frappe.show_alert({
-					message,
+					message: __("Status updated to {0}", [next_status]),
 					indicator: "green",
 				});
 				frm.reload_doc();
