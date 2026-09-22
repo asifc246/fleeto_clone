@@ -13,7 +13,11 @@ frappe.ui.form.on("EIR", {
 		toggle_waybill_field(frm);
 		toggle_gate_fields(frm);
 		ensure_container_data_field(frm);
-		if (frm.doc.gate_pass_type === "OUT") {
+		if (
+			frm.doc.gate_pass_type === "OUT" &&
+			!is_submitted(frm) &&
+			!frm.doc.gate_in_time
+		) {
 			fetch_last_gate_in(frm);
 		}
 	},
@@ -37,19 +41,19 @@ frappe.ui.form.on("EIR", {
 	},
 
 	gate_out_time(frm) {
-		if (frm.doc.gate_pass_type === "OUT") {
+		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm)) {
 			fetch_last_gate_in(frm);
 		}
 	},
 
 	container_number(frm) {
-		if (frm.doc.gate_pass_type === "OUT") {
+		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm)) {
 			fetch_last_gate_in(frm);
 		}
 	},
 
 	yard(frm) {
-		if (frm.doc.gate_pass_type === "OUT") {
+		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm)) {
 			fetch_last_gate_in(frm);
 		}
 	},
@@ -134,15 +138,28 @@ function ensure_container_data_field(frm) {
 	}
 }
 
+function same_value(a, b) {
+	if (a == null && (b == null || b === "")) return true;
+	if (b == null && (a == null || a === "")) return true;
+	return String(a) === String(b);
+}
+
+function set_if_changed(frm, fieldname, value) {
+	if (same_value(frm.doc[fieldname], value)) {
+		return;
+	}
+	frm.set_value(fieldname, value);
+}
+
 function fetch_last_gate_in(frm) {
 	const container = (frm.doc.container_number || "").trim();
 	const yard = (frm.doc.yard || "").trim();
-	if (frm.doc.gate_pass_type !== "OUT") {
+	if (frm.doc.gate_pass_type !== "OUT" || is_submitted(frm)) {
 		return;
 	}
 	if (!container || !yard) {
-		frm.set_value("gate_in_time", "");
-		frm.set_value("days_in_yard", 0);
+		set_if_changed(frm, "gate_in_time", "");
+		set_if_changed(frm, "days_in_yard", 0);
 		return;
 	}
 
@@ -156,15 +173,15 @@ function fetch_last_gate_in(frm) {
 		},
 		callback(r) {
 			if (!r.message) {
-				frm.set_value("gate_in_time", "");
-				frm.set_value("days_in_yard", 0);
+				set_if_changed(frm, "gate_in_time", "");
+				set_if_changed(frm, "days_in_yard", 0);
 				return;
 			}
 			if (r.message.gate_in_time) {
-				frm.set_value("gate_in_time", r.message.gate_in_time);
+				set_if_changed(frm, "gate_in_time", r.message.gate_in_time);
 			}
 			if (r.message.days_in_yard != null) {
-				frm.set_value("days_in_yard", r.message.days_in_yard);
+				set_if_changed(frm, "days_in_yard", r.message.days_in_yard);
 			}
 		},
 	});

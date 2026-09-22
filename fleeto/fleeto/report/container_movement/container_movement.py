@@ -39,6 +39,45 @@ def get_columns():
 			"width": 70,
 		},
 		{
+			"label": _("Seal"),
+			"fieldname": "container_seal",
+			"fieldtype": "Data",
+			"width": 110,
+		},
+		{
+			"label": _("Customer"),
+			"fieldname": "customer",
+			"fieldtype": "Link",
+			"options": "Customer",
+			"width": 130,
+		},
+		{
+			"label": _("Project"),
+			"fieldname": "project",
+			"fieldtype": "Link",
+			"options": "Project",
+			"width": 130,
+		},
+		{
+			"label": _("Waybill"),
+			"fieldname": "project_waybill",
+			"fieldtype": "Link",
+			"options": "Project Waybill",
+			"width": 140,
+		},
+		{
+			"label": _("Operation Type"),
+			"fieldname": "operation_type",
+			"fieldtype": "Data",
+			"width": 130,
+		},
+		{
+			"label": _("Route Details"),
+			"fieldname": "routes",
+			"fieldtype": "Data",
+			"width": 220,
+		},
+		{
 			"label": _("Status"),
 			"fieldname": "movement_status",
 			"fieldtype": "Data",
@@ -55,13 +94,6 @@ def get_columns():
 			"fieldname": "current_yard",
 			"fieldtype": "Link",
 			"options": "Warehouse",
-			"width": 140,
-		},
-		{
-			"label": _("Waybill"),
-			"fieldname": "project_waybill",
-			"fieldtype": "Link",
-			"options": "Project Waybill",
 			"width": 140,
 		},
 		{
@@ -109,20 +141,6 @@ def get_columns():
 			"fieldtype": "Link",
 			"options": "EIR",
 			"width": 120,
-		},
-		{
-			"label": _("Customer"),
-			"fieldname": "customer",
-			"fieldtype": "Link",
-			"options": "Customer",
-			"width": 130,
-		},
-		{
-			"label": _("Project"),
-			"fieldname": "project",
-			"fieldtype": "Link",
-			"options": "Project",
-			"width": 130,
 		},
 	]
 
@@ -184,6 +202,7 @@ def get_data(filters):
 			e.destination,
 			IFNULL(e.customer, w.customer) as customer,
 			w.project,
+			w.operation_type,
 			w.status as waybill_status
 		from `tabEIR` e
 		left join `tabProject Waybill` w on w.name = e.project_waybill
@@ -206,6 +225,9 @@ def get_data(filters):
 				"container_number": container,
 				"container_type": eir.container_type,
 				"project_waybill": waybill or None,
+				"operation_type": eir.operation_type,
+				"routes": None,
+				"container_seal": None,
 				"customer": eir.customer,
 				"project": eir.project,
 				"out_eir": None,
@@ -217,6 +239,8 @@ def get_data(filters):
 				"days_in_yard": 0,
 			},
 		)
+		if eir.operation_type and not row.get("operation_type"):
+			row["operation_type"] = eir.operation_type
 
 		if eir.gate_pass_type == "OUT":
 			out_ts = eir.gate_out_time or eir.gate_in_time
@@ -237,6 +261,7 @@ def get_data(filters):
 				if eir.container_type:
 					row["container_type"] = eir.container_type
 
+	_enrich_waybill_details(pairs.values())
 	serial_warehouses = _get_serial_warehouses([row["container_number"] for row in pairs.values()])
 
 	data = []
@@ -253,6 +278,68 @@ def get_data(filters):
 		reverse=True,
 	)
 	return data
+
+
+def _enrich_waybill_details(rows):
+	waybills = sorted(
+		{
+			cstr(r.get("project_waybill")).strip()
+			for r in rows
+			if cstr(r.get("project_waybill")).strip()
+		}
+	)
+	if not waybills:
+		return
+
+	route_map = {}
+	route_rows = frappe.db.sql(
+		"""
+		select
+			rd.parent,
+			IFNULL(tr.route_name, rd.route_master) as route_label
+		from `tabRoute Details` rd
+		left join `tabTransport Route` tr on tr.name = rd.route_master
+		where rd.parenttype = 'Project Waybill'
+			and rd.parent in %(waybills)s
+		order by rd.parent, rd.idx
+		""",
+		{"waybills": waybills},
+		as_dict=True,
+	)
+	for rr in route_rows:
+		parent = cstr(rr.parent).strip()
+		route = cstr(rr.route_label).strip()
+		if not route:
+			continue
+		route_map.setdefault(parent, []).append(route)
+
+	seal_map = {}
+	seal_rows = frappe.db.sql(
+		"""
+		select parent, container_number, container_seal
+		from `tabWaybill Container`
+		where parenttype = 'Project Waybill'
+			and parent in %(waybills)s
+			and ifnull(container_seal, '') != ''
+		""",
+		{"waybills": waybills},
+		as_dict=True,
+	)
+	for sr in seal_rows:
+		parent = cstr(sr.parent).strip()
+		container = cstr(sr.container_number).strip().upper()
+		seal = cstr(sr.container_seal).strip()
+		if parent and container and seal:
+			seal_map[(parent, container)] = seal
+
+	for row in rows:
+		waybill = cstr(row.get("project_waybill")).strip()
+		if not waybill:
+			continue
+		routes = route_map.get(waybill) or []
+		row["routes"] = " → ".join(routes) if routes else None
+		container = cstr(row.get("container_number")).strip().upper()
+		row["container_seal"] = seal_map.get((waybill, container))
 
 
 def _get_serial_warehouses(container_numbers):
