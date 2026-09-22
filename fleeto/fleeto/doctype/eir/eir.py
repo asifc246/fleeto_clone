@@ -166,11 +166,12 @@ class EIR(Document):
 		new_serial.flags.ignore_permissions = True
 		new_serial.insert()
 
-		frappe.msgprint(
-			_("Container <b>{0}</b> registered as <b>{1}</b>.").format(
-				self.container_number, container_item_code
+		if not (self.flags.get("mute_eir_messages") or frappe.flags.get("mute_messages")):
+			frappe.msgprint(
+				_("Container <b>{0}</b> registered as <b>{1}</b>.").format(
+					self.container_number, container_item_code
+				)
 			)
-		)
 
 	def create_stock_entry(self):
 		if self.stock_entry_ref:
@@ -188,6 +189,7 @@ class EIR(Document):
 
 		bootstrap = bool(self.flags.get("eir_bootstrap_stock"))
 		receipt = None
+		quiet = bool(self.flags.get("mute_eir_messages") or frappe.flags.get("mute_messages"))
 
 		try:
 			if self.gate_pass_type == "OUT" and bootstrap:
@@ -195,14 +197,15 @@ class EIR(Document):
 					"Material Receipt",
 					remarks=self._bootstrap_receipt_remarks(),
 				)
-				frappe.msgprint(
-					_(
-						"Opening stock created for container <b>{0}</b> in <b>{1}</b> "
-						"(first EIR — no prior yard stock)."
-					).format(self.container_number, self.yard),
-					indicator="blue",
-					alert=True,
-				)
+				if not quiet:
+					frappe.msgprint(
+						_(
+							"Opening stock created for container <b>{0}</b> in <b>{1}</b> "
+							"(first EIR — no prior yard stock)."
+						).format(self.container_number, self.yard),
+						indicator="blue",
+						alert=True,
+					)
 
 			stock_type = "Material Receipt" if self.gate_pass_type == "IN" else "Material Issue"
 			stock_entry = self._submit_stock_entry(stock_type)
@@ -213,12 +216,13 @@ class EIR(Document):
 			raise
 
 		self.db_set("stock_entry_ref", stock_entry.name, update_modified=False)
-		frappe.msgprint(
-			_("Stock Entry <b>{0}</b> created for <b>{1}</b>.").format(
-				stock_entry.name, self.container_type
-			),
-			alert=True,
-		)
+		if not quiet:
+			frappe.msgprint(
+				_("Stock Entry <b>{0}</b> created for <b>{1}</b>.").format(
+					stock_entry.name, self.container_type
+				),
+				alert=True,
+			)
 
 	def _bootstrap_receipt_remarks(self):
 		return _("Bootstrap stock for EIR {0}").format(self.name)
@@ -258,8 +262,15 @@ class EIR(Document):
 			)
 			bundle.flags.ignore_permissions = True
 			bundle.insert()
+		except frappe.ValidationError:
+			raise
 		except Exception as e:
-			frappe.throw(_("Error creating Serial and Batch Bundle: {0}").format(str(e)))
+			frappe.log_error(frappe.get_traceback(), "EIR Serial Bundle Failed")
+			frappe.throw(
+				_("Error creating Serial and Batch Bundle: {0}").format(
+					_exception_message(e)
+				)
+			)
 
 		stock_entry = frappe.new_doc("Stock Entry")
 		stock_entry.company = company
@@ -284,8 +295,13 @@ class EIR(Document):
 		try:
 			stock_entry.insert()
 			stock_entry.submit()
+		except frappe.ValidationError:
+			raise
 		except Exception as e:
-			frappe.throw(_("Error creating Stock Entry: {0}").format(str(e)))
+			frappe.log_error(frappe.get_traceback(), "EIR Stock Entry Failed")
+			frappe.throw(
+				_("Error creating Stock Entry: {0}").format(_exception_message(e))
+			)
 
 		return stock_entry
 
@@ -317,6 +333,21 @@ class EIR(Document):
 				_("Bootstrap Stock Entry <b>{0}</b> cancelled.").format(bootstrap.name),
 				alert=True,
 			)
+
+
+def _exception_message(exc):
+	msg = frappe.as_unicode(exc)
+	if msg:
+		return msg
+	if getattr(exc, "args", None) and exc.args:
+		return frappe.as_unicode(exc.args[0])
+	logs = getattr(frappe.local, "message_log", None) or []
+	if logs:
+		last = logs[-1]
+		if isinstance(last, dict):
+			return frappe.as_unicode(last.get("message") or last)
+		return frappe.as_unicode(last)
+	return _("Unknown error — check Error Log")
 
 
 @frappe.whitelist()

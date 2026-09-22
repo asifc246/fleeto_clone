@@ -29,52 +29,59 @@ def auto_create_eirs_for_waybill(way_bill, status: str) -> list[str]:
 	route_warehouse = get_own_yard_warehouse(_resolve_location_for_status(way_bill, status))
 
 	created = []
-	for row in containers:
-		container_number = (row.get("container_number") or "").strip()
-		container_type = (row.get("container_type") or "").strip()
-		if not container_type:
-			frappe.throw(
-				_("Container Type is required for container {0} before creating EIR.").format(
-					container_number
+	prev_mute = frappe.flags.get("mute_messages")
+	frappe.flags.mute_messages = True
+	try:
+		for row in containers:
+			container_number = (row.get("container_number") or "").strip()
+			container_type = (row.get("container_type") or "").strip()
+			if not container_type:
+				frappe.throw(
+					_("Container Type is required for container {0} before creating EIR.").format(
+						container_number
+					)
 				)
+
+			if _eir_already_exists(way_bill.name, container_number, gate_pass_type):
+				continue
+
+			warehouse = _resolve_warehouse_for_container(
+				gate_pass_type, container_number, route_warehouse
 			)
+			if not warehouse:
+				continue
 
-		if _eir_already_exists(way_bill.name, container_number, gate_pass_type):
-			continue
-
-		warehouse = _resolve_warehouse_for_container(
-			gate_pass_type, container_number, route_warehouse
-		)
-		if not warehouse:
-			continue
-
-		eir = frappe.get_doc(
-			{
-				"doctype": "EIR",
-				"gate_pass_type": gate_pass_type,
-				"container_number": container_number,
-				"container_type": container_type,
-				"project_waybill": way_bill.name,
-				"yard": warehouse,
-				"destination": _resolve_destination(way_bill, gate_pass_type),
-			}
-		)
-		if gate_pass_type == "IN":
-			eir.gate_in_time = now_datetime()
-		else:
-			eir.gate_out_time = now_datetime()
-		if way_bill.get("customer"):
-			eir.customer = way_bill.customer
-		if way_bill.get("transporter"):
-			eir.transporter = way_bill.transporter
-		if way_bill.get("vehicle"):
-			eir.vehicle = way_bill.vehicle
-		if way_bill.get("driver"):
-			eir.driver = way_bill.driver
-		eir.flags.ignore_permissions = True
-		eir.insert()
-		eir.submit()
-		created.append(eir.name)
+			eir = frappe.get_doc(
+				{
+					"doctype": "EIR",
+					"gate_pass_type": gate_pass_type,
+					"container_number": container_number,
+					"container_type": container_type,
+					"project_waybill": way_bill.name,
+					"yard": warehouse,
+					"destination": _resolve_destination(way_bill, gate_pass_type),
+				}
+			)
+			if gate_pass_type == "IN":
+				eir.gate_in_time = now_datetime()
+			else:
+				eir.gate_out_time = now_datetime()
+			if way_bill.get("customer"):
+				eir.customer = way_bill.customer
+			if way_bill.get("transporter"):
+				eir.transporter = way_bill.transporter
+			if way_bill.get("vehicle"):
+				eir.vehicle = way_bill.vehicle
+			if way_bill.get("driver"):
+				eir.driver = way_bill.driver
+			eir.flags.ignore_permissions = True
+			eir.flags.mute_eir_messages = True
+			eir.insert()
+			eir.submit()
+			created.append(eir.name)
+	finally:
+		frappe.flags.mute_messages = prev_mute
+		frappe.clear_messages()
 
 	return created
 
