@@ -939,6 +939,253 @@ import frappe
 from frappe.utils import cint, flt
 
 
+# @frappe.whitelist()
+# def get_pending_so_details(sales_order, current_waybill=None):
+#     if not sales_order:
+#         return {}
+
+#     so = frappe.get_doc("Sales Order", sales_order)
+
+#     filters = {
+#         "booking_number": sales_order,
+#         "docstatus": ["!=", 2],
+#     }
+#     if current_waybill and not current_waybill.startswith("new-"):
+#         filters["name"] = ["!=", current_waybill]
+
+#     existing_pwbs = frappe.get_all("Project Waybill", filters=filters, pluck="name")
+
+#     completed_combos = set()
+#     used_container_numbers = set()
+#     # Stores: {(r_key, unique_name): {"qty": 0.0, "pallet_qty": 0.0}}
+#     route_material_dispatched = {}
+
+#     if existing_pwbs:
+#         routes = frappe.get_all(
+#             "Route Details",
+#             filters={"parent": ["in", existing_pwbs], "parenttype": "Project Waybill"},
+#             fields=["parent", "route_master", "activity", "loading", "off_loading"],
+#         )
+#         containers = frappe.get_all(
+#             "Waybill Container",
+#             filters={"parent": ["in", existing_pwbs], "parenttype": "Project Waybill"},
+#             fields=["parent", "container_number"],
+#         )
+#         materials = frappe.get_all(
+#             "Waybill Material Details",
+#             filters={"parent": ["in", existing_pwbs], "parenttype": "Project Waybill"},
+#             fields=["parent", "unique_name", "material", "customer_name", "qty", "pallet_qty"],
+#         )
+
+#         pwb_containers = {}
+#         for c in containers:
+#             c_no = (c.get("container_number") or "").strip().upper()
+#             if c_no:
+#                 used_container_numbers.add(c_no)
+#                 pwb_containers.setdefault(c.parent, set()).add(c_no)
+
+#         pwb_materials = {}
+#         for m in materials:
+#             u_name = (m.get("unique_name") or "").strip()
+#             if not u_name:
+#                 mat = (m.get("material") or "").strip().upper()
+#                 cust = (m.get("customer_name") or "").strip().upper()
+#                 u_name = f"{mat}::{cust}"
+
+#             pwb_materials.setdefault(m.parent, []).append({
+#                 "key": u_name,
+#                 "qty": flt(m.get("qty")),
+#                 "pallet_qty": flt(m.get("pallet_qty")),
+#             })
+
+#         for r in routes:
+#             r_key = (
+#                 (r.get("route_master") or "").strip().upper(),
+#                 (r.get("activity") or "").strip().upper(),
+#                 (r.get("loading") or "").strip().upper(),
+#                 (r.get("off_loading") or "").strip().upper(),
+#             )
+#             c_list = pwb_containers.get(r.parent, set())
+#             if c_list:
+#                 for c_no in c_list:
+#                     completed_combos.add((r_key, c_no))
+#             else:
+#                 completed_combos.add((r_key, None))
+
+#             m_list = pwb_materials.get(r.parent, [])
+#             for m_item in m_list:
+#                 combo_key = (r_key, m_item["key"])
+#                 if combo_key not in route_material_dispatched:
+#                     route_material_dispatched[combo_key] = {"qty": 0.0, "pallet_qty": 0.0}
+#                 route_material_dispatched[combo_key]["qty"] += m_item["qty"]
+#                 route_material_dispatched[combo_key]["pallet_qty"] += m_item["pallet_qty"]
+
+#     # 1. Parse Sales Order Containers
+#     raw_containers = so.get("custom_containers") or []
+#     all_so_containers = []
+#     for c in raw_containers:
+#         c_no = (c.get("container_no") or c.get("container_number") or "").strip().upper()
+#         all_so_containers.append({
+#             "container_number": c_no,
+#             "container_type": c.get("container_type") or "20DC",
+#             "container_weight": cint(c.get("container_weight") or 1000),
+#             "container_seal":c.get("container_seal")
+#         })
+
+#     # 2. Parse Sales Order Materials using unique_name
+#     raw_materials = so.get("custom_material_details") or []
+#     all_so_materials = []
+#     for m in raw_materials:
+#         u_name = (m.get("unique_name") or m.get("name") or "").strip()
+#         if not u_name:
+#             mat = (m.get("material") or "").strip().upper()
+#             cust = (m.get("customer_name") or "").strip().upper()
+#             u_name = f"{mat}::{cust}"
+
+#         all_so_materials.append({
+#             "key": u_name,
+#             "unique_name": u_name,
+#             "material": m.get("material") or "",
+#             "customer_name": m.get("customer_name") or "",
+#             "qty": flt(m.get("qty")),
+#             "pallet_qty": flt(m.get("pallet_qty")),
+#         })
+
+#     # 3. Parse Pending Routes
+#     raw_routes = so.get("custom_route_details") or []
+#     pending_routes = []
+
+#     for r in raw_routes:
+#         if cint(r.get("is_waybill") or r.get("custom_is_waybill")):
+#             continue
+
+#         r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
+#         r_activity = (r.get("activity") or "").strip().upper()
+#         r_load = (r.get("loading") or "").strip().upper()
+#         r_offload = (r.get("off_loading") or "").strip().upper()
+#         r_key = (r_master, r_activity, r_load, r_offload)
+
+#         # Check Container Completion
+#         assigned = [c for c in all_so_containers if c["container_number"]]
+#         unassigned = [c for c in all_so_containers if not c["container_number"]]
+
+#         containers_done = True
+#         if all_so_containers:
+#             containers_done = (
+#                 len(unassigned) == 0
+#                 and all((r_key, c["container_number"]) in completed_combos for c in assigned)
+#             )
+#         else:
+#             if not all_so_materials:
+#                 containers_done = (r_key, None) in completed_combos
+
+#         # Check Material Completion
+#         materials_done = True
+#         if all_so_materials:
+#             for m in all_so_materials:
+#                 dispatched = route_material_dispatched.get(
+#                     (r_key, m["key"]), {"qty": 0.0, "pallet_qty": 0.0}
+#                 )
+#                 if dispatched["qty"] < m["qty"] or dispatched["pallet_qty"] < m["pallet_qty"]:
+#                     materials_done = False
+#                     break
+
+#         if not (containers_done and materials_done):
+#             pending_routes.append(r.as_dict() if hasattr(r, "as_dict") else dict(r))
+
+#     # 4. Build Pending Containers
+#     pending_containers = []
+#     if all_so_containers and pending_routes:
+#         for c in all_so_containers:
+#             c_no = c["container_number"]
+#             if not c_no:
+#                 pending_containers.append({
+#                     "container_number": "",
+#                     "container_type": c["container_type"],
+#                     "container_weight": c["container_weight"],
+#                     "container_seal":c["container_seal"]
+#                 })
+#             else:
+#                 has_pending = False
+#                 for r in pending_routes:
+#                     r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
+#                     r_activity = (r.get("activity") or "").strip().upper()
+#                     r_load = (r.get("loading") or "").strip().upper()
+#                     r_offload = (r.get("off_loading") or "").strip().upper()
+#                     r_key = (r_master, r_activity, r_load, r_offload)
+
+#                     if (r_key, c_no) not in completed_combos:
+#                         has_pending = True
+#                         break
+#                 if has_pending:
+#                     pending_containers.append(c)
+
+#     # 5. Build Pending Materials
+#     pending_materials = []
+#     if all_so_materials and pending_routes:
+#         for m in all_so_materials:
+#             max_balance_qty = 0.0
+#             max_balance_pallet_qty = 0.0
+
+#             for r in pending_routes:
+#                 r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
+#                 r_activity = (r.get("activity") or "").strip().upper()
+#                 r_load = (r.get("loading") or "").strip().upper()
+#                 r_offload = (r.get("off_loading") or "").strip().upper()
+#                 r_key = (r_master, r_activity, r_load, r_offload)
+
+#                 disp = route_material_dispatched.get((r_key, m["key"]), {"qty": 0.0, "pallet_qty": 0.0})
+#                 rem_qty = max(0.0, m["qty"] - disp["qty"])
+#                 rem_pallet = max(0.0, m["pallet_qty"] - disp["pallet_qty"])
+
+#                 if rem_qty > max_balance_qty:
+#                     max_balance_qty = rem_qty
+#                 if rem_pallet > max_balance_pallet_qty:
+#                     max_balance_pallet_qty = rem_pallet
+
+#             if max_balance_qty > 0 or max_balance_pallet_qty > 0:
+#                 pending_materials.append({
+#                     "unique_name": m["unique_name"],
+#                     "material": m["material"],
+#                     "customer_name": m["customer_name"],
+#                     "qty": max_balance_qty,
+#                     "pallet_qty": max_balance_pallet_qty,
+#                 })
+
+#     return {
+#         "so": {
+#             "customer": so.get("customer") or "",
+#             "company": so.get("company") or "",
+#             "project": so.get("custom_booking_project") or so.get("project") or "",
+#             "customer_po": so.get("custom_order_number_or_cro_number") or so.get("po_no") or "",
+#             "total_trip_km": so.get("custom_total_trip_km") or so.get("total_trip_km") or 0,
+#             "total_diesel_cost": so.get("custom_total_diesel_cost") or so.get("total_diesel_cost") or 0,
+#             "total_trip_amount": so.get("custom_total_trip_amount") or so.get("total_trip_amount") or 0,
+#             "legs": so.get("custom_legs") or so.get("legs") or 0,
+#             "custom_operation_template": so.get("custom_operation_template") or "",
+#             "custom_operation_type": so.get("custom_operation_type") or "",
+#             "custom_remarks": so.get("custom_remarks") or "",
+#             "custom_to_type": so.get("custom_to_type") or "",
+#             "custom_shipping_line": so.get("custom_shipping_line") or "",
+#             "custom_vessel": so.get("custom_vessel") or "",
+#             "custom_voy": so.get("custom_voy") or "",
+#             "custom_pol": so.get("custom_pol") or "",
+#             "custom_plant": so.get("custom_plant") or "",
+#             "custom_vessel_departure_date": so.get("custom_vessel_departure_date") or "",
+#         },
+#         "pending_routes": pending_routes,
+#         "pending_containers": pending_containers,
+#         "pending_materials": pending_materials,
+#     }
+
+import re
+
+def normalize_str(val):
+    if not val:
+        return ""
+    # Replace non-breaking spaces (\u00a0) and multiple whitespace with single space
+    return re.sub(r"\s+", " ", str(val)).strip().upper()
+
 @frappe.whitelist()
 def get_pending_so_details(sales_order, current_waybill=None):
     if not sales_order:
@@ -957,7 +1204,6 @@ def get_pending_so_details(sales_order, current_waybill=None):
 
     completed_combos = set()
     used_container_numbers = set()
-    # Stores: {(r_key, unique_name): {"qty": 0.0, "pallet_qty": 0.0}}
     route_material_dispatched = {}
 
     if existing_pwbs:
@@ -979,7 +1225,7 @@ def get_pending_so_details(sales_order, current_waybill=None):
 
         pwb_containers = {}
         for c in containers:
-            c_no = (c.get("container_number") or "").strip().upper()
+            c_no = normalize_str(c.get("container_number"))
             if c_no:
                 used_container_numbers.add(c_no)
                 pwb_containers.setdefault(c.parent, set()).add(c_no)
@@ -988,8 +1234,8 @@ def get_pending_so_details(sales_order, current_waybill=None):
         for m in materials:
             u_name = (m.get("unique_name") or "").strip()
             if not u_name:
-                mat = (m.get("material") or "").strip().upper()
-                cust = (m.get("customer_name") or "").strip().upper()
+                mat = normalize_str(m.get("material"))
+                cust = normalize_str(m.get("customer_name"))
                 u_name = f"{mat}::{cust}"
 
             pwb_materials.setdefault(m.parent, []).append({
@@ -1000,10 +1246,10 @@ def get_pending_so_details(sales_order, current_waybill=None):
 
         for r in routes:
             r_key = (
-                (r.get("route_master") or "").strip().upper(),
-                (r.get("activity") or "").strip().upper(),
-                (r.get("loading") or "").strip().upper(),
-                (r.get("off_loading") or "").strip().upper(),
+                normalize_str(r.get("route_master")),
+                normalize_str(r.get("activity")),
+                normalize_str(r.get("loading")),
+                normalize_str(r.get("off_loading")),
             )
             c_list = pwb_containers.get(r.parent, set())
             if c_list:
@@ -1024,22 +1270,22 @@ def get_pending_so_details(sales_order, current_waybill=None):
     raw_containers = so.get("custom_containers") or []
     all_so_containers = []
     for c in raw_containers:
-        c_no = (c.get("container_no") or c.get("container_number") or "").strip().upper()
+        c_no = normalize_str(c.get("container_no") or c.get("container_number"))
         all_so_containers.append({
             "container_number": c_no,
             "container_type": c.get("container_type") or "20DC",
             "container_weight": cint(c.get("container_weight") or 1000),
-            "container_seal":c.get("container_seal")
+            "container_seal": c.get("container_seal"),
         })
 
-    # 2. Parse Sales Order Materials using unique_name
+    # 2. Parse Sales Order Materials
     raw_materials = so.get("custom_material_details") or []
     all_so_materials = []
     for m in raw_materials:
         u_name = (m.get("unique_name") or m.get("name") or "").strip()
         if not u_name:
-            mat = (m.get("material") or "").strip().upper()
-            cust = (m.get("customer_name") or "").strip().upper()
+            mat = normalize_str(m.get("material"))
+            cust = normalize_str(m.get("customer_name"))
             u_name = f"{mat}::{cust}"
 
         all_so_materials.append({
@@ -1056,16 +1302,13 @@ def get_pending_so_details(sales_order, current_waybill=None):
     pending_routes = []
 
     for r in raw_routes:
-        if cint(r.get("is_waybill") or r.get("custom_is_waybill")):
-            continue
-
-        r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
-        r_activity = (r.get("activity") or "").strip().upper()
-        r_load = (r.get("loading") or "").strip().upper()
-        r_offload = (r.get("off_loading") or "").strip().upper()
+        r_master = normalize_str(r.get("project_route") or r.get("route_master"))
+        r_activity = normalize_str(r.get("activity"))
+        r_load = normalize_str(r.get("loading"))
+        r_offload = normalize_str(r.get("off_loading"))
         r_key = (r_master, r_activity, r_load, r_offload)
 
-        # Check Container Completion
+        # Check Containers
         assigned = [c for c in all_so_containers if c["container_number"]]
         unassigned = [c for c in all_so_containers if not c["container_number"]]
 
@@ -1079,17 +1322,19 @@ def get_pending_so_details(sales_order, current_waybill=None):
             if not all_so_materials:
                 containers_done = (r_key, None) in completed_combos
 
-        # Check Material Completion
+        # Check Materials
         materials_done = True
         if all_so_materials:
             for m in all_so_materials:
                 dispatched = route_material_dispatched.get(
                     (r_key, m["key"]), {"qty": 0.0, "pallet_qty": 0.0}
                 )
-                if dispatched["qty"] < m["qty"] or dispatched["pallet_qty"] < m["pallet_qty"]:
+                # If any line still has remaining qty or pallets, this route is NOT done
+                if (m["qty"] - dispatched["qty"]) > 0.001 or (m["pallet_qty"] - dispatched["pallet_qty"]) > 0.001:
                     materials_done = False
                     break
 
+        # ONLY treat route as complete if BOTH containers and materials are completed
         if not (containers_done and materials_done):
             pending_routes.append(r.as_dict() if hasattr(r, "as_dict") else dict(r))
 
@@ -1099,19 +1344,14 @@ def get_pending_so_details(sales_order, current_waybill=None):
         for c in all_so_containers:
             c_no = c["container_number"]
             if not c_no:
-                pending_containers.append({
-                    "container_number": "",
-                    "container_type": c["container_type"],
-                    "container_weight": c["container_weight"],
-                    "container_seal":c["container_seal"]
-                })
+                pending_containers.append(c)
             else:
                 has_pending = False
                 for r in pending_routes:
-                    r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
-                    r_activity = (r.get("activity") or "").strip().upper()
-                    r_load = (r.get("loading") or "").strip().upper()
-                    r_offload = (r.get("off_loading") or "").strip().upper()
+                    r_master = normalize_str(r.get("project_route") or r.get("route_master"))
+                    r_activity = normalize_str(r.get("activity"))
+                    r_load = normalize_str(r.get("loading"))
+                    r_offload = normalize_str(r.get("off_loading"))
                     r_key = (r_master, r_activity, r_load, r_offload)
 
                     if (r_key, c_no) not in completed_combos:
@@ -1128,10 +1368,10 @@ def get_pending_so_details(sales_order, current_waybill=None):
             max_balance_pallet_qty = 0.0
 
             for r in pending_routes:
-                r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
-                r_activity = (r.get("activity") or "").strip().upper()
-                r_load = (r.get("loading") or "").strip().upper()
-                r_offload = (r.get("off_loading") or "").strip().upper()
+                r_master = normalize_str(r.get("project_route") or r.get("route_master"))
+                r_activity = normalize_str(r.get("activity"))
+                r_load = normalize_str(r.get("loading"))
+                r_offload = normalize_str(r.get("off_loading"))
                 r_key = (r_master, r_activity, r_load, r_offload)
 
                 disp = route_material_dispatched.get((r_key, m["key"]), {"qty": 0.0, "pallet_qty": 0.0})
@@ -1143,7 +1383,7 @@ def get_pending_so_details(sales_order, current_waybill=None):
                 if rem_pallet > max_balance_pallet_qty:
                     max_balance_pallet_qty = rem_pallet
 
-            if max_balance_qty > 0 or max_balance_pallet_qty > 0:
+            if max_balance_qty > 0.001 or max_balance_pallet_qty > 0.001:
                 pending_materials.append({
                     "unique_name": m["unique_name"],
                     "material": m["material"],
@@ -1172,6 +1412,14 @@ def get_pending_so_details(sales_order, current_waybill=None):
             "custom_pol": so.get("custom_pol") or "",
             "custom_plant": so.get("custom_plant") or "",
             "custom_vessel_departure_date": so.get("custom_vessel_departure_date") or "",
+            "custom_cro_number": so.get("custom_cro_number") or "",
+            "custom_weight": so.get("custom_weight") or 0,
+            "custom_material": so.get("custom_material") or "",
+            "custom_shipment_type": so.get("custom_shipment_type") or "",
+            "custom_trailer_type": so.get("custom_trailer_type") or "",
+            "custom_truck_qty": so.get("custom_truck_qty") or 0,
+            "custom_delivery_number": so.get("custom_delivery_number") or "",
+            "custom_shipment_number": so.get("custom_shipment_number") or "",
         },
         "pending_routes": pending_routes,
         "pending_containers": pending_containers,

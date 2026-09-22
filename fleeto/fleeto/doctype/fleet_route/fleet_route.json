@@ -82,8 +82,7 @@
    "fieldname": "diesel_amount",
    "fieldtype": "Currency",
    "in_list_view": 1,
-   "label": "Diesel Amount",
-   "read_only": 1
+   "label": "Diesel Amount"
   },
   {
    "fieldname": "trip_amount",
@@ -119,14 +118,13 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-09-01 10:43:39.927202",
+ "modified": "2026-09-21 14:16:28.506290",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleet Route",
  "owner": "Administrator",
  "permissions": [],
  "row_format": "Dynamic",
- "rows_threshold_for_grid_search": 20,
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": []
