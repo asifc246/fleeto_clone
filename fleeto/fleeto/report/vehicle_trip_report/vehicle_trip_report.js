@@ -82,17 +82,27 @@ frappe.query_reports["Vehicle Trip Report"] = {
 		}
 
 		if (
-			["posted_diesel", "posted_other_expenses", "expense_outstanding"].includes(
-				column.fieldname
-			) &&
-			flt(value) > 0
+			[
+				"revenue",
+				"trip_amount",
+				"diesel_cost",
+				"profit",
+				"expense_outstanding",
+			].includes(column.fieldname) &&
+			flt(value) !== 0
 		) {
-			const color =
-				column.fieldname === "expense_outstanding"
-					? "#b45309"
-					: column.fieldname === "posted_diesel"
-					? "#b91c1c"
-					: "#4b5563";
+			let color = "#4b5563";
+			if (column.fieldname === "expense_outstanding") {
+				color = "#b45309";
+			} else if (column.fieldname === "diesel_cost") {
+				color = "#b91c1c";
+			} else if (column.fieldname === "revenue") {
+				color = "#1d4ed8";
+			} else if (column.fieldname === "trip_amount") {
+				color = "#7c3aed";
+			} else if (column.fieldname === "profit") {
+				color = flt(value) >= 0 ? "#15803d" : "#b91c1c";
+			}
 			return `<span style="color:${color}; font-weight:600;">${formatted}</span>`;
 		}
 
