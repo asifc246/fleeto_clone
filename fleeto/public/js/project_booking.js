@@ -470,9 +470,63 @@ frappe.ui.form.on("Booking Route Details", {
         // Recalculate options if rows are deleted
         update_activity_options(frm);
     },
-    route_type(frm, cdt, cdn) {
-        handle_round_trip_route(frm, cdt, cdn);
-    },
+    // route_type(frm, cdt, cdn) {
+    //     // handle_round_trip_route(frm, cdt, cdn);
+    //     const row = locals[cdt][cdn];
+
+    //     // Guard: Prevent recursion when reset from RoundTrip -> OneWay
+    //     if (row._is_updating_type) {
+    //         delete row._is_updating_type;
+    //         return;
+    //     }
+
+    //     handle_round_trip_route(frm, cdt, cdn);
+    // },
+
+    route_type: function(frm, cdt, cdn) {
+        const row = locals[cdt][cdn];
+
+        // Guard: Prevent loop when resetting RoundTrip -> OneWay programmatically
+        if (row._is_updating_type) {
+            delete row._is_updating_type;
+            return;
+        }
+
+        if (!row || row.route_type !== "RoundTrip") return;
+
+        if (!row.loading || !row.off_loading) {
+            row._is_updating_type = true;
+            frappe.model.set_value(cdt, cdn, "route_type", "OneWay");
+            frappe.msgprint({
+                title: __("Missing Locations"),
+                indicator: "orange",
+                message: __("Please select a route with valid Loading and Off Loading points before choosing RoundTrip.")
+            });
+            return;
+        }
+
+        const return_route = `${row.off_loading} &rarr; ${row.loading}`;
+
+        // Confirmation prompt before proceeding
+        frappe.confirm(
+            __(
+                "You selected <b>RoundTrip</b> for <b>{0} &rarr; {1}</b>.<br><br>" +
+                "This will convert this leg to <b>OneWay</b> and create/append the return leg:<br>" +
+                "<b style='color: var(--primary);'>{2}</b>.<br><br>" +
+                "Do you want to continue?",
+                [row.loading, row.off_loading, return_route]
+            ),
+            // On Confirm:
+            function() {
+                execute_round_trip_conversion(frm, cdt, cdn, row);
+            },
+            // On Cancel: Revert selection back to OneWay
+            function() {
+                row._is_updating_type = true;
+                frappe.model.set_value(cdt, cdn, "route_type", "OneWay");
+            }
+        );
+    }
 });
 
 frappe.ui.form.on('Booking Container', {
@@ -1137,48 +1191,42 @@ async function render_waybill_activity_progress(frm) {
     }
 }
 
-// frappe.ui.form.on('Sales Order', {
-//     refresh(frm) {
-//         setup_cro_search_autocomplete(frm);
-//     },
-
-//     custom_container_qty(frm) {
-//         populate_containers(frm);
-//     },
-
-//     custom_container_type(frm) {
-//         populate_containers(frm);
-//     }
-// });
 
 function setup_cro_search_autocomplete(frm) {
-    if (frm.doc.docstatus !== 0) return;
+    // Only allow for drafts / new documents
+    if (frm.doc.docstatus !== 0) {
+        frm.page.page_actions.find('.cro-header-search-container').remove();
+        return;
+    }
 
-    let html_field_name = 'custom_order_number';
-    if (!frm.fields_dict[html_field_name]) return;
+    // Hide the original form field if it exists
+    if (frm.fields_dict['custom_order_number']) {
+        frm.toggle_display('custom_order_number', false);
+    }
 
-    let field_wrapper = frm.fields_dict[html_field_name].$wrapper;
-    field_wrapper.empty();
+    // Remove any previous instance to avoid duplication on refresh
+    frm.page.page_actions.find('.cro-header-search-container').remove();
 
-    let html = `
-        <div class="frappe-control" style="position: relative;">
-            <div class="form-group">
-                <div class="clearfix">
-                    <label class="control-label text-muted small">Previous Order / CRO Numbers</label>
-                </div>
-                <div class="control-input-wrapper">
-                    <div class="control-input position-relative">
-                        <input type="text" id="cro_search_input" class="form-control font-size-sm" placeholder="Type or click to select Order / CRO number..." autocomplete="off">
-                        <ul id="cro_suggestions" class="dropdown-menu shadow-sm" style="width: 100%; max-height: 220px; overflow-y: auto; display: none; position: absolute; z-index: 1000;"></ul>
-                    </div>
-                </div>
-            </div>
+    // Render compact search component styled for the navbar
+    let header_widget = $(`
+        <div class="cro-header-search-container" style="display: inline-flex; align-items: center; position: relative; margin-right: 8px;">
+            <input type="text" 
+                   id="cro_header_search_input" 
+                   class="form-control" 
+                   placeholder="Search Order / CRO..." 
+                   autocomplete="off"
+                   style="height: 28px; width: 200px; font-size: 12px; padding: 4px 8px; border-radius: 4px;">
+            <ul id="cro_header_suggestions" class="dropdown-menu shadow-sm" 
+                style="min-width: 320px; max-height: 240px; overflow-y: auto; display: none; position: absolute; top: 100%; left: 0; z-index: 1050; margin-top: 4px;">
+            </ul>
         </div>
-    `;
-    field_wrapper.html(html);
+    `);
 
-    let $input = field_wrapper.find('#cro_search_input');
-    let $list = field_wrapper.find('#cro_suggestions');
+    // Prepend directly into the top action buttons bar (left of View/Create/Cards)
+    frm.page.page_actions.prepend(header_widget);
+
+    let $input = header_widget.find('#cro_header_search_input');
+    let $list = header_widget.find('#cro_header_suggestions');
     let currentFocus = -1;
 
     frappe.db.get_list('Sales Order', {
@@ -1200,7 +1248,7 @@ function setup_cro_search_autocomplete(frm) {
             });
 
             if (!filtered.length) {
-                $list.append('<li class="dropdown-item text-muted disabled">No matching Order/CRO records</li>');
+                $list.append('<li class="dropdown-item text-muted disabled" style="font-size: 12px;">No matching Order/CRO records</li>');
             } else {
                 filtered.forEach(r => {
                     let orderNumber = r.custom_order_number_or_cro_number || '-';
@@ -1212,7 +1260,7 @@ function setup_cro_search_autocomplete(frm) {
                             <a class="dropdown-item py-1" href="javascript:void(0);" 
                                data-val="${frappe.utils.escape_html(displayVal)}" 
                                data-name="${frappe.utils.escape_html(r.name)}" 
-                               style="display: flex; justify-content: space-between; align-items: center;">
+                               style="display: flex; justify-content: space-between; align-items: center; font-size: 12px;">
                                 <span>
                                     <strong>Order:</strong> ${orderNumber} | <strong>CRO:</strong> ${croNumber}
                                 </span>
@@ -1277,20 +1325,7 @@ function setup_cro_search_autocomplete(frm) {
                     }
                 }
 
-                if (e.key === 'Tab' || e.keyCode === 9) {
-                    $list.hide();
-
-                    const form_elements = $(frm.$wrapper).find('input:visible, select:visible, textarea:visible, button:visible').filter(':not([disabled]):not([readonly])');
-                    const current_index = form_elements.index(this);
-
-                    if (current_index > -1) {
-                        const target_index = e.shiftKey ? current_index - 1 : current_index + 1;
-                        if (target_index >= 0 && target_index < form_elements.length) {
-                            e.preventDefault();
-                            $(form_elements[target_index]).focus();
-                        }
-                    }
-                } else if (e.key === 'Escape' || e.keyCode === 27) {
+                if (e.key === 'Tab' || e.keyCode === 9 || e.key === 'Escape' || e.keyCode === 27) {
                     $list.hide();
                 }
             });
@@ -1307,8 +1342,7 @@ function setup_cro_search_autocomplete(frm) {
             let selectedVal = $(this).data('val');
             let selectedDocName = $(this).data('name');
 
-            $input.val(selectedVal);
-            $list.hide();
+            $input.val(selectedVal);$list.hide();
 
             frappe.model.with_doc('Sales Order', selectedDocName, async function() {
                 let source_doc = frappe.get_doc('Sales Order', selectedDocName);
@@ -1334,14 +1368,14 @@ function setup_cro_search_autocomplete(frm) {
                         'custom_plant': source_doc.custom_plant,
                         'custom_vessel_departure_date': source_doc.custom_vessel_departure_date,
                         'custom_cro_number': source_doc.custom_cro_number,
-                        'custom_weight':source_doc.custom_weight,
-                        'custom_material':source_doc.custom_material,
-                        'custom_shipment_type':source_doc.custom_shipment_type,
-                        'custom_trailer_type':source_doc.custom_trailer_type,
-                        'custom_truck_qty':source_doc.custom_truck_qty,
-                        'custom_delivery_number':source_doc.custom_delivery_number,
-                        'custom_shipment_number':source_doc.custom_shipment_number,
-                        'custom_yard':source_doc.custom_yard
+                        'custom_weight': source_doc.custom_weight,
+                        'custom_material': source_doc.custom_material,
+                        'custom_shipment_type': source_doc.custom_shipment_type,
+                        'custom_trailer_type': source_doc.custom_trailer_type,
+                        'custom_truck_qty': source_doc.custom_truck_qty,
+                        'custom_delivery_number': source_doc.custom_delivery_number,
+                        'custom_shipment_number': source_doc.custom_shipment_number,
+                        'custom_yard': source_doc.custom_yard
                     });
 
                     if (source_doc.custom_route_details && source_doc.custom_route_details.length > 0) {
@@ -1406,7 +1440,7 @@ function setup_cro_search_autocomplete(frm) {
                             row.pallet_qty = c.pallet_qty;
                             row.unique_name = c.unique_name;
                         });
-                        frm.refresh_field("custom_containers");
+                        frm.refresh_field("custom_material_details");
                     }
 
                     frappe.show_alert({
@@ -1419,9 +1453,9 @@ function setup_cro_search_autocomplete(frm) {
             });
         });
 
-        $(document).off('click.cro_search').on('click.cro_search', function(e) {
-            if (!$(e.target).closest(field_wrapper).length) {
-                $list.hide();
+        // Close dropdown when clicking outside
+        $(document).off('click.cro_header_search').on('click.cro_header_search', function(e) {
+            if (!$(e.target).closest(header_widget).length) {$list.hide();
             }
         });
     });
@@ -1456,20 +1490,62 @@ function populate_containers(frm) {
     frm.refresh_field(table_field);
 }
 
+// function apply_project_field_visibility(frm) {
+//     reset_sales_order_fields(frm);
+
+//     if (!frm.doc.custom_booking_project) return;
+
+//     frappe.db.get_doc('Project', frm.doc.custom_booking_project).then(project_doc => {
+//         const rows = project_doc.custom_hidden_sales_order_fields || [];
+//         if (rows.length === 0) return;
+
+//         rows.forEach(row => {
+//             const target_field = row.field;
+//             if (frm.fields_dict[target_field]) {
+//                 frm.set_df_property(target_field, 'hidden', 1);
+//             }
+//         });
+//     });
+// }
+
+// function reset_sales_order_fields(frm) {
+//     const meta = frappe.get_meta('Sales Order');
+//     meta.fields.forEach(df => {
+//         if (!df.hidden) {
+//             frm.set_df_property(df.fieldname, 'hidden', 0);
+//         }
+//     });
+// }
+
 function apply_project_field_visibility(frm) {
     reset_sales_order_fields(frm);
 
     if (!frm.doc.custom_booking_project) return;
 
     frappe.db.get_doc('Project', frm.doc.custom_booking_project).then(project_doc => {
-        const rows = project_doc.custom_hidden_sales_order_fields || [];
-        if (rows.length === 0) return;
-
-        rows.forEach(row => {
+        // 1. Handle Hidden Fields (Child Table)
+        const hidden_rows = project_doc.custom_hidden_sales_order_fields || [];
+        hidden_rows.forEach(row => {
             const target_field = row.field;
             if (frm.fields_dict[target_field]) {
                 frm.set_df_property(target_field, 'hidden', 1);
-                frm.set_df_property(target_field, 'reqd', 0);
+            }
+        });
+
+        // 2. Handle Mandatory Sales Order Fields (MultiSelect)
+        const mandatory_so_fields = parse_multiselect_fields(project_doc.custom_mandatory_sales_order_fields);
+        mandatory_so_fields.forEach(fieldname => {
+            if (frm.fields_dict[fieldname]) {
+                frm.set_df_property(fieldname, 'reqd', 1);
+            }
+        });
+
+        // 3. Handle Mandatory Waybill Fields (if on the same form or child table)
+        // If Waybill fields exist directly on this Sales Order:
+        const mandatory_waybill_fields = parse_multiselect_fields(project_doc.custom_mandatory_waybill_fields);
+        mandatory_waybill_fields.forEach(fieldname => {
+            if (frm.fields_dict[fieldname]) {
+                frm.set_df_property(fieldname, 'reqd', 1);
             }
         });
     });
@@ -1478,10 +1554,33 @@ function apply_project_field_visibility(frm) {
 function reset_sales_order_fields(frm) {
     const meta = frappe.get_meta('Sales Order');
     meta.fields.forEach(df => {
+        // Reset hidden to standard meta state
         if (!df.hidden) {
             frm.set_df_property(df.fieldname, 'hidden', 0);
         }
+        // Reset mandatory state to standard meta state
+        frm.set_df_property(df.fieldname, 'reqd', df.reqd || 0);
     });
+}
+
+/**
+ * Helper to normalize standard MultiSelect (comma-separated string) 
+ * or Table MultiSelect (array of rows) into an array of fieldnames.
+ */
+function parse_multiselect_fields(value) {
+    if (!value) return [];
+
+    // Case 1: Standard MultiSelect field (comma-delimited string)
+    if (typeof value === 'string') {
+        return value.split(',').map(f => f.trim()).filter(Boolean);
+    }
+
+    // Case 2: Table MultiSelect (Array of rows)
+    if (Array.isArray(value)) {
+        return value.map(row => row.field || row.value || row.fieldname).filter(Boolean);
+    }
+
+    return [];
 }
 
 function setup_unlock_button(frm) {
@@ -1687,49 +1786,104 @@ function generate_material_rows(frm) {
 }
 
 // Reusable Helper Function
-function handle_round_trip_route(frm, cdt, cdn) {
-    const row = locals[cdt][cdn];
-    if (!row || row.route_type !== "RoundTrip") return;
+// function handle_round_trip_route(frm, cdt, cdn) {
+//     const row = locals[cdt][cdn];
+//     if (!row || row.route_type !== "RoundTrip") return;
 
-    if (!row.loading || !row.off_loading) {
-        frappe.msgprint({
-            title: __("Missing Locations"),
-            indicator: "orange",
-            message: __("Please select a route with valid Loading and Off Loading points before choosing RoundTrip.")
-        });
-        return;
-    }
+//     if (!row.loading || !row.off_loading) {
+//         frappe.msgprint({
+//             title: __("Missing Locations"),
+//             indicator: "orange",
+//             message: __("Please select a route with valid Loading and Off Loading points before choosing RoundTrip.")
+//         });
+//         return;
+//     }
 
-    const reverse_loading = row.off_loading;
-    const reverse_off_loading = row.loading;
+//     const reverse_loading = row.off_loading;
+//     const reverse_off_loading = row.loading;
 
-    frappe.db.get_list("Transport Route", {
-        filters: {
-            loading: reverse_loading,
-            off_loading: reverse_off_loading
+//     frappe.db.get_list("Transport Route", {
+//         filters: {
+//             loading: reverse_loading,
+//             off_loading: reverse_off_loading
+//         },
+//         fields: ["name", "route_name", "activity", "loading", "off_loading", "route_type"],
+//         limit: 1
+//     }).then((routes) => {
+//         if (routes && routes.length > 0) {
+//             const reverse_route = routes[0];
+//             const table_fieldname = row.parentfield || "custom_route_details";
+
+//             const new_row = frm.add_child(table_fieldname);
+//             frappe.model.set_value(new_row.doctype, new_row.name, "project_route", reverse_route.name);
+//             frappe.model.set_value(new_row.doctype, new_row.name, "route_type", "OneWay");
+
+//             frm.refresh_field(table_fieldname);
+//             frm.script_manager.trigger("project_route", new_row.doctype, new_row.name);
+//         } else {
+//             frappe.msgprint({
+//                 title: __("Route Not Found"),
+//                 indicator: "red",
+//                 message: __(
+//                     "No return route found for <b>{0} &rarr; {1}</b>.<br>Please add this route in <b>Project fleeto routes / Transport Route</b> master.",
+//                     [reverse_loading, reverse_off_loading]
+//                 )
+//             });
+//         }
+//     });
+// }
+
+function execute_round_trip_conversion(frm, cdt, cdn, row) {
+    frappe.call({
+        method: "fleeto.api.project_booking.get_or_create_reverse_route",
+        args: {
+            project_name: frm.doc.custom_booking_project || frm.doc.project,
+            row_data: row
         },
-        fields: ["name", "route_name", "activity", "loading", "off_loading", "route_type"],
-        limit: 1
-    }).then((routes) => {
-        if (routes && routes.length > 0) {
-            const reverse_route = routes[0];
-            const table_fieldname = row.parentfield || "custom_route_details";
+        freeze: true,
+        freeze_message: __("Setting up return route..."),
+        callback: function(r) {
+            if (!r.exc && r.message && r.message.status === "success") {
+                const row_payload = r.message.row;
+                const table_field = row.parentfield || "custom_route_details";
 
-            const new_row = frm.add_child(table_fieldname);
-            frappe.model.set_value(new_row.doctype, new_row.name, "project_route", reverse_route.name);
-            frappe.model.set_value(new_row.doctype, new_row.name, "route_type", "OneWay");
+                // 1. Reset current row from RoundTrip -> OneWay
+                row._is_updating_type = true;
+                frappe.model.set_value(cdt, cdn, "route_type", "OneWay");
 
-            frm.refresh_field(table_fieldname);
-            frm.script_manager.trigger("project_route", new_row.doctype, new_row.name);
-        } else {
-            frappe.msgprint({
-                title: __("Route Not Found"),
-                indicator: "red",
-                message: __(
-                    "No return route found for <b>{0} &rarr; {1}</b>.<br>Please add this route in <b>Project fleeto routes / Transport Route</b> master.",
-                    [reverse_loading, reverse_off_loading]
-                )
-            });
+                // 2. Backfill metrics if original row was missing them
+                if (!row.km && row_payload.km) {
+                    frappe.model.set_value(cdt, cdn, "km", row_payload.km);
+                    frappe.model.set_value(cdt, cdn, "fuel_average", row_payload.fuel_average);
+                    frappe.model.set_value(cdt, cdn, "diesel_liters", row_payload.diesel_liters);
+                    frappe.model.set_value(cdt, cdn, "diesel_price", row_payload.diesel_price);
+                    frappe.model.set_value(cdt, cdn, "diesel_amount", row_payload.diesel_amount);
+                    frappe.model.set_value(cdt, cdn, "trip_amount", row_payload.trip_amount);
+                    frappe.model.set_value(cdt, cdn, "required_time", row_payload.required_time);
+                }
+
+                // 3. Append the return leg directly into custom_route_details
+                frm.add_child(table_field, row_payload);
+
+                // 4. Refresh grid and mark document dirty
+                frm.refresh_field(table_field);
+                frm.dirty();
+
+                // 5. Navigate to the last page so the new row is visible
+                const grid = frm.fields_dict[table_field]?.grid;
+                if (grid && grid.grid_pagination) {
+                    grid.grid_pagination.go_to_last_page_to_show_new_row();
+                }
+
+                frappe.show_alert({
+                    message: __("Added return leg: <b>{0}</b>", [row_payload.project_route]),
+                    indicator: "green"
+                }, 4);
+            } else {
+                // If call failed, revert back to OneWay
+                row._is_updating_type = true;
+                frappe.model.set_value(cdt, cdn, "route_type", "OneWay");
+            }
         }
     });
 }

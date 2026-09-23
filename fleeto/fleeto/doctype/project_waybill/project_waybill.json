@@ -35,6 +35,10 @@
   "driver",
   "driver_name",
   "truck_driver_assign",
+  "column_break_tiyi",
+  "driver_iqama_number",
+  "driver_phone_number",
+  "driver_salary_code",
   "column_break_iexc",
   "outsource_transport",
   "vehicle",
@@ -596,8 +600,7 @@
   {
    "fieldname": "remarks",
    "fieldtype": "Small Text",
-   "label": "Remarks",
-   "reqd": 1
+   "label": "Remarks"
   },
   {
    "fieldname": "voy",
@@ -703,6 +706,28 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Project Name"
+  },
+  {
+   "fieldname": "column_break_tiyi",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fetch_from": "driver.custom_iqama_number",
+   "fieldname": "driver_iqama_number",
+   "fieldtype": "Data",
+   "label": "Driver Iqama Number"
+  },
+  {
+   "fetch_from": "driver.custom_primary_phone_number",
+   "fieldname": "driver_phone_number",
+   "fieldtype": "Data",
+   "label": "Driver Phone Number"
+  },
+  {
+   "fetch_from": "driver.custom_salary_code",
+   "fieldname": "driver_salary_code",
+   "fieldtype": "Data",
+   "label": "Driver Salary Code"
   }
  ],
  "grid_page_length": 50,
@@ -714,7 +739,7 @@
    "link_fieldname": "project_waybill"
   }
  ],
- "modified": "2026-09-22 07:22:50.571445",
+ "modified": "2026-09-23 14:06:21.010792",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",

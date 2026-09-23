@@ -45,6 +45,7 @@ frappe.ui.form.on("Project", {
 		render_operations_route_details(frm);
         init_project_trip_state(frm);
         render_project_pricing_ui(frm);
+        setup_field_copy_buttons(frm);
 	},
 
     before_save(frm) {
@@ -756,4 +757,112 @@ async function render_project_pricing_ui(frm) {
         frm.project_trip_rules.per_legs[idx].uom = $(this).val();
         sync_project_trip_rules_to_doc(frm);
     });
+}
+
+function setup_field_copy_buttons(frm) {
+    const target_fields = [
+        { fieldname: 'custom_mandatory_waybill_fields', label: __('Mandatory Waybill Fields') },
+        { fieldname: 'custom_mandatory_sales_order_fields', label: __('Mandatory Sales Order Fields') },
+        { fieldname: 'custom_hidden_waybill_fields', label: __('Hidden Waybill Fields') },
+        { fieldname: 'custom_hidden_sales_order_fields', label: __('Hidden Sales Order Fields') }
+    ];
+
+    target_fields.forEach(target => {
+        const field = frm.get_field(target.fieldname);
+        if (!field || !field.$wrapper) return;
+
+        // Prevent duplicate buttons on form reload/refresh
+        field.$wrapper.find('.btn-copy-from-project').remove();
+
+        // Render button directly below the multiselect control
+        const $btn =$(`
+            <div class="mt-2 btn-copy-from-project">
+                <button type="button" class="btn btn-xs btn-default text-muted">
+                    <i class="fa fa-copy mr-1"></i> ${__('Copy from Project')}
+                </button>
+            </div>
+        `);
+
+        $btn.find('button').on('click', () => {
+            prompt_copy_field_values(frm, target.fieldname, target.label);
+        });
+
+        field.$wrapper.append($btn);
+    });
+}
+
+function prompt_copy_field_values(frm, fieldname, field_label) {
+    const d = new frappe.ui.Dialog({
+        title: __('Copy {0}', [field_label]),
+        fields: [
+            {
+                label: __('Source Project'),
+                fieldname: 'source_project',
+                fieldtype: 'Link',
+                options: 'Project',
+                reqd: 1,
+                get_query: () => ({
+                    filters: { name: ['!=', frm.doc.name || ''] }
+                })
+            },
+            {
+                label: __('Replace Existing Values'),
+                fieldname: 'overwrite',
+                fieldtype: 'Check',
+                default: 0,
+                description: __('Check to clear existing selections before copying.')
+            }
+        ],
+        primary_action_label: __('Copy'),
+        primary_action: async (values) => {
+            d.hide();
+            frappe.dom.freeze(__('Copying fields...'));
+
+            try {
+                const source_doc = await frappe.db.get_doc('Project', values.source_project);
+                const source_rows = source_doc[fieldname] || [];
+
+                if (!source_rows.length) {
+                    frappe.msgprint(__('Source project has no data for {0}.', [field_label]));
+                    return;
+                }
+
+                if (values.overwrite) {
+                    frm.clear_table(fieldname);
+                }
+
+                // Prevent duplicate entries
+                const current_values = new Set(
+                    (frm.doc[fieldname] || []).map(r => r.field)
+                );
+
+                let added_count = 0;
+                source_rows.forEach(row => {
+                    if (row.field && !current_values.has(row.field)) {
+                        const child = frm.add_child(fieldname);
+                        child.field = row.field;
+                        current_values.add(row.field);
+                        added_count++;
+                    }
+                });
+
+                frm.refresh_field(fieldname);
+
+                frappe.show_alert({
+                    message: __('Added {0} items to {1}.', [added_count, field_label]),
+                    indicator: 'green'
+                });
+            } catch (err) {
+                frappe.msgprint({
+                    title: __('Error'),
+                    message: err.message || __('Failed to fetch source project.'),
+                    indicator: 'red'
+                });
+            } finally {
+                frappe.dom.unfreeze();
+            }
+        }
+    });
+
+    d.show();
 }
