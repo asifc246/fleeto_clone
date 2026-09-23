@@ -48,6 +48,24 @@ def get_columns():
 			"width": 100,
 		},
 		{
+			"label": _("Container No"),
+			"fieldname": "containers",
+			"fieldtype": "Data",
+			"width": 140,
+		},
+		{
+			"label": _("Loading Point"),
+			"fieldname": "loading_point",
+			"fieldtype": "Data",
+			"width": 160,
+		},
+		{
+			"label": _("Offloading Point"),
+			"fieldname": "offloading_point",
+			"fieldtype": "Data",
+			"width": 160,
+		},
+		{
 			"label": _("Routes"),
 			"fieldname": "routes",
 			"fieldtype": "Data",
@@ -162,6 +180,9 @@ def get_data(filters):
 			{driver_name_select},
 			pw.project,
 			pw.customer,
+			IFNULL(containers.containers, '') AS containers,
+			IFNULL(routes.loading_point, '') AS loading_point,
+			IFNULL(routes.offloading_point, '') AS offloading_point,
 			IFNULL(routes.routes, '') AS routes,
 			IFNULL(pw.total_trip_km, 0) AS total_trip_km,
 			IFNULL(pw.total_trip_amount, 0) AS trip_amount,
@@ -175,12 +196,35 @@ def get_data(filters):
 		{driver_join}
 		LEFT JOIN (
 			SELECT
+				wc.parent AS waybill,
+				GROUP_CONCAT(
+					DISTINCT wc.container_number
+					ORDER BY wc.idx
+					SEPARATOR ', '
+				) AS containers
+			FROM `tabWaybill Container` wc
+			WHERE wc.parenttype = 'Project Waybill'
+				AND IFNULL(wc.container_number, '') != ''
+			GROUP BY wc.parent
+		) containers ON containers.waybill = pw.name
+		LEFT JOIN (
+			SELECT
 				rd.parent AS waybill,
 				GROUP_CONCAT(
 					DISTINCT IFNULL(tr.route_name, rd.route_master)
 					ORDER BY rd.idx
 					SEPARATOR ' → '
-				) AS routes
+				) AS routes,
+				GROUP_CONCAT(
+					DISTINCT NULLIF(rd.loading, '')
+					ORDER BY rd.idx
+					SEPARATOR ' → '
+				) AS loading_point,
+				GROUP_CONCAT(
+					DISTINCT NULLIF(rd.off_loading, '')
+					ORDER BY rd.idx
+					SEPARATOR ' → '
+				) AS offloading_point
 			FROM `tabRoute Details` rd
 			LEFT JOIN `tabTransport Route` tr ON tr.name = rd.route_master
 			WHERE rd.parenttype = 'Project Waybill'
@@ -226,6 +270,12 @@ def get_data(filters):
 	for row in rows:
 		if not row.routes:
 			row.routes = "—"
+		if not row.containers:
+			row.containers = "—"
+		if not row.loading_point:
+			row.loading_point = "—"
+		if not row.offloading_point:
+			row.offloading_point = "—"
 
 	_apply_expense_claim_totals(rows)
 	_apply_trip_money_and_profit(rows)

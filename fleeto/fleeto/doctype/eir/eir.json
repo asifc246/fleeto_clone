@@ -15,6 +15,7 @@
   "transporter",
   "vehicle",
   "driver",
+  "driver_name",
   "column_break_fldh",
   "project_waybill",
   "yard",
@@ -91,6 +92,13 @@
    "options": "Driver"
   },
   {
+   "fetch_from": "driver.full_name",
+   "fieldname": "driver_name",
+   "fieldtype": "Data",
+   "label": "Driver Name",
+   "read_only": 1
+  },
+  {
    "fieldname": "column_break_fldh",
    "fieldtype": "Column Break"
   },
@@ -143,7 +151,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-09-21 11:46:08.098692",
+ "modified": "2026-09-22 17:42:00.000000",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "EIR",
