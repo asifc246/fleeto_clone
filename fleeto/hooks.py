@@ -91,6 +91,12 @@ doc_events = {
 		"on_update_after_submit": "fleeto.api.invoicing_process.sync_waybill_purchase_order_status",
 		"on_cancel": "fleeto.api.invoicing_process.sync_waybill_purchase_order_status",
 	},
+    "Driver":{
+        "validate":"fleeto.api.driver_payment.driver_mobile_number_fetch"
+	},
+    "Employee":{
+        "validate":"fleeto.api.driver_payment.employee_mobile_number_fetch"
+	}
 }
 
 override_doctype_class = {

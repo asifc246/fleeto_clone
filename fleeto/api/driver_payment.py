@@ -1322,3 +1322,54 @@ def create_driver_payment_entry(way_bill_names, posting_date: str | None = None)
 		"trip_expenses": [row.name for row in trip_expenses],
 		"message": _("Payment Entry {0} submitted for driver payment.").format(payment_entry.name),
 	}
+
+def driver_mobile_number_fetch(doc, method=None):
+    # Guard against recursion
+    if frappe.flags.in_driver_phone_sync or not doc.employee:
+        return
+
+    emp_cell = frappe.db.get_value("Employee", doc.employee, "cell_number")
+
+    # 1. Driver has no phone, but Employee has one -> populate on Driver (before_save / validate)
+    if emp_cell and not doc.custom_primary_phone_number:
+        doc.custom_primary_phone_number = emp_cell
+
+    # 2. Driver has phone and it differs from Employee -> sync back to Employee
+    elif doc.custom_primary_phone_number and doc.custom_primary_phone_number != emp_cell:
+        frappe.flags.in_driver_phone_sync = True
+        try:
+            frappe.db.set_value(
+                "Employee",
+                doc.employee,
+                "cell_number",
+                doc.custom_primary_phone_number,
+                update_modified=True
+            )
+        finally:
+            frappe.flags.in_driver_phone_sync = False
+
+
+def employee_mobile_number_fetch(doc, method=None):
+    # Guard against recursion
+    if frappe.flags.in_driver_phone_sync or not doc.cell_number:
+        return
+
+    # Check if a Driver record is linked to this Employee
+    driver_name, driver_phone = frappe.db.get_value(
+        "Driver",
+        {"employee": doc.name},
+        ["name", "custom_primary_phone_number"]
+    ) or (None, None)
+
+    if driver_name and doc.cell_number != driver_phone:
+        frappe.flags.in_driver_phone_sync = True
+        try:
+            frappe.db.set_value(
+                "Driver",
+                driver_name,
+                "custom_primary_phone_number",
+                doc.cell_number,
+                update_modified=True
+            )
+        finally:
+            frappe.flags.in_driver_phone_sync = False
