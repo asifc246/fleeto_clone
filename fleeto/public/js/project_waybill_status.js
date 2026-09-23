@@ -51,4 +51,17 @@ frappe.listview_settings["Project Waybill"] = {
 	get_indicator(doc) {
 		return fleeto.way_bill.get_status_indicator(doc);
 	},
+	onload(listview) {
+		listview.page.add_field({
+			fieldtype: "Data",
+			label: __("Container No"),
+			fieldname: "container_number",
+			doctype: "Waybill Container",
+			condition: "like",
+			onchange() {
+				listview.start = 0;
+				listview.refresh();
+			},
+		});
+	},
 };
