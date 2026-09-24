@@ -1,6 +1,8 @@
 frappe.ui.form.on("Vehicle", {
 	refresh(frm) {
 		setup_mark_vehicle_available_button(frm);
+		frm.set_df_property('make', 'reqd', 0);
+        frm.set_df_property('model', 'reqd', 0);
 	},
 
 	validate(frm) {
@@ -16,6 +18,10 @@ frappe.ui.form.on("Vehicle", {
 		});
 		frappe.validated = false;
 	},
+	onload(frm) {
+        frm.set_df_property('make', 'reqd', 0);
+        frm.set_df_property('model', 'reqd', 0);
+    },
 });
 
 function setup_mark_vehicle_available_button(frm) {

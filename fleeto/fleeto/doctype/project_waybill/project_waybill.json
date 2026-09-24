@@ -16,6 +16,7 @@
   "project_name",
   "customer_po",
   "cro_number",
+  "yard",
   "column_break_kkhc",
   "operation_type",
   "sales_invoice",
@@ -25,6 +26,7 @@
   "cancel_reason",
   "cancel_reason_detail",
   "delivery_number",
+  "yard_location",
   "column_break_thpv",
   "container_qty",
   "containers",
@@ -728,6 +730,17 @@
    "fieldname": "driver_salary_code",
    "fieldtype": "Data",
    "label": "Driver Salary Code"
+  },
+  {
+   "fieldname": "yard",
+   "fieldtype": "Select",
+   "label": "Yard"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "yard_location",
+   "fieldtype": "Data",
+   "label": "Yard Location"
   }
  ],
  "grid_page_length": 50,
@@ -739,7 +752,7 @@
    "link_fieldname": "project_waybill"
   }
  ],
- "modified": "2026-09-23 14:06:21.010792",
+ "modified": "2026-09-24 16:01:52.458664",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",

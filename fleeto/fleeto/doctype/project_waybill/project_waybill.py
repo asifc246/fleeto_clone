@@ -1496,3 +1496,205 @@ def unflag_submitted_child_records(docname, doctype):
     frappe.db.set_value(doctype, docname, "modified", frappe.utils.now())
     frappe.db.commit()
     return True
+
+import frappe
+from frappe.utils import cint
+
+
+@frappe.whitelist()
+def get_previous_outsource_fleet(current_waybill=None, project=None, customer=None, transporter=None):
+    """
+    Retrieves the most recent vehicle and driver from previous Project Waybills 
+    where outsource_transport is enabled.
+    """
+    base_filters = [
+        ["outsource_transport", "=", 1],
+        ["docstatus", "<", 2],
+    ]
+
+    if current_waybill and frappe.db.exists("Project Waybill", current_waybill):
+        base_filters.append(["name", "!=", current_waybill])
+
+    # Contextual priority: Transporter -> Project -> Customer
+    context_filters = list(base_filters)
+    if transporter:
+        context_filters.append(["transporter", "=", transporter])
+    elif project:
+        context_filters.append(["project", "=", project])
+    elif customer:
+        context_filters.append(["customer", "=", customer])
+
+    data = frappe.db.get_value(
+        "Project Waybill",
+        filters=context_filters,
+        fieldname=["vehicle", "driver"],
+        as_dict=True,
+        order_by="creation desc",
+    )
+
+    # Fallback to the latest global outsourced record if no contextual match was found
+    if not data and (transporter or project or customer):
+        data = frappe.db.get_value(
+            "Project Waybill",
+            filters=base_filters,
+            fieldname=["vehicle", "driver"],
+            as_dict=True,
+            order_by="creation desc",
+        )
+
+    return data or {}
+
+import json
+
+@frappe.whitelist()
+def get_or_create_reverse_route(project_name, row_data):
+    if isinstance(row_data, str):
+        row_data = json.loads(row_data)
+
+    raw_loading = (row_data.get("loading") or "").strip()
+    raw_off_loading = (row_data.get("off_loading") or "").strip()
+
+    if not raw_loading or not raw_off_loading:
+        frappe.throw(_("Loading and Off Loading are required to process a RoundTrip."))
+
+    reverse_loading = raw_off_loading
+    reverse_off_loading = raw_loading
+
+    # 1. Pull metrics from Project master if current row has 0 values
+    km = flt(row_data.get("km"))
+    fuel_average = flt(row_data.get("fuel_average")) or 2.7
+    diesel_price = flt(row_data.get("diesel_price")) or 1.79
+    trip_amount = flt(row_data.get("trip_amount"))
+    required_time = flt(row_data.get("required_time"))
+    revenue = flt(row_data.get("revenue"))
+    lolo = flt(row_data.get("lolo"))
+
+    if (not km or not trip_amount) and project_name:
+        proj_leg = frappe.db.get_value(
+            "Fleet Route",
+            {
+                "parent": project_name,
+                "parentfield": "custom_fleeto_project_routes",
+                "loading": raw_loading,
+                "off_loading": raw_off_loading,
+            },
+            ["km", "fuel_average", "diesel_price", "trip_amount", "required_time", "revenue", "lolo"],
+            as_dict=True,
+        )
+        if proj_leg:
+            km = flt(proj_leg.km) or km
+            fuel_average = flt(proj_leg.fuel_average) or fuel_average
+            diesel_price = flt(proj_leg.diesel_price) or diesel_price
+            trip_amount = flt(proj_leg.trip_amount) or trip_amount
+            required_time = flt(proj_leg.required_time) or required_time
+            revenue = flt(proj_leg.revenue) or revenue
+            lolo = flt(proj_leg.lolo) or lolo
+
+    diesel_liters = round(km / fuel_average, 2) if fuel_average else 0
+    diesel_amount = round(diesel_liters * diesel_price, 2)
+
+    # 2. Check or create Transport Route master
+    suggested_route_name = f"{reverse_loading.upper()} / {reverse_off_loading.upper()}"
+    existing_route = frappe.db.get_value(
+        "Transport Route",
+        {"loading": reverse_loading.upper(), "off_loading": reverse_off_loading.upper()},
+        "name",
+    )
+
+    if not existing_route:
+        if frappe.db.exists("Transport Route", suggested_route_name):
+            existing_route = suggested_route_name
+        else:
+            new_tr = frappe.get_doc({
+                "doctype": "Transport Route",
+                "route_name": suggested_route_name,
+                "loading": reverse_loading.upper(),
+                "off_loading": reverse_off_loading.upper(),
+                "route_type": "OneWay",
+                "route_region": "Local",
+                "activity": row_data.get("activity") or "Empty Collection",
+            })
+            new_tr.insert(ignore_permissions=True)
+            existing_route = new_tr.name
+
+    # 3. Sync to Project (custom_fleeto_project_routes) so waybill_route_query validates it
+    if project_name and frappe.db.exists("Project", project_name):
+        try:
+            project = frappe.get_doc("Project", project_name)
+            already_in_project = any(
+                (r.loading or "").strip().upper() == reverse_loading.upper()
+                and (r.off_loading or "").strip().upper() == reverse_off_loading.upper()
+                for r in project.custom_fleeto_project_routes
+            )
+            if not already_in_project:
+                project.append("custom_fleeto_project_routes", {
+                    "transport_route": existing_route,
+                    "route_name": existing_route,
+                    "loading": reverse_loading,
+                    "off_loading": reverse_off_loading,
+                    "route_type": "OneWay",
+                    "km": km,
+                    "fuel_average": fuel_average,
+                    "diesel_liters": diesel_liters,
+                    "diesel_price": diesel_price,
+                    "diesel_amount": diesel_amount,
+                    "trip_amount": trip_amount,
+                    "required_time": required_time,
+                    "revenue": revenue,
+                    "lolo": lolo,
+                })
+                project.save(ignore_permissions=True)
+        except Exception as e:
+            frappe.log_error(f"Error syncing to Project: {str(e)}")
+
+    # Return with 'project_route' populated
+    return {
+        "status": "success",
+        "row": {
+            "route_master": existing_route,
+            "transport_route": existing_route,
+            "route_name": existing_route,
+            "loading": reverse_loading,
+            "off_loading": reverse_off_loading,
+            "route_type": "OneWay",
+            "km": km,
+            "fuel_average": fuel_average,
+            "diesel_liters": diesel_liters,
+            "diesel_price": diesel_price,
+            "diesel_amount": diesel_amount,
+            "trip_amount": trip_amount,
+            "required_time": required_time,
+            "revenue": revenue,
+            "lolo": lolo,
+        },
+    }
+
+
+def flt(val):
+    try:
+        return float(val) if val is not None else 0.0
+    except (ValueError, TypeError):
+        return 0.0
+
+@frappe.whitelist()
+def search_sales_orders_for_waybill():
+    return frappe.db.sql("""
+        SELECT 
+            so.name,
+            so.customer,
+            so.project,
+            so.custom_booking_project,
+            so.custom_order_number_or_cro_number,
+            so.custom_cro_number,
+            so.custom_operation_type,
+            GROUP_CONCAT(DISTINCT bc.container_number SEPARATOR ', ') AS container_numbers
+        FROM `tabSales Order` so
+        LEFT JOIN `tabBooking Container` bc 
+            ON bc.parent = so.name 
+            AND bc.parentfield = 'custom_containers'
+            AND IFNULL(bc.container_number, '') != ''
+        WHERE so.docstatus = 1
+        GROUP BY so.name
+        ORDER BY so.creation DESC
+        LIMIT 50
+    """, as_dict=True)
