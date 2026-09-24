@@ -65,8 +65,7 @@
    "fieldname": "route_type",
    "fieldtype": "Select",
    "label": "Route Type",
-   "options": "\nOneWay\nRoundTrip\nBackLoad",
-   "read_only": 1
+   "options": "\nOneWay\nRoundTrip\nBackLoad"
   },
   {
    "allow_on_submit": 1,
@@ -162,7 +161,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-09-19 14:03:16.928472",
+ "modified": "2026-09-24 14:20:18.867822",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Route Details",

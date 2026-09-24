@@ -714,3 +714,33 @@ def flt(val):
         return float(val) if val is not None else 0.0
     except (ValueError, TypeError):
         return 0.0
+
+@frappe.whitelist()
+def search_sales_orders_for_cro(exclude_name=None):
+    conditions = ["so.docstatus != 2"]
+    values = {}
+
+    if exclude_name:
+        conditions.append("so.name != %(exclude_name)s")
+        values["exclude_name"] = exclude_name
+
+    where_clause = " AND ".join(conditions)
+
+    return frappe.db.sql(f"""
+        SELECT 
+            so.name,
+            so.customer,
+            so.custom_order_number_or_cro_number,
+            so.custom_cro_number,
+            so.custom_operation_type,
+            GROUP_CONCAT(DISTINCT bc.container_number SEPARATOR ', ') AS container_numbers
+        FROM `tabSales Order` so
+        LEFT JOIN `tabBooking Container` bc 
+            ON bc.parent = so.name 
+            AND bc.parentfield = 'custom_containers'
+            AND IFNULL(bc.container_number, '') != ''
+        WHERE {where_clause}
+        GROUP BY so.name
+        ORDER BY so.creation DESC
+        LIMIT 50
+    """, values, as_dict=True)

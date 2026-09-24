@@ -299,7 +299,12 @@ override_doctype_class = {
 # 	"Logging DocType Name": 30  # days to retain logs
 # }
 app_include_css = "/assets/fleeto/css/custom_desk.css"
-app_include_js = "/assets/fleeto/js/route_fuel_calc.js"
+# app_include_js = "/assets/fleeto/js/route_fuel_calc.js"
+
+app_include_js = [
+    "/assets/fleeto/js/route_fuel_calc.js",
+    "/assets/fleeto/js/vehicle_quick.js"
+]
 
 fixtures = [
 	{"dt": "Custom Field", "filters": [["module", "=", "fleeto"]]},
