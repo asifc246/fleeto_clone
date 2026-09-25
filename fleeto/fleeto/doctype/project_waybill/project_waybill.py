@@ -126,6 +126,49 @@ class ProjectWaybill(Document):
     def before_cancel(self):
         validate_cancel_reason(self.cancel_reason, self.cancel_reason_detail)
 
+    # def _calculate_and_set_trip_totals(self):
+    #     """Calculates total_trip_km, total_diesel_cost, total_trip_amount, and legs from child tables."""
+    #     if self.transporter:
+    #         self.total_trip_km = 0
+    #         self.total_diesel_cost = 0
+    #         self.total_trip_amount = 0
+    #         self.legs = 0
+    #         if self.meta.has_field("custom_total_trip_km"):
+    #             self.custom_total_trip_km = 0
+    #         if self.meta.has_field("custom_total_diesel_cost"):
+    #             self.custom_total_diesel_cost = 0
+    #         if self.meta.has_field("custom_total_trip_amount"):
+    #             self.custom_total_trip_amount = 0
+    #         if self.meta.has_field("custom_legs"):
+    #             self.custom_legs = 0
+    #         return
+
+    #     routes = self.get("route_details") or []
+    #     branch_routes = (self.get("route_branch_details") or []) if self.allow_branch_deliveries else []
+
+    #     total_km = sum(flt(r.get("km")) for r in routes) + sum(flt(r.get("km")) for r in branch_routes)
+    #     total_diesel = sum(flt(r.get("diesel_amount")) for r in routes) + sum(flt(r.get("diesel_amount")) for r in branch_routes)
+    #     total_trip = sum(flt(r.get("trip_amount")) for r in routes) + sum(flt(r.get("trip_amount")) for r in branch_routes)
+    #     legs_count = len(routes)
+
+    #     self.total_trip_km = cint(total_km)
+    #     self.total_diesel_cost = flt(total_diesel, 2)
+    #     self.total_trip_amount = flt(total_trip, 2)
+    #     self.legs = legs_count
+
+    #     if self.meta.has_field("custom_total_trip_km"):
+    #         self.custom_total_trip_km = cint(total_km)
+    #     if self.meta.has_field("custom_total_diesel_cost"):
+    #         self.custom_total_diesel_cost = flt(total_diesel, 2)
+    #     if self.meta.has_field("custom_total_trip_amount"):
+    #         self.custom_total_trip_amount = flt(total_trip, 2)
+    #     if self.meta.has_field("custom_legs"):
+    #         self.custom_legs = legs_count
+
+    #     if routes:
+    #         self.loading_location = routes[0].get("loading") or ""
+    #         self.delivery_location = routes[-1].get("off_loading") or ""
+
     def _calculate_and_set_trip_totals(self):
         """Calculates total_trip_km, total_diesel_cost, total_trip_amount, and legs from child tables."""
         if self.transporter:
@@ -152,16 +195,16 @@ class ProjectWaybill(Document):
         legs_count = len(routes)
 
         self.total_trip_km = cint(total_km)
-        self.total_diesel_cost = flt(total_diesel, 2)
-        self.total_trip_amount = flt(total_trip, 2)
+        self.total_diesel_cost = round(flt(total_diesel), 2)
+        self.total_trip_amount = round(flt(total_trip), 2)
         self.legs = legs_count
 
         if self.meta.has_field("custom_total_trip_km"):
             self.custom_total_trip_km = cint(total_km)
         if self.meta.has_field("custom_total_diesel_cost"):
-            self.custom_total_diesel_cost = flt(total_diesel, 2)
+            self.custom_total_diesel_cost = round(flt(total_diesel), 2)
         if self.meta.has_field("custom_total_trip_amount"):
-            self.custom_total_trip_amount = flt(total_trip, 2)
+            self.custom_total_trip_amount = round(flt(total_trip), 2)
         if self.meta.has_field("custom_legs"):
             self.custom_legs = legs_count
 
@@ -275,21 +318,39 @@ class ProjectWaybill(Document):
             if scope.get("company"):
                 self.company = scope["company"]
 
+    # def _round_trip_totals(self):
+    #     diesel_precision = self.meta.get_field("total_diesel_cost").precision or 2
+    #     self.total_diesel_cost = flt(self.total_diesel_cost, diesel_precision)
+
+    #     if self.company:
+    #         self.total_trip_amount = round_company_currency_amount(self.total_trip_amount, self.company)
+    #     else:
+    #         trip_precision = self.meta.get_field("total_trip_amount").precision or 2
+    #         self.total_trip_amount = flt(self.total_trip_amount, trip_precision)
+
+    #     for row in self.route_details or []:
+    #         row.diesel_amount = flt(row.diesel_amount, diesel_precision)
+
+    #     for row in self.route_branch_details or []:
+    #         row.diesel_amount = flt(row.diesel_amount, diesel_precision)
+
     def _round_trip_totals(self):
-        diesel_precision = self.meta.get_field("total_diesel_cost").precision or 2
-        self.total_diesel_cost = flt(self.total_diesel_cost, diesel_precision)
+        diesel_field = self.meta.get_field("total_diesel_cost")
+        diesel_precision = cint(diesel_field.precision) if diesel_field and diesel_field.precision else 2
+        self.total_diesel_cost = round(flt(self.total_diesel_cost), diesel_precision)
 
         if self.company:
             self.total_trip_amount = round_company_currency_amount(self.total_trip_amount, self.company)
         else:
-            trip_precision = self.meta.get_field("total_trip_amount").precision or 2
-            self.total_trip_amount = flt(self.total_trip_amount, trip_precision)
+            trip_field = self.meta.get_field("total_trip_amount")
+            trip_precision = cint(trip_field.precision) if trip_field and trip_field.precision else 2
+            self.total_trip_amount = round(flt(self.total_trip_amount), trip_precision)
 
         for row in self.route_details or []:
-            row.diesel_amount = flt(row.diesel_amount, diesel_precision)
+            row.diesel_amount = round(flt(row.diesel_amount), diesel_precision)
 
         for row in self.route_branch_details or []:
-            row.diesel_amount = flt(row.diesel_amount, diesel_precision)
+            row.diesel_amount = round(flt(row.diesel_amount), diesel_precision)
 
     def _sync_route_billing_amounts(self):
         if not self.project:
