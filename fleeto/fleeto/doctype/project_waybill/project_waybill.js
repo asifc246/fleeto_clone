@@ -453,6 +453,9 @@ const ALL_ACTIVITIES = [
 		},
 		material: function(frm) {
 			generate_material_rows(frm);
+		},
+        pallet_qty: function(frm) {
+			generate_material_rows(frm);
 		}
 	});
 
@@ -3630,6 +3633,7 @@ function show_multi_selection_dialog(frm, routes, containers, materials, contain
     const truck_qty = flt(frm.doc.truck_qty);
     const total_weight = flt(frm.doc.weight);
     const material = frm.doc.material;
+    const pallet_qty = frm.doc.pallet_qty || 19
 
     // Run only when valid positive truck qty is provided
     if (truck_qty <= 0) return;
@@ -3642,6 +3646,7 @@ function show_multi_selection_dialog(frm, routes, containers, materials, contain
     for (let i = 0; i < truck_qty; i++) {
         let row = frm.add_child('material_details');
         row.material = material;
+        row.pallet_qty = pallet_qty
         row.qty = flt(split_weight, 2); // rounded to 2 decimal places
         if (frm.doc.customer) {
             row.customer_name = frm.doc.customer_name || frm.doc.customer;
