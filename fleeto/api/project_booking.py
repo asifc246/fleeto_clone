@@ -4,29 +4,32 @@ from frappe.utils import cint, flt
 
 PROJECT_ROUTE_TABLE_FIELD = "custom_fleeto_project_routes"
 TRANSPORT_ROUTE_DOCTYPE = "Transport Route"
+TARGET_PROJECTS = ["PROJ-0007", "PROJ-0006"]
+# Weight limits mapped by operation type and container type (in metric tons)
+CONTAINER_WEIGHT_LIMITS_TONS = {
+    "Full Container": {
+        "40DC": 29,
+        "40HC": 29,
+        "20DC": 15,
+        "20HC": 15,
+    },
+    "Empty Container": {
+        "40DC": 6,
+        "40HC": 6,
+        "20DC": 3,
+        "20HC": 3,
+    },
+}
 
-# def validate_sales_order_routes(doc, method=None):
-#     routes = doc.get("custom_route_details") or []
-#     doc.custom_total_routes = len(routes)
-    
-#     if not doc.custom_completed_routes:
-#         doc.custom_completed_routes = 0
-        
-#     if doc.custom_completed_routes == 0:
-#         doc.custom_document_status = "Pending"
-#     elif doc.custom_completed_routes < doc.total_routes:
-#         doc.custom_document_status = "Work In Progress"
-#     else:
-#         doc.custom_document_status = "Delivered"
 
 def validate_sales_order_routes(doc, method=None):
-    # --- Route Validation & Status Update ---
+    # --- 1. Route Validation & Status Update ---
     routes = doc.get("custom_route_details") or []
     doc.custom_total_routes = len(routes)
-    
+
     completed_routes = doc.custom_completed_routes or 0
     doc.custom_completed_routes = completed_routes
-    
+
     if completed_routes == 0:
         doc.custom_document_status = "Pending"
     elif completed_routes < doc.custom_total_routes:
@@ -34,23 +37,58 @@ def validate_sales_order_routes(doc, method=None):
     else:
         doc.custom_document_status = "Delivered"
 
-    # --- Populate unique_name in custom_material_details ---
+    # --- 2. Populate unique_name in custom_material_details ---
     materials = doc.get("custom_material_details") or []
     parent_prefix = doc.name or "NEW"
 
     for row in materials:
-        # Option A: Deterministic naming using parent name and child row index
-        # Result: SO-2026-0001-MAT-1
-        # row.unique_name = f"{parent_prefix}-MAT-{row.idx}"
-
-        # Option B: Content-based naming (Uncomment if preferred)
         customer = (row.customer_name or "NA").strip().replace(" ", "-")
         material = (row.material or "NA").strip().replace(" ", "-")
         row.unique_name = f"{parent_prefix}-{customer}-{material}-{row.idx}"
 
-        # Option C: Cryptographic / Hash UUID (Uncomment if preferred)
-        # if not row.unique_name:
-        #     row.unique_name = frappe.generate_hash(length=10)
+    # --- 3. Container Weight Validation (DC & HC for Full and Empty) ---
+    current_project = doc.get("custom_booking_project")
+    operation_type = doc.get("custom_operation_type")
+
+    if current_project in TARGET_PROJECTS and operation_type in CONTAINER_WEIGHT_LIMITS_TONS:
+        type_limits = CONTAINER_WEIGHT_LIMITS_TONS[operation_type]
+
+        for row in doc.get("custom_containers") or []:
+            ctype = row.get("container_type")
+            weight = row.get("container_weight") or 0
+
+            if ctype in type_limits:
+                max_tons = type_limits[ctype]
+                print(max_tons)
+                max_kg = max_tons * 1000
+                row.container_weight = max_kg
+                print("set")
+
+    # --- 4. Duplicate Order/CRO Validation ---
+        if not doc.custom_order_number_or_cro_number or not doc.custom_operation_type:
+            return
+
+        duplicate_order = frappe.db.exists(
+            "Sales Order",
+            {
+                "name": ["!=", doc.name],
+                "docstatus": ["!=", 2],
+                "custom_order_number_or_cro_number": doc.custom_order_number_or_cro_number,
+                "custom_operation_type": doc.custom_operation_type,
+            },
+        )
+
+        if duplicate_order:
+            frappe.throw(
+                _(
+                    "A Project Booking ({0}) already exists with CRO/Order Number <b>{1}</b> and Operation Type <b>{2}</b>."
+                ).format(
+                    duplicate_order,
+                    doc.custom_order_number_or_cro_number,
+                    doc.custom_operation_type,
+                ),
+                title=_("Duplicate Operation Type"),
+            )
 
 
 def _calculate_route_amounts(km: float, fuel_average: float, diesel_price: float) -> dict:
