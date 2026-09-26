@@ -8,8 +8,8 @@
  "field_order": [
   "section_break_j8n4",
   "order_number_or_booking_number_search",
-  "posting_date",
   "booking_number",
+  "posting_date",
   "naming_series",
   "project",
   "customer",
@@ -34,11 +34,6 @@
   "operation_template",
   "shipment_number",
   "section_break_fleet",
-  "column_break_iexc",
-  "outsource_transport",
-  "vehicle",
-  "transporter",
-  "column_break_bnse",
   "driver",
   "driver_name",
   "truck_driver_assign",
@@ -46,6 +41,10 @@
   "driver_iqama_number",
   "driver_phone_number",
   "driver_salary_code",
+  "column_break_iexc",
+  "outsource_transport",
+  "vehicle",
+  "transporter",
   "column_break_wtbr",
   "documents_status",
   "trailer_type",
@@ -670,6 +669,11 @@
    "label": "Truck Qty"
   },
   {
+   "fieldname": "pallet_qty",
+   "fieldtype": "Int",
+   "label": "Pallet Qty"
+  },
+  {
    "fieldname": "material_details",
    "fieldtype": "Table",
    "label": "Material Details",
@@ -743,15 +747,6 @@
    "fieldname": "yard_location",
    "fieldtype": "Data",
    "label": "Yard Location"
-  },
-  {
-   "fieldname": "column_break_bnse",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "pallet_qty",
-   "fieldtype": "Int",
-   "label": "Pallet Qty"
   }
  ],
  "grid_page_length": 50,
@@ -763,7 +758,7 @@
    "link_fieldname": "project_waybill"
   }
  ],
- "modified": "2026-09-26 12:16:18.726788",
+ "modified": "2026-09-24 16:01:52.458664",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",
