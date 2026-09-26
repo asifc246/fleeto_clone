@@ -5,6 +5,14 @@ frappe.ui.form.VehicleQuickEntryForm = class VehicleQuickEntryForm extends frapp
         const is_waybill = cur_frm && cur_frm.doctype === 'Project Waybill';
         this.is_custom_case = is_waybill && cur_frm.doc.outsource_transport === 1;
 
+        const transporter_field = {
+            fieldname: "custom_transporter",
+            fieldtype: "Link",
+            label: __("Transporter"),
+            options: "Supplier",
+            reqd: 0
+        };
+
         if (this.is_custom_case) {
             this.mandatory = [
                 {
@@ -24,7 +32,8 @@ frappe.ui.form.VehicleQuickEntryForm = class VehicleQuickEntryForm extends frapp
                     fieldtype: "Data",
                     label: __("Owner"),
                     reqd: 1
-                }
+                },
+                transporter_field
             ];
         } else {
             this.mandatory = [
@@ -51,16 +60,28 @@ frappe.ui.form.VehicleQuickEntryForm = class VehicleQuickEntryForm extends frapp
                     fieldtype: "Int",
                     label: __("Odometer Value (Last)"),
                     reqd: 1
-                }
+                },
+                transporter_field
             ];
         }
 
         super.render_dialog();
 
-        if (this.is_custom_case && this.dialog) {
-            this.dialog.set_value("custom_owner", "PVT");
-            if (!this.dialog.get_value("last_odometer")) {
-                this.dialog.set_value("last_odometer", 0);
+        if (this.dialog) {
+            // Apply Supplier filter to match is_transporter = 1
+            this.dialog.fields_dict.custom_transporter.get_query = () => {
+                return {
+                    filters: {
+                        is_transporter: 1
+                    }
+                };
+            };
+
+            if (this.is_custom_case) {
+                this.dialog.set_value("custom_owner", "PVT");
+                if (!this.dialog.get_value("last_odometer")) {
+                    this.dialog.set_value("last_odometer", 0);
+                }
             }
         }
     }
@@ -112,14 +133,11 @@ frappe.ui.form.VehicleQuickEntryForm = class VehicleQuickEntryForm extends frapp
 
                     this.dialog.hide();
 
-                    // Standard Frappe hook that sets the Link field value:
                     if (this.after_insert) {
                         this.after_insert(r.message);
                     }
 
-                    // Direct fallback if cur_frm is present:
                     if (cur_frm && cur_frm.doctype === 'Project Waybill') {
-                        // Change 'vehicle' if your fieldname in Project Waybill is named differently
                         const link_field = cur_frm.fields_dict.vehicle ? 'vehicle' : 'vehicle_plate';
                         if (cur_frm.fields_dict[link_field]) {
                             cur_frm.set_value(link_field, r.message.name);

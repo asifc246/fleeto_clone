@@ -235,43 +235,117 @@ const ALL_ACTIVITIES = [
 			clear_branch_deliveries_if_disabled(frm);
 		},
 
-		driver(frm) {
-			if (frm._fleeto_syncing_fleet) return;
-			if (cint(frm.doc.outsource_transport)) {
-				set_fleet_queries(frm);
-				return;
-			}
-			set_vehicle_from_driver(frm);
-		},
+		// driver(frm) {
+		// 	if (frm._fleeto_syncing_fleet) return;
+		// 	if (cint(frm.doc.outsource_transport)) {
+		// 		set_fleet_queries(frm);
+		// 		return;
+		// 	}
+		// 	set_vehicle_from_driver(frm);
+		// },
 
-		vehicle(frm) {
-			if (frm._fleeto_syncing_fleet) return;
-			if (!cint(frm.doc.outsource_transport)) {
-				set_driver_from_vehicle(frm);
-			} else {
-				set_fleet_queries(frm);
-			}
+		// vehicle(frm) {
+		// 	if (frm._fleeto_syncing_fleet) return;
+		// 	if (!cint(frm.doc.outsource_transport)) {
+		// 		set_driver_from_vehicle(frm);
+		// 	} else {
+		// 		set_fleet_queries(frm);
+		// 	}
 
-			if (frm.doc.vehicle && !frm.doc.transporter) {
-				frappe.db.get_value('Vehicle', frm.doc.vehicle, 'custom_transporter')
-					.then(r => {
-						if (r && r.message && r.message.custom_transporter && frm.doc.transporter !== r.message.custom_transporter) {
-							silent_set_value(frm, 'transporter', r.message.custom_transporter);
-						}
-					});
-			}
-		},
+		// 	if (frm.doc.vehicle && !frm.doc.transporter) {
+		// 		frappe.db.get_value('Vehicle', frm.doc.vehicle, 'custom_transporter')
+		// 			.then(r => {
+		// 				if (r && r.message && r.message.custom_transporter && frm.doc.transporter !== r.message.custom_transporter) {
+		// 					silent_set_value(frm, 'transporter', r.message.custom_transporter);
+		// 				}
+		// 			});
+		// 	}
+		// },
 
-		outsource_transport(frm) {
-			frm._fleeto_syncing_fleet = true;
-			frm.set_value("vehicle", "");
-			if (cint(frm.doc.outsource_transport)) {
-				frm.set_value("truck_driver_assign", "");
-			}
-			frm._fleeto_syncing_fleet = false;
-			set_fleet_queries(frm);
-            set_previous_outsource_fleet(frm);
-		},
+        driver(frm) {
+        if (frm._fleeto_syncing_fleet) return;
+
+        if (!frm.doc.driver) {
+            frm._fleeto_syncing_fleet = true;
+            frm.set_value({
+                vehicle: "",
+                transporter: ""
+            }).then(() => {
+                frm._fleeto_syncing_fleet = false;
+                set_fleet_queries(frm);
+            });
+            return;
+        }
+
+        if (cint(frm.doc.outsource_transport)) {
+            set_fleet_queries(frm);
+            if (frm.doc.driver) {
+                sync_outsource_fleet_reference(frm, "driver");
+            }
+            return;
+        }
+
+        set_vehicle_from_driver(frm);
+    },
+
+    vehicle(frm) {
+        if (frm._fleeto_syncing_fleet) return;
+
+        if (!frm.doc.vehicle) {
+            frm._fleeto_syncing_fleet = true;
+            frm.set_value({
+                driver: "",
+                transporter: ""
+            }).then(() => {
+                frm._fleeto_syncing_fleet = false;
+                set_fleet_queries(frm);
+            });
+            return;
+        }
+
+        if (!cint(frm.doc.outsource_transport)) {
+            set_driver_from_vehicle(frm);
+        } else {
+            set_fleet_queries(frm);
+            if (frm.doc.vehicle) {
+                sync_outsource_fleet_reference(frm, "vehicle");
+            }
+        }
+
+        // Transporter fallback from Vehicle master if still empty
+        if (frm.doc.vehicle && !frm.doc.transporter && frm.doc.outsource_transport == 0) {
+            frappe.db.get_value("Vehicle", frm.doc.vehicle, "custom_transporter")
+                .then(r => {
+                    if (r && r.message && r.message.custom_transporter && frm.doc.transporter !== r.message.custom_transporter) {
+                        silent_set_value(frm, "transporter", r.message.custom_transporter);
+                    }
+                });
+        }
+    },
+
+		// outsource_transport(frm) {
+		// 	frm._fleeto_syncing_fleet = true;
+		// 	frm.set_value("vehicle", "");
+		// 	if (cint(frm.doc.outsource_transport)) {
+		// 		frm.set_value("truck_driver_assign", "");
+		// 	}
+		// 	frm._fleeto_syncing_fleet = false;
+		// 	set_fleet_queries(frm);
+        //     set_previous_outsource_fleet(frm);
+		// },
+
+        outsource_transport(frm) {
+        frm._fleeto_syncing_fleet = true;
+        frm.set_value("vehicle", "");
+        if (cint(frm.doc.outsource_transport)) {
+            frm.set_value("truck_driver_assign", "");
+            frm.set_value("driver", "");
+            frm.set_value("transporter", "");
+        }
+        frm._fleeto_syncing_fleet = false;
+
+        set_fleet_queries(frm);
+    },
 
 		project(frm) {
 			sync_customer_from_assignment(frm, () => {
@@ -2325,6 +2399,7 @@ function setup_sales_order_search(frm) {
 
     frm.page.page_actions.find('.pwb-so-header-search-container').remove();
 
+    // Adjusted width, overflow, and box-sizing
     const header_widget = $(`
         <div class="pwb-so-header-search-container" style="display: inline-flex; align-items: center; position: relative; margin-right: 8px;">
             <input type="text" 
@@ -2333,8 +2408,8 @@ function setup_sales_order_search(frm) {
                    placeholder="Search Booking / CRO / Container..." 
                    autocomplete="off"
                    style="height: 28px; width: 240px; font-size: 12px; padding: 4px 8px; border-radius: 4px;">
-            <ul id="so_pwb_header_suggestions" class="dropdown-menu shadow-sm" 
-                style="min-width: 480px; max-height: 300px; overflow-y: auto; display: none; position: absolute; top: 100%; right: 0; left: auto; z-index: 1050; margin-top: 4px;">
+            <ul id="so_pwb_header_suggestions" class="dropdown-menu shadow" 
+                style="width: 520px; max-height: 320px; overflow-y: auto; overflow-x: hidden; display: none; position: absolute; top: 100%; right: 0; left: auto; z-index: 1050; margin-top: 4px; padding: 0;">
             </ul>
         </div>
     `);
@@ -2344,6 +2419,7 @@ function setup_sales_order_search(frm) {
     const $input = header_widget.find('#so_pwb_header_search_input');
     const $list = header_widget.find('#so_pwb_header_suggestions');
     let currentFocus = -1;
+    let searchTimeout = null;
 
     // Load data logic extracted to reuse when clicking "Load into Form" inside dialog
     function load_so_into_waybill(selected_so, selected_cro) {
@@ -2496,184 +2572,171 @@ function setup_sales_order_search(frm) {
         });
     }
 
-    frappe.call({
-        method: "fleeto.fleeto.doctype.project_waybill.project_waybill.search_sales_orders_for_waybill",
-        callback: function(res) {
-            const records = res.message || [];
+    function renderList(records, query = '') {
+        $list.empty();
+        currentFocus = -1;
+        query = (query || '').toLowerCase().trim();
 
+        if (!records || !records.length) {
+            $list.append('<li class="p-3 text-muted text-center" style="font-size: 12px;">No matching Sales Orders found</li>');
+        } else {
             records.forEach(r => {
-                r.containers = r.container_numbers ? r.container_numbers.split(', ').map(s => s.trim()) : [];
-            });
+                const containers = r.container_numbers ? r.container_numbers.split(', ').map(s => s.trim()) : [];
+                let cro_tag = r.custom_order_number_or_cro_number ? ` | Booking: <strong>${frappe.utils.escape_html(r.custom_order_number_or_cro_number)}</strong>` : '';
+                let cro_tag_og = (r.custom_cro_number && r.custom_cro_number !== r.custom_order_number_or_cro_number) 
+                    ? ` | CRO: <strong>${frappe.utils.escape_html(r.custom_cro_number)}</strong>` 
+                    : '';
+                let cust_tag = r.customer ? `<span class="text-muted small" style="white-space: nowrap; margin-left: 8px;">(${frappe.utils.escape_html(r.customer)})</span>` : '';
+                
+                let op_type_badge = r.custom_operation_type 
+                    ? `<span class="badge" style="font-size: 10px; font-weight: 600; background-color: #ebf5fa; color: #17548d; border: 1px solid rgba(23,84,141,0.15); margin-right: 6px; padding: 2px 5px; border-radius: 3px; white-space: nowrap;">${frappe.utils.escape_html(r.custom_operation_type)}</span>` 
+                    : '';
 
-            function renderList(query = '') {
-                $list.empty();
-                currentFocus = -1;
-                query = (query || '').toLowerCase().trim();
+                let container_tags = '';
+                if (containers.length) {
+                    let matched = query.length >= 2 
+                        ? containers.filter(c => c.toLowerCase().includes(query))
+                        : [];
 
-                let filtered = records.filter(r => {
-                    let so_name = (r.name || '').toLowerCase();
-                    let cro_no = (r.custom_order_number_or_cro_number || '').toLowerCase();
-                    let cust = (r.customer || '').toLowerCase();
-                    let proj = (r.custom_booking_project || r.project || '').toLowerCase();
-                    let cro_no_og = (r.custom_cro_number || '').toLowerCase();
-                    let op_type = (r.custom_operation_type || '').toLowerCase();
-                    let containers_str = (r.containers || []).join(' ').toLowerCase();
-
-                    return so_name.includes(query) || 
-                           cro_no.includes(query) || 
-                           cust.includes(query) || 
-                           proj.includes(query) || 
-                           cro_no_og.includes(query) ||
-                           op_type.includes(query) ||
-                           containers_str.includes(query);
-                });
-
-                if (!filtered.length) {
-                    $list.append('<li class="dropdown-item text-muted disabled" style="font-size: 12px;">No matching Sales Orders found</li>');
-                } else {
-                    filtered.forEach(r => {
-                        let cro_tag = r.custom_order_number_or_cro_number ? ` | Booking: <strong>${frappe.utils.escape_html(r.custom_order_number_or_cro_number)}</strong>` : '';
-                        let cro_tag_og = r.custom_cro_number ? ` | CRO: <strong>${frappe.utils.escape_html(r.custom_cro_number)}</strong>` : '';
-                        let cust_tag = r.customer ? `<span class="text-muted small" style="font-weight: 500;">(${frappe.utils.escape_html(r.customer)})</span>` : '';
-                        
-                        let op_type_badge = r.custom_operation_type 
-                            ? `<span class="badge" style="font-size: 10px; font-weight: 600; background-color: #ebf5fa; color: #17548d; border: 1px solid rgba(23,84,141,0.15); margin-right: 6px; padding: 2px 5px; border-radius: 3px;">${frappe.utils.escape_html(r.custom_operation_type)}</span>` 
-                            : '';
-
-                        let container_tags = '';
-                        if (r.containers && r.containers.length) {
-                            let matched = query.length >= 2 
-                                ? r.containers.filter(c => c.toLowerCase().includes(query))
-                                : [];
-
-                            if (matched.length) {
-                                container_tags = `<div class="text-muted mt-1" style="font-size: 11px;">Matched Container: <span style="color: #0070e0; font-weight: bold;">${frappe.utils.escape_html(matched.join(', '))}</span></div>`;
-                            } else {
-                                container_tags = `<div class="text-muted mt-1" style="font-size: 10.5px; opacity: 0.85;">Containers: ${frappe.utils.escape_html(r.containers.slice(0, 3).join(', '))}${r.containers.length > 3 ? '...' : ''}</div>`;
-                            }
-                        }
-
-                        $list.append(`
-                            <li style="border-bottom: 1px solid #f0f0f0;">
-                                <div class="dropdown-item py-2 px-3 d-flex align-items-center justify-content-between so-search-row" 
-                                     data-so="${r.name}" 
-                                     data-cro="${frappe.utils.escape_html(r.custom_order_number_or_cro_number || '')}" 
-                                     style="cursor: pointer;">
-                                    <div style="flex-grow: 1; min-width: 0; padding-right: 10px;">
-                                        <div style="display: flex; justify-content: space-between; align-items: center;">
-                                            <span>
-                                                ${op_type_badge}
-                                                <strong>${r.name}</strong>${cro_tag}&nbsp;${cro_tag_og}
-                                            </span>
-                                            ${cust_tag}
-                                        </div>
-                                        ${container_tags}
-                                    </div>
-                                    <button class="btn btn-xs btn-default btn-view-so-modal" 
-                                            data-so="${r.name}" 
-                                            title="View details popup"
-                                            style="padding: 2px 8px; font-size: 11px; white-space: nowrap;">
-                                        <i class="fa fa-eye"></i> View
-                                    </button>
-                                </div>
-                            </li>
-                        `);
-                    });
-                }
-                $list.show();
-            }
-
-            function setActiveItem(items) {
-                items.removeClass('active');
-                if (currentFocus >= 0 && currentFocus < items.length) {
-                    let activeItem = $(items[currentFocus]);
-                    activeItem.addClass('active');
-
-                    let container = $list[0];
-                    let elem = activeItem[0];
-                    let offsetTop = elem.offsetTop;
-                    let elemHeight = elem.offsetHeight;
-                    let containerHeight = container.clientHeight;
-
-                    if (offsetTop < container.scrollTop) {
-                        container.scrollTop = offsetTop;
-                    } else if (offsetTop + elemHeight > container.scrollTop + containerHeight) {
-                        container.scrollTop = offsetTop + elemHeight - containerHeight;
-                    }
-                }
-            }
-
-            $input.off('click input keydown')
-                .on('click', function() {
-                    renderList($(this).val());
-                })
-                .on('input', function() {
-                    let val = $(this).val();
-                    if (val.trim().length > 0) {
-                        renderList(val);
+                    if (matched.length) {
+                        let displayed_matches = matched.slice(0, 5).join(', ') + (matched.length > 5 ? ` +${matched.length - 5} more` : '');
+                        container_tags = `<div class="text-muted mt-1 text-truncate" style="font-size: 11px;">Matched: <span style="color: #0070e0; font-weight: 600;">${frappe.utils.escape_html(displayed_matches)}</span></div>`;
                     } else {
-                        $list.hide();
+                        let displayed_all = containers.slice(0, 3).join(', ') + (containers.length > 3 ? ` +${containers.length - 3} more` : '');
+                        container_tags = `<div class="text-muted mt-1 text-truncate" style="font-size: 10.5px; opacity: 0.85;">Containers: ${frappe.utils.escape_html(displayed_all)}</div>`;
                     }
-                })
-                .on('keydown', function(e) {
-                    let items = $list.find('.so-search-row');
-
-                    if ($list.is(':visible') && items.length > 0) {
-                        if (e.key === 'ArrowDown' || e.keyCode === 40) {
-                            e.preventDefault();
-                            currentFocus++;
-                            if (currentFocus >= items.length) currentFocus = 0;
-                            setActiveItem(items);
-                            return;
-                        } else if (e.key === 'ArrowUp' || e.keyCode === 38) {
-                            e.preventDefault();
-                            currentFocus--;
-                            if (currentFocus < 0) currentFocus = items.length - 1;
-                            setActiveItem(items);
-                            return;
-                        } else if (e.key === 'Enter' || e.keyCode === 13) {
-                            if (currentFocus > -1 && items[currentFocus]) {
-                                e.preventDefault();
-                                $(items[currentFocus]).trigger('click');
-                                return;
-                            }
-                        }
-                    }
-
-                    if (e.key === 'Tab' || e.keyCode === 9 || e.key === 'Escape' || e.keyCode === 27) {
-                        $list.hide();
-                    }
-                });
-
-            $list.off('mouseenter', '.so-search-row').on('mouseenter', '.so-search-row', function() {
-                let items = $list.find('.so-search-row');
-                items.removeClass('active');
-                currentFocus = items.index(this);
-                $(this).addClass('active');
-            });
-
-            // View button opens Dialog Modal
-            $list.off('click', '.btn-view-so-modal').on('click', '.btn-view-so-modal', function(e) {
-                e.preventDefault();
-                e.stopPropagation();
-                let so_name = $(this).data('so');$list.hide();
-                show_so_details_modal(frm, so_name, function(selected_so, selected_cro) {
-                    load_so_into_waybill(selected_so, selected_cro);
-                });
-            });
-
-            // Select row directly
-            $list.off('click', '.so-search-row').on('click', '.so-search-row', function(e) {
-                e.preventDefault();
-                let selected_so = $(this).data('so');
-                let selected_cro = $(this).data('cro');
-                load_so_into_waybill(selected_so, selected_cro);
-            });
-
-            $(document).off('click.pwb_so_header_search').on('click.pwb_so_header_search', function(e) {
-                if (!$(e.target).closest(header_widget).length) {$list.hide();
                 }
+
+                $list.append(`
+                    <li style="border-bottom: 1px solid #f0f0f0;">
+                        <div class="dropdown-item py-2 px-3 d-flex align-items-center justify-content-between so-search-row" 
+                             data-so="${r.name}" 
+                             data-cro="${frappe.utils.escape_html(r.custom_order_number_or_cro_number || '')}" 
+                             style="cursor: pointer; width: 100%;">
+                            <div style="flex: 1 1 auto; min-width: 0; padding-right: 12px;">
+                                <div style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
+                                    <div class="text-truncate" style="font-size: 12px; flex: 1 1 auto; min-width: 0;">
+                                        ${op_type_badge}
+                                        <strong>${r.name}</strong>${cro_tag}${cro_tag_og}
+                                    </div>
+                                    ${cust_tag}
+                                </div>
+                                ${container_tags}
+                            </div>
+                            <button class="btn btn-xs btn-default btn-view-so-modal flex-shrink-0" 
+                                    data-so="${r.name}" 
+                                    title="View details popup"
+                                    style="padding: 2px 8px; font-size: 11px; white-space: nowrap;">
+                                <i class="fa fa-eye"></i> View
+                            </button>
+                        </div>
+                    </li>
+                `);
             });
+        }
+        $list.show();
+    }
+
+    function fetchAndRender(query = '') {
+        frappe.call({
+            method: "fleeto.fleeto.doctype.project_waybill.project_waybill.search_sales_orders_for_waybill",
+            args: { search_text: query },
+            callback: function(res) {
+                renderList(res.message || [], query);
+            }
+        });
+    }
+
+    function setActiveItem(items) {
+        items.removeClass('active');
+        if (currentFocus >= 0 && currentFocus < items.length) {
+            let activeItem = $(items[currentFocus]);
+            activeItem.addClass('active');
+
+            let container = $list[0];
+            let elem = activeItem[0];
+            let offsetTop = elem.offsetTop;
+            let elemHeight = elem.offsetHeight;
+            let containerHeight = container.clientHeight;
+
+            if (offsetTop < container.scrollTop) {
+                container.scrollTop = offsetTop;
+            } else if (offsetTop + elemHeight > container.scrollTop + containerHeight) {
+                container.scrollTop = offsetTop + elemHeight - containerHeight;
+            }
+        }
+    }
+
+    $input.off('click input keydown')
+        .on('click', function() {
+            fetchAndRender($(this).val().trim());
+        })
+        .on('input', function() {
+            clearTimeout(searchTimeout);
+            let val = $(this).val().trim();
+            if (val.length > 0) {
+                searchTimeout = setTimeout(() => {
+                    fetchAndRender(val);
+                }, 250);
+            } else {
+                $list.hide();
+            }
+        })
+        .on('keydown', function(e) {
+            let items = $list.find('.so-search-row');
+
+            if ($list.is(':visible') && items.length > 0) {
+                if (e.key === 'ArrowDown' || e.keyCode === 40) {
+                    e.preventDefault();
+                    currentFocus++;
+                    if (currentFocus >= items.length) currentFocus = 0;
+                    setActiveItem(items);
+                    return;
+                } else if (e.key === 'ArrowUp' || e.keyCode === 38) {
+                    e.preventDefault();
+                    currentFocus--;
+                    if (currentFocus < 0) currentFocus = items.length - 1;
+                    setActiveItem(items);
+                    return;
+                } else if (e.key === 'Enter' || e.keyCode === 13) {
+                    if (currentFocus > -1 && items[currentFocus]) {
+                        e.preventDefault();
+                        $(items[currentFocus]).trigger('click');
+                        return;
+                    }
+                }
+            }
+
+            if (e.key === 'Tab' || e.keyCode === 9 || e.key === 'Escape' || e.keyCode === 27) {
+                $list.hide();
+            }
+        });
+
+    $list.off('mouseenter', '.so-search-row').on('mouseenter', '.so-search-row', function() {
+        let items = $list.find('.so-search-row');
+        items.removeClass('active');
+        currentFocus = items.index(this);
+        $(this).addClass('active');
+    });
+
+    $list.off('click', '.btn-view-so-modal').on('click', '.btn-view-so-modal', function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        let so_name = $(this).data('so');$list.hide();
+        show_so_details_modal(frm, so_name, function(selected_so, selected_cro) {
+            load_so_into_waybill(selected_so, selected_cro);
+        });
+    });
+
+    $list.off('click', '.so-search-row').on('click', '.so-search-row', function(e) {
+        e.preventDefault();
+        let selected_so = $(this).data('so');
+        let selected_cro = $(this).data('cro');
+        load_so_into_waybill(selected_so, selected_cro);
+    });
+
+    $(document).off('click.pwb_so_header_search').on('click.pwb_so_header_search', function(e) {
+        if (!$(e.target).closest(header_widget).length) {$list.hide();
         }
     });
 }
@@ -3764,27 +3827,65 @@ function lock_submitted_child_rows(frm, table_fieldname) {
     enforce_lock();
 }
 
-function set_previous_outsource_fleet(frm) {
-    // Skip if already submitted or checkbox is unchecked
-    if (frm.doc.docstatus === 1 || !cint(frm.doc.outsource_transport)) {
-        return;
-    }
+// function set_previous_outsource_fleet(frm) {
+//     // Skip if already submitted or checkbox is unchecked
+//     if (frm.doc.docstatus === 1 || !cint(frm.doc.outsource_transport)) {
+//         return;
+//     }
+
+//     frappe.call({
+//         method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_previous_outsource_fleet",
+//         args: {
+//             current_waybill: frm.doc.name || "",
+//             project: frm.doc.project || "",
+//             customer: frm.doc.customer || "",
+//             transporter: frm.doc.transporter || ""
+//         },
+//         callback: function(r) {
+//             if (r && r.message) {
+//                 if (r.message.vehicle) {
+//                     frm.set_value("vehicle", r.message.vehicle);
+//                 }
+//                 if (r.message.driver) {
+//                     frm.set_value("driver", r.message.driver);
+//                 }
+//             }
+//         }
+//     });
+// }
+
+function sync_outsource_fleet_reference(frm, source_field) {
+    if (frm.doc.docstatus === 1) return;
 
     frappe.call({
-        method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_previous_outsource_fleet",
+        method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_previous_outsource_fleet_by_reference",
         args: {
-            current_waybill: frm.doc.name || "",
-            project: frm.doc.project || "",
-            customer: frm.doc.customer || "",
-            transporter: frm.doc.transporter || ""
+            vehicle: source_field === "vehicle" ? frm.doc.vehicle : null,
+            driver: source_field === "driver" ? frm.doc.driver : null,
+            current_waybill: frm.doc.name || ""
         },
         callback: function(r) {
             if (r && r.message) {
-                if (r.message.vehicle) {
-                    frm.set_value("vehicle", r.message.vehicle);
+                frm._fleeto_syncing_fleet = true;
+
+                let updates = {};
+                if (source_field === "vehicle" && r.message.driver && !frm.doc.driver) {
+                    updates.driver = r.message.driver;
                 }
-                if (r.message.driver) {
-                    frm.set_value("driver", r.message.driver);
+                if (source_field === "driver" && r.message.vehicle && !frm.doc.vehicle) {
+                    updates.vehicle = r.message.vehicle;
+                }
+                if (r.message.transporter && !frm.doc.transporter) {
+                    updates.transporter = r.message.transporter;
+                }
+
+                if (Object.keys(updates).length > 0) {
+                    frm.set_value(updates).then(() => {
+                        frm._fleeto_syncing_fleet = false;
+                        set_fleet_queries(frm);
+                    });
+                } else {
+                    frm._fleeto_syncing_fleet = false;
                 }
             }
         }
@@ -3877,7 +3978,7 @@ function show_so_details_modal(frm, so_name, on_select_callback) {
             <div style="font-size: 12.5px;">
                 <div class="row" style="margin-bottom: 12px;">
                     <div class="col-xs-6 col-sm-4"><strong>Customer:</strong> ${frappe.utils.escape_html(so.customer || '-')}</div>
-                    <div class="col-xs-6 col-sm-4"><strong>Project:</strong> ${frappe.utils.escape_html(so.custom_booking_project || so.project || '-')}</div>
+                    <div class="col-xs-6 col-sm-4"><strong>Project:</strong> ${frappe.utils.escape_html(so.custom_project_name || so.custom_booking_project || '-')}</div>
                     <div class="col-xs-6 col-sm-4"><strong>Operation:</strong> <span class="badge badge-info">${frappe.utils.escape_html(so.custom_operation_type || '-')}</span></div>
                     <div class="col-xs-6 col-sm-4 mt-2"><strong>Booking / Order:</strong> ${frappe.utils.escape_html(so.custom_order_number_or_cro_number || '-')}</div>
                     <div class="col-xs-6 col-sm-4 mt-2"><strong>CRO Number:</strong> ${frappe.utils.escape_html(so.custom_cro_number || '-')}</div>

@@ -716,13 +716,24 @@ def flt(val):
         return 0.0
 
 @frappe.whitelist()
-def search_sales_orders_for_cro(exclude_name=None):
+def search_sales_orders_for_cro(search_text="", exclude_name=None):
     conditions = ["so.docstatus != 2"]
     values = {}
 
-    if exclude_name:
+    if exclude_name and not exclude_name.startswith("new-"):
         conditions.append("so.name != %(exclude_name)s")
         values["exclude_name"] = exclude_name
+
+    if search_text:
+        values["term"] = f"%{search_text.strip()}%"
+        conditions.append("""(
+            so.name LIKE %(term)s
+            OR IFNULL(so.custom_order_number_or_cro_number, '') LIKE %(term)s
+            OR IFNULL(so.custom_cro_number, '') LIKE %(term)s
+            OR IFNULL(so.customer, '') LIKE %(term)s
+            OR IFNULL(so.custom_operation_type, '') LIKE %(term)s
+            OR IFNULL(bc.container_number, '') LIKE %(term)s
+        )""")
 
     where_clause = " AND ".join(conditions)
 
@@ -742,5 +753,5 @@ def search_sales_orders_for_cro(exclude_name=None):
         WHERE {where_clause}
         GROUP BY so.name
         ORDER BY so.creation DESC
-        LIMIT 50
+        LIMIT 25
     """, values, as_dict=True)
