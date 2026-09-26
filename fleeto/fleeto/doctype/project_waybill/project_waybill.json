@@ -378,8 +378,7 @@
    "fieldname": "total_diesel_cost",
    "fieldtype": "Float",
    "label": "Total Diesel Cost",
-   "precision": "2",
-   "read_only": 1
+   "precision": "2"
   },
   {
    "fieldname": "section_break_zjiu",
@@ -758,7 +757,7 @@
    "link_fieldname": "project_waybill"
   }
  ],
- "modified": "2026-09-24 16:01:52.458664",
+ "modified": "2026-09-26 15:47:37.226632",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",
