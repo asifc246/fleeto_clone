@@ -1000,245 +1000,6 @@ import frappe
 from frappe.utils import cint, flt
 
 
-# @frappe.whitelist()
-# def get_pending_so_details(sales_order, current_waybill=None):
-#     if not sales_order:
-#         return {}
-
-#     so = frappe.get_doc("Sales Order", sales_order)
-
-#     filters = {
-#         "booking_number": sales_order,
-#         "docstatus": ["!=", 2],
-#     }
-#     if current_waybill and not current_waybill.startswith("new-"):
-#         filters["name"] = ["!=", current_waybill]
-
-#     existing_pwbs = frappe.get_all("Project Waybill", filters=filters, pluck="name")
-
-#     completed_combos = set()
-#     used_container_numbers = set()
-#     # Stores: {(r_key, unique_name): {"qty": 0.0, "pallet_qty": 0.0}}
-#     route_material_dispatched = {}
-
-#     if existing_pwbs:
-#         routes = frappe.get_all(
-#             "Route Details",
-#             filters={"parent": ["in", existing_pwbs], "parenttype": "Project Waybill"},
-#             fields=["parent", "route_master", "activity", "loading", "off_loading"],
-#         )
-#         containers = frappe.get_all(
-#             "Waybill Container",
-#             filters={"parent": ["in", existing_pwbs], "parenttype": "Project Waybill"},
-#             fields=["parent", "container_number"],
-#         )
-#         materials = frappe.get_all(
-#             "Waybill Material Details",
-#             filters={"parent": ["in", existing_pwbs], "parenttype": "Project Waybill"},
-#             fields=["parent", "unique_name", "material", "customer_name", "qty", "pallet_qty"],
-#         )
-
-#         pwb_containers = {}
-#         for c in containers:
-#             c_no = (c.get("container_number") or "").strip().upper()
-#             if c_no:
-#                 used_container_numbers.add(c_no)
-#                 pwb_containers.setdefault(c.parent, set()).add(c_no)
-
-#         pwb_materials = {}
-#         for m in materials:
-#             u_name = (m.get("unique_name") or "").strip()
-#             if not u_name:
-#                 mat = (m.get("material") or "").strip().upper()
-#                 cust = (m.get("customer_name") or "").strip().upper()
-#                 u_name = f"{mat}::{cust}"
-
-#             pwb_materials.setdefault(m.parent, []).append({
-#                 "key": u_name,
-#                 "qty": flt(m.get("qty")),
-#                 "pallet_qty": flt(m.get("pallet_qty")),
-#             })
-
-#         for r in routes:
-#             r_key = (
-#                 (r.get("route_master") or "").strip().upper(),
-#                 (r.get("activity") or "").strip().upper(),
-#                 (r.get("loading") or "").strip().upper(),
-#                 (r.get("off_loading") or "").strip().upper(),
-#             )
-#             c_list = pwb_containers.get(r.parent, set())
-#             if c_list:
-#                 for c_no in c_list:
-#                     completed_combos.add((r_key, c_no))
-#             else:
-#                 completed_combos.add((r_key, None))
-
-#             m_list = pwb_materials.get(r.parent, [])
-#             for m_item in m_list:
-#                 combo_key = (r_key, m_item["key"])
-#                 if combo_key not in route_material_dispatched:
-#                     route_material_dispatched[combo_key] = {"qty": 0.0, "pallet_qty": 0.0}
-#                 route_material_dispatched[combo_key]["qty"] += m_item["qty"]
-#                 route_material_dispatched[combo_key]["pallet_qty"] += m_item["pallet_qty"]
-
-#     # 1. Parse Sales Order Containers
-#     raw_containers = so.get("custom_containers") or []
-#     all_so_containers = []
-#     for c in raw_containers:
-#         c_no = (c.get("container_no") or c.get("container_number") or "").strip().upper()
-#         all_so_containers.append({
-#             "container_number": c_no,
-#             "container_type": c.get("container_type") or "20DC",
-#             "container_weight": cint(c.get("container_weight") or 1000),
-#             "container_seal":c.get("container_seal")
-#         })
-
-#     # 2. Parse Sales Order Materials using unique_name
-#     raw_materials = so.get("custom_material_details") or []
-#     all_so_materials = []
-#     for m in raw_materials:
-#         u_name = (m.get("unique_name") or m.get("name") or "").strip()
-#         if not u_name:
-#             mat = (m.get("material") or "").strip().upper()
-#             cust = (m.get("customer_name") or "").strip().upper()
-#             u_name = f"{mat}::{cust}"
-
-#         all_so_materials.append({
-#             "key": u_name,
-#             "unique_name": u_name,
-#             "material": m.get("material") or "",
-#             "customer_name": m.get("customer_name") or "",
-#             "qty": flt(m.get("qty")),
-#             "pallet_qty": flt(m.get("pallet_qty")),
-#         })
-
-#     # 3. Parse Pending Routes
-#     raw_routes = so.get("custom_route_details") or []
-#     pending_routes = []
-
-#     for r in raw_routes:
-#         if cint(r.get("is_waybill") or r.get("custom_is_waybill")):
-#             continue
-
-#         r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
-#         r_activity = (r.get("activity") or "").strip().upper()
-#         r_load = (r.get("loading") or "").strip().upper()
-#         r_offload = (r.get("off_loading") or "").strip().upper()
-#         r_key = (r_master, r_activity, r_load, r_offload)
-
-#         # Check Container Completion
-#         assigned = [c for c in all_so_containers if c["container_number"]]
-#         unassigned = [c for c in all_so_containers if not c["container_number"]]
-
-#         containers_done = True
-#         if all_so_containers:
-#             containers_done = (
-#                 len(unassigned) == 0
-#                 and all((r_key, c["container_number"]) in completed_combos for c in assigned)
-#             )
-#         else:
-#             if not all_so_materials:
-#                 containers_done = (r_key, None) in completed_combos
-
-#         # Check Material Completion
-#         materials_done = True
-#         if all_so_materials:
-#             for m in all_so_materials:
-#                 dispatched = route_material_dispatched.get(
-#                     (r_key, m["key"]), {"qty": 0.0, "pallet_qty": 0.0}
-#                 )
-#                 if dispatched["qty"] < m["qty"] or dispatched["pallet_qty"] < m["pallet_qty"]:
-#                     materials_done = False
-#                     break
-
-#         if not (containers_done and materials_done):
-#             pending_routes.append(r.as_dict() if hasattr(r, "as_dict") else dict(r))
-
-#     # 4. Build Pending Containers
-#     pending_containers = []
-#     if all_so_containers and pending_routes:
-#         for c in all_so_containers:
-#             c_no = c["container_number"]
-#             if not c_no:
-#                 pending_containers.append({
-#                     "container_number": "",
-#                     "container_type": c["container_type"],
-#                     "container_weight": c["container_weight"],
-#                     "container_seal":c["container_seal"]
-#                 })
-#             else:
-#                 has_pending = False
-#                 for r in pending_routes:
-#                     r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
-#                     r_activity = (r.get("activity") or "").strip().upper()
-#                     r_load = (r.get("loading") or "").strip().upper()
-#                     r_offload = (r.get("off_loading") or "").strip().upper()
-#                     r_key = (r_master, r_activity, r_load, r_offload)
-
-#                     if (r_key, c_no) not in completed_combos:
-#                         has_pending = True
-#                         break
-#                 if has_pending:
-#                     pending_containers.append(c)
-
-#     # 5. Build Pending Materials
-#     pending_materials = []
-#     if all_so_materials and pending_routes:
-#         for m in all_so_materials:
-#             max_balance_qty = 0.0
-#             max_balance_pallet_qty = 0.0
-
-#             for r in pending_routes:
-#                 r_master = (r.get("project_route") or r.get("route_master") or "").strip().upper()
-#                 r_activity = (r.get("activity") or "").strip().upper()
-#                 r_load = (r.get("loading") or "").strip().upper()
-#                 r_offload = (r.get("off_loading") or "").strip().upper()
-#                 r_key = (r_master, r_activity, r_load, r_offload)
-
-#                 disp = route_material_dispatched.get((r_key, m["key"]), {"qty": 0.0, "pallet_qty": 0.0})
-#                 rem_qty = max(0.0, m["qty"] - disp["qty"])
-#                 rem_pallet = max(0.0, m["pallet_qty"] - disp["pallet_qty"])
-
-#                 if rem_qty > max_balance_qty:
-#                     max_balance_qty = rem_qty
-#                 if rem_pallet > max_balance_pallet_qty:
-#                     max_balance_pallet_qty = rem_pallet
-
-#             if max_balance_qty > 0 or max_balance_pallet_qty > 0:
-#                 pending_materials.append({
-#                     "unique_name": m["unique_name"],
-#                     "material": m["material"],
-#                     "customer_name": m["customer_name"],
-#                     "qty": max_balance_qty,
-#                     "pallet_qty": max_balance_pallet_qty,
-#                 })
-
-#     return {
-#         "so": {
-#             "customer": so.get("customer") or "",
-#             "company": so.get("company") or "",
-#             "project": so.get("custom_booking_project") or so.get("project") or "",
-#             "customer_po": so.get("custom_order_number_or_cro_number") or so.get("po_no") or "",
-#             "total_trip_km": so.get("custom_total_trip_km") or so.get("total_trip_km") or 0,
-#             "total_diesel_cost": so.get("custom_total_diesel_cost") or so.get("total_diesel_cost") or 0,
-#             "total_trip_amount": so.get("custom_total_trip_amount") or so.get("total_trip_amount") or 0,
-#             "legs": so.get("custom_legs") or so.get("legs") or 0,
-#             "custom_operation_template": so.get("custom_operation_template") or "",
-#             "custom_operation_type": so.get("custom_operation_type") or "",
-#             "custom_remarks": so.get("custom_remarks") or "",
-#             "custom_to_type": so.get("custom_to_type") or "",
-#             "custom_shipping_line": so.get("custom_shipping_line") or "",
-#             "custom_vessel": so.get("custom_vessel") or "",
-#             "custom_voy": so.get("custom_voy") or "",
-#             "custom_pol": so.get("custom_pol") or "",
-#             "custom_plant": so.get("custom_plant") or "",
-#             "custom_vessel_departure_date": so.get("custom_vessel_departure_date") or "",
-#         },
-#         "pending_routes": pending_routes,
-#         "pending_containers": pending_containers,
-#         "pending_materials": pending_materials,
-#     }
-
 import re
 
 def normalize_str(val):
@@ -1563,47 +1324,34 @@ from frappe.utils import cint
 
 
 @frappe.whitelist()
-def get_previous_outsource_fleet(current_waybill=None, project=None, customer=None, transporter=None):
+def get_previous_outsource_fleet_by_reference(vehicle=None, driver=None, current_waybill=None):
     """
-    Retrieves the most recent vehicle and driver from previous Project Waybills 
-    where outsource_transport is enabled.
+    Finds the most recent outsourced waybill matching either the vehicle or the driver,
+    returning the corresponding driver/vehicle and transporter.
     """
-    base_filters = [
+    if not vehicle and not driver:
+        return {}
+
+    filters = [
         ["outsource_transport", "=", 1],
         ["docstatus", "<", 2],
     ]
 
     if current_waybill and frappe.db.exists("Project Waybill", current_waybill):
-        base_filters.append(["name", "!=", current_waybill])
+        filters.append(["name", "!=", current_waybill])
 
-    # Contextual priority: Transporter -> Project -> Customer
-    context_filters = list(base_filters)
-    if transporter:
-        context_filters.append(["transporter", "=", transporter])
-    elif project:
-        context_filters.append(["project", "=", project])
-    elif customer:
-        context_filters.append(["customer", "=", customer])
+    if vehicle:
+        filters.append(["vehicle", "=", vehicle])
+    elif driver:
+        filters.append(["driver", "=", driver])
 
-    data = frappe.db.get_value(
+    return frappe.db.get_value(
         "Project Waybill",
-        filters=context_filters,
-        fieldname=["vehicle", "driver"],
+        filters=filters,
+        fieldname=["vehicle", "driver", "transporter"],
         as_dict=True,
         order_by="creation desc",
-    )
-
-    # Fallback to the latest global outsourced record if no contextual match was found
-    if not data and (transporter or project or customer):
-        data = frappe.db.get_value(
-            "Project Waybill",
-            filters=base_filters,
-            fieldname=["vehicle", "driver"],
-            as_dict=True,
-            order_by="creation desc",
-        )
-
-    return data or {}
+    ) or {}
 
 import json
 
@@ -1738,7 +1486,9 @@ def flt(val):
         return 0.0
 
 @frappe.whitelist()
-def search_sales_orders_for_waybill():
+def search_sales_orders_for_waybill(search_text=""):
+    search_term = f"%{(search_text or '').strip()}%"
+
     return frappe.db.sql("""
         SELECT 
             so.name,
@@ -1755,7 +1505,17 @@ def search_sales_orders_for_waybill():
             AND bc.parentfield = 'custom_containers'
             AND IFNULL(bc.container_number, '') != ''
         WHERE so.docstatus = 1
+          AND (
+                so.name LIKE %(term)s
+                OR IFNULL(so.custom_order_number_or_cro_number, '') LIKE %(term)s
+                OR IFNULL(so.custom_cro_number, '') LIKE %(term)s
+                OR IFNULL(so.customer, '') LIKE %(term)s
+                OR IFNULL(so.project, '') LIKE %(term)s
+                OR IFNULL(so.custom_booking_project, '') LIKE %(term)s
+                OR IFNULL(so.custom_operation_type, '') LIKE %(term)s
+                OR IFNULL(bc.container_number, '') LIKE %(term)s
+          )
         GROUP BY so.name
         ORDER BY so.creation DESC
-        LIMIT 50
-    """, as_dict=True)
+        LIMIT 25
+    """, {"term": search_term}, as_dict=True)
