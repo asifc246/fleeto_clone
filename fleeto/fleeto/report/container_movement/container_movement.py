@@ -150,15 +150,11 @@ def get_data(filters):
 	values = {}
 
 	if filters.get("from_date"):
-		conditions.append(
-			"IFNULL(e.gate_in_time, e.gate_out_time) >= %(from_date)s"
-		)
+		conditions.append("IFNULL(e.gate_in_time, e.gate_out_time) >= %(from_date)s")
 		values["from_date"] = get_datetime(filters.from_date)
 
 	if filters.get("to_date"):
-		conditions.append(
-			"IFNULL(e.gate_in_time, e.gate_out_time) < DATE_ADD(%(to_date)s, INTERVAL 1 DAY)"
-		)
+		conditions.append("IFNULL(e.gate_in_time, e.gate_out_time) < DATE_ADD(%(to_date)s, INTERVAL 1 DAY)")
 		values["to_date"] = getdate(filters.to_date)
 
 	if filters.get("yard"):
@@ -168,6 +164,14 @@ def get_data(filters):
 	if filters.get("project_waybill"):
 		conditions.append("e.project_waybill = %(project_waybill)s")
 		values["project_waybill"] = filters.project_waybill
+
+	if filters.get("order_number"):
+		conditions.append("w.customer_po LIKE %(order_number)s")
+		values["order_number"] = f"%{filters.order_number.strip()}%"
+
+	if filters.get("cro_number"):
+		conditions.append("w.cro_number LIKE %(cro_number)s")
+		values["cro_number"] = f"%{filters.cro_number.strip()}%"
 
 	if filters.get("container_number"):
 		conditions.append("e.container_number LIKE %(container_number)s")
@@ -272,9 +276,7 @@ def get_data(filters):
 		data.append(row)
 
 	data.sort(
-		key=lambda r: (
-			r.get("in_time") or r.get("out_time") or get_datetime("1900-01-01"),
-		),
+		key=lambda r: (r.get("in_time") or r.get("out_time") or get_datetime("1900-01-01"),),
 		reverse=True,
 	)
 	return data
@@ -282,11 +284,7 @@ def get_data(filters):
 
 def _enrich_waybill_details(rows):
 	waybills = sorted(
-		{
-			cstr(r.get("project_waybill")).strip()
-			for r in rows
-			if cstr(r.get("project_waybill")).strip()
-		}
+		{cstr(r.get("project_waybill")).strip() for r in rows if cstr(r.get("project_waybill")).strip()}
 	)
 	if not waybills:
 		return
@@ -378,9 +376,7 @@ def _apply_status(row, serial_warehouses):
 		row["movement_path"] = "—"
 
 	if out_time and in_time and out_time >= in_time:
-		row["dwell_days"] = row.get("days_in_yard") or date_diff(
-			getdate(out_time), getdate(in_time)
-		)
+		row["dwell_days"] = row.get("days_in_yard") or date_diff(getdate(out_time), getdate(in_time))
 	elif in_time and not out_time:
 		row["dwell_days"] = date_diff(getdate(), getdate(in_time))
 	elif out_time and not in_time:

@@ -33,6 +33,16 @@ frappe.query_reports["Container Movement"] = {
 			options: "Project Waybill",
 		},
 		{
+			fieldname: "order_number",
+			label: __("Order Number"),
+			fieldtype: "Data",
+		},
+		{
+			fieldname: "cro_number",
+			label: __("CRO Number"),
+			fieldtype: "Data",
+		},
+		{
 			fieldname: "container_number",
 			label: __("Container No"),
 			fieldtype: "Data",
