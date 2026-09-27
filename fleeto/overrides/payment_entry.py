@@ -1,7 +1,7 @@
-from erpnext.accounts.doctype.payment_entry.payment_entry import PaymentEntry
+from hrms.overrides.employee_payment_entry import EmployeePaymentEntry
 
 
-class FleetoPaymentEntry(PaymentEntry):
+class FleetoPaymentEntry(EmployeePaymentEntry):
 	def validate(self):
 		dimensions = dict(self.flags.get("fleeto_payment_dimensions") or {})
 		is_fleeto_payment = bool(self.flags.get("fleeto_driver_payment"))
