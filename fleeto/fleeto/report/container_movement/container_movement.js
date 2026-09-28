@@ -43,6 +43,30 @@ frappe.query_reports["Container Movement"] = {
 			fieldtype: "Data",
 		},
 		{
+			fieldname: "loading_location",
+			label: __("Loading Location"),
+			fieldtype: "Autocomplete",
+			ignore_validation: 1,
+			get_query() {
+				return {
+					query: "fleeto.fleeto.report.container_movement.container_movement.location_filter_query",
+					params: { kind: "loading" },
+				};
+			},
+		},
+		{
+			fieldname: "offloading_location",
+			label: __("Offloading Location"),
+			fieldtype: "Autocomplete",
+			ignore_validation: 1,
+			get_query() {
+				return {
+					query: "fleeto.fleeto.report.container_movement.container_movement.location_filter_query",
+					params: { kind: "offloading" },
+				};
+			},
+		},
+		{
 			fieldname: "container_number",
 			label: __("Container No"),
 			fieldtype: "Data",
@@ -97,6 +121,34 @@ frappe.query_reports["Container Movement"] = {
 			label: __("Project"),
 			fieldtype: "Link",
 			options: "Project",
+		},
+		{
+			fieldname: "route",
+			label: __("Route Name"),
+			fieldtype: "Link",
+			options: "Transport Route",
+			get_query() {
+				const project = frappe.query_report.get_filter_value("project");
+				if (!project) {
+					return {};
+				}
+				return {
+					query: "fleeto.fleeto.report.container_movement.container_movement.project_route_query",
+					filters: { project },
+				};
+			},
+		},
+		{
+			fieldname: "vehicle",
+			label: __("Truck"),
+			fieldtype: "Link",
+			options: "Vehicle",
+		},
+		{
+			fieldname: "driver",
+			label: __("Driver"),
+			fieldtype: "Link",
+			options: "Driver",
 		},
 	],
 

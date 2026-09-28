@@ -78,6 +78,18 @@ def get_columns():
 			"width": 130,
 		},
 		{
+			"label": _("Loading Location"),
+			"fieldname": "loading_location",
+			"fieldtype": "Data",
+			"width": 140,
+		},
+		{
+			"label": _("Offloading Location"),
+			"fieldname": "offloading_location",
+			"fieldtype": "Data",
+			"width": 140,
+		},
+		{
 			"label": _("Operation Type"),
 			"fieldname": "operation_type",
 			"fieldtype": "Data",
@@ -88,6 +100,26 @@ def get_columns():
 			"fieldname": "routes",
 			"fieldtype": "Data",
 			"width": 220,
+		},
+		{
+			"label": _("Truck"),
+			"fieldname": "vehicle",
+			"fieldtype": "Link",
+			"options": "Vehicle",
+			"width": 120,
+		},
+		{
+			"label": _("Driver"),
+			"fieldname": "driver",
+			"fieldtype": "Link",
+			"options": "Driver",
+			"width": 120,
+		},
+		{
+			"label": _("Driver Name"),
+			"fieldname": "driver_name",
+			"fieldtype": "Data",
+			"width": 140,
 		},
 		{
 			"label": _("Status"),
@@ -185,6 +217,14 @@ def get_data(filters):
 		conditions.append("w.cro_number LIKE %(cro_number)s")
 		values["cro_number"] = f"%{filters.cro_number.strip()}%"
 
+	if filters.get("loading_location"):
+		conditions.append("w.loading_location LIKE %(loading_location)s")
+		values["loading_location"] = f"%{filters.loading_location.strip()}%"
+
+	if filters.get("offloading_location"):
+		conditions.append("w.delivery_location LIKE %(offloading_location)s")
+		values["offloading_location"] = f"%{filters.offloading_location.strip()}%"
+
 	if filters.get("container_number"):
 		conditions.append("e.container_number LIKE %(container_number)s")
 		values["container_number"] = f"%{filters.container_number.strip()}%"
@@ -200,6 +240,26 @@ def get_data(filters):
 	if filters.get("project"):
 		conditions.append("w.project = %(project)s")
 		values["project"] = filters.project
+
+	if filters.get("route"):
+		conditions.append(
+			"""exists (
+				select 1
+				from `tabRoute Details` rd
+				where rd.parenttype = 'Project Waybill'
+					and rd.parent = e.project_waybill
+					and rd.route_master = %(route)s
+			)"""
+		)
+		values["route"] = filters.route
+
+	if filters.get("vehicle"):
+		conditions.append("IFNULL(e.vehicle, w.vehicle) = %(vehicle)s")
+		values["vehicle"] = filters.vehicle
+
+	if filters.get("driver"):
+		conditions.append("IFNULL(e.driver, w.driver) = %(driver)s")
+		values["driver"] = filters.driver
 
 	where_sql = " AND ".join(conditions)
 
@@ -220,7 +280,12 @@ def get_data(filters):
 			w.project,
 			w.customer_po as order_number,
 			w.cro_number,
+			w.loading_location,
+			w.delivery_location as offloading_location,
 			w.operation_type,
+			IFNULL(e.vehicle, w.vehicle) as vehicle,
+			IFNULL(e.driver, w.driver) as driver,
+			IFNULL(e.driver_name, w.driver_name) as driver_name,
 			w.status as waybill_status
 		from `tabEIR` e
 		left join `tabProject Waybill` w on w.name = e.project_waybill
@@ -245,11 +310,16 @@ def get_data(filters):
 				"project_waybill": waybill or None,
 				"order_number": eir.order_number,
 				"cro_number": eir.cro_number,
+				"loading_location": eir.loading_location,
+				"offloading_location": eir.offloading_location,
 				"operation_type": eir.operation_type,
 				"routes": None,
 				"container_seal": None,
 				"customer": eir.customer,
 				"project": eir.project,
+				"vehicle": eir.vehicle,
+				"driver": eir.driver,
+				"driver_name": eir.driver_name,
 				"out_eir": None,
 				"out_yard": None,
 				"out_time": None,
@@ -265,6 +335,16 @@ def get_data(filters):
 			row["order_number"] = eir.order_number
 		if eir.cro_number and not row.get("cro_number"):
 			row["cro_number"] = eir.cro_number
+		if eir.loading_location and not row.get("loading_location"):
+			row["loading_location"] = eir.loading_location
+		if eir.offloading_location and not row.get("offloading_location"):
+			row["offloading_location"] = eir.offloading_location
+		if eir.vehicle and not row.get("vehicle"):
+			row["vehicle"] = eir.vehicle
+		if eir.driver and not row.get("driver"):
+			row["driver"] = eir.driver
+		if eir.driver_name and not row.get("driver_name"):
+			row["driver_name"] = eir.driver_name
 
 		if eir.gate_pass_type == "OUT":
 			out_ts = eir.gate_out_time or eir.gate_in_time
@@ -276,6 +356,12 @@ def get_data(filters):
 					row["days_in_yard"] = eir.days_in_yard
 				if eir.container_type:
 					row["container_type"] = eir.container_type
+				if eir.vehicle:
+					row["vehicle"] = eir.vehicle
+				if eir.driver:
+					row["driver"] = eir.driver
+				if eir.driver_name:
+					row["driver_name"] = eir.driver_name
 		elif eir.gate_pass_type == "IN":
 			in_ts = eir.gate_in_time
 			if in_ts and (not row["in_time"] or in_ts >= row["in_time"]):
@@ -284,6 +370,12 @@ def get_data(filters):
 				row["in_time"] = in_ts
 				if eir.container_type:
 					row["container_type"] = eir.container_type
+				if eir.vehicle and not row.get("vehicle"):
+					row["vehicle"] = eir.vehicle
+				if eir.driver and not row.get("driver"):
+					row["driver"] = eir.driver
+				if eir.driver_name and not row.get("driver_name"):
+					row["driver_name"] = eir.driver_name
 
 	_enrich_waybill_details(pairs.values())
 	serial_warehouses = _get_serial_warehouses([row["container_number"] for row in pairs.values()])
@@ -489,3 +581,71 @@ def get_report_summary(data):
 			"datatype": "Int",
 		},
 	]
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def location_filter_query(txt=None, kind="loading", **kwargs):
+	kind = cstr(kind).strip().lower()
+	if kind == "offloading":
+		route_field = "off_loading"
+		waybill_field = "delivery_location"
+	else:
+		route_field = "loading"
+		waybill_field = "loading_location"
+
+	term = f"%{cstr(txt).strip()}%"
+	rows = frappe.db.sql(
+		f"""
+		select value from (
+			select distinct nullif(trim(`{route_field}`), '') as value
+			from `tabTransport Route`
+			union
+			select distinct nullif(trim(`{waybill_field}`), '') as value
+			from `tabProject Waybill`
+		) locations
+		where value is not null
+			and value like %(term)s
+		order by value
+		limit 50
+		""",
+		{"term": term},
+	)
+	return [r[0] for r in rows]
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def project_route_query(doctype=None, txt=None, searchfield=None, start=0, page_len=20, filters=None):
+	filters = frappe._dict(filters or {})
+	project = cstr(filters.get("project")).strip()
+	term = f"%{cstr(txt).strip()}%"
+	start = cint(start)
+	page_len = cint(page_len) or 20
+
+	if not project:
+		return frappe.db.sql(
+			"""
+			select name, route_name
+			from `tabTransport Route`
+			where name like %(term)s or ifnull(route_name, '') like %(term)s
+			order by route_name
+			limit %(start)s, %(page_len)s
+			""",
+			{"term": term, "start": start, "page_len": page_len},
+		)
+
+	return frappe.db.sql(
+		"""
+		select tr.name, tr.route_name
+		from `tabFleet Route` fr
+		inner join `tabTransport Route` tr on tr.name = fr.transport_route
+		where fr.parent = %(project)s
+			and fr.parenttype = 'Project'
+			and ifnull(fr.transport_route, '') != ''
+			and (tr.name like %(term)s or ifnull(tr.route_name, '') like %(term)s)
+		order by tr.route_name
+		limit %(start)s, %(page_len)s
+		""",
+		{"project": project, "term": term, "start": start, "page_len": page_len},
+	)
