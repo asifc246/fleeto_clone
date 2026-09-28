@@ -1,6 +1,6 @@
 import frappe
 from frappe import _
-from frappe.utils import cstr, date_diff, get_datetime, getdate
+from frappe.utils import cint, cstr, date_diff, get_datetime, getdate
 
 STATUS_IN_YARD = "In Yard"
 STATUS_IN_TRANSIT = "In Transit"
@@ -64,6 +64,18 @@ def get_columns():
 			"fieldtype": "Link",
 			"options": "Project Waybill",
 			"width": 140,
+		},
+		{
+			"label": _("Order Number"),
+			"fieldname": "order_number",
+			"fieldtype": "Data",
+			"width": 130,
+		},
+		{
+			"label": _("CRO Number"),
+			"fieldname": "cro_number",
+			"fieldtype": "Data",
+			"width": 130,
 		},
 		{
 			"label": _("Operation Type"),
@@ -206,6 +218,8 @@ def get_data(filters):
 			e.destination,
 			IFNULL(e.customer, w.customer) as customer,
 			w.project,
+			w.customer_po as order_number,
+			w.cro_number,
 			w.operation_type,
 			w.status as waybill_status
 		from `tabEIR` e
@@ -229,6 +243,8 @@ def get_data(filters):
 				"container_number": container,
 				"container_type": eir.container_type,
 				"project_waybill": waybill or None,
+				"order_number": eir.order_number,
+				"cro_number": eir.cro_number,
 				"operation_type": eir.operation_type,
 				"routes": None,
 				"container_seal": None,
@@ -245,6 +261,10 @@ def get_data(filters):
 		)
 		if eir.operation_type and not row.get("operation_type"):
 			row["operation_type"] = eir.operation_type
+		if eir.order_number and not row.get("order_number"):
+			row["order_number"] = eir.order_number
+		if eir.cro_number and not row.get("cro_number"):
+			row["cro_number"] = eir.cro_number
 
 		if eir.gate_pass_type == "OUT":
 			out_ts = eir.gate_out_time or eir.gate_in_time
@@ -273,6 +293,8 @@ def get_data(filters):
 		_apply_status(row, serial_warehouses)
 		if filters.get("movement_status") and row["movement_status"] != filters.movement_status:
 			continue
+		if not _matches_dwell_filter(row, filters):
+			continue
 		data.append(row)
 
 	data.sort(
@@ -280,6 +302,30 @@ def get_data(filters):
 		reverse=True,
 	)
 	return data
+
+
+def _matches_dwell_filter(row, filters):
+	days = cint(row.get("dwell_days"))
+	bucket = cstr(filters.get("dwell_bucket") or "").strip()
+
+	if bucket == "fresh":
+		return 0 <= days <= 2
+	if bucket == "watch":
+		return 3 <= days <= 6
+	if bucket == "critical":
+		return days >= 7
+	if bucket == "any":
+		return days >= 1
+	if bucket == "custom":
+		min_days = filters.get("min_days")
+		max_days = filters.get("max_days")
+		if min_days not in (None, "") and days < cint(min_days):
+			return False
+		if max_days not in (None, "") and days > cint(max_days):
+			return False
+		return True
+
+	return True
 
 
 def _enrich_waybill_details(rows):
