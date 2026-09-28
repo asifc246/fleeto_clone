@@ -5,6 +5,7 @@ from frappe.utils import cint, flt
 PROJECT_ROUTE_TABLE_FIELD = "custom_fleeto_project_routes"
 TRANSPORT_ROUTE_DOCTYPE = "Transport Route"
 TARGET_PROJECTS = ["PROJ-0007", "PROJ-0006"]
+EXCLUDED_PROJECTS_FOR_DUPLICATE = ["PROJ-0011"]
 # Weight limits mapped by operation type and container type (in metric tons)
 CONTAINER_WEIGHT_LIMITS_TONS = {
     "Full Container": {
@@ -64,31 +65,35 @@ def validate_sales_order_routes(doc, method=None):
                 row.container_weight = max_kg
                 print("set")
 
-    # --- 4. Duplicate Order/CRO Validation ---
-        if not doc.custom_order_number_or_cro_number or not doc.custom_operation_type:
-            return
+    if current_project in EXCLUDED_PROJECTS_FOR_DUPLICATE:
+        return
 
-        duplicate_order = frappe.db.exists(
-            "Sales Order",
-            {
-                "name": ["!=", doc.name],
-                "docstatus": ["!=", 2],
-                "custom_order_number_or_cro_number": doc.custom_order_number_or_cro_number,
-                "custom_operation_type": doc.custom_operation_type,
-            },
+    # Check required fields
+    if not doc.custom_order_number_or_cro_number or not doc.custom_operation_type or not current_project:
+        return
+
+    duplicate_filters = {
+        "name": ["!=", doc.name],
+        "docstatus": ["!=", 2],
+        "custom_booking_project": current_project,
+        "custom_order_number_or_cro_number": doc.custom_order_number_or_cro_number,
+        "custom_operation_type": doc.custom_operation_type,
+    }
+
+    duplicate_order = frappe.db.exists("Sales Order", duplicate_filters)
+
+    if duplicate_order:
+        frappe.throw(
+            _(
+                "A Project Booking ({0}) already exists for Project <b>{1}</b> with CRO/Order Number <b>{2}</b> and Operation Type <b>{3}</b>."
+            ).format(
+                duplicate_order,
+                current_project,
+                doc.custom_order_number_or_cro_number,
+                doc.custom_operation_type,
+            ),
+            title=_("Duplicate Booking Entry"),
         )
-
-        if duplicate_order:
-            frappe.throw(
-                _(
-                    "A Project Booking ({0}) already exists with CRO/Order Number <b>{1}</b> and Operation Type <b>{2}</b>."
-                ).format(
-                    duplicate_order,
-                    doc.custom_order_number_or_cro_number,
-                    doc.custom_operation_type,
-                ),
-                title=_("Duplicate Operation Type"),
-            )
 
 
 def _calculate_route_amounts(km: float, fuel_average: float, diesel_price: float) -> dict:
