@@ -60,6 +60,33 @@ frappe.query_reports["Container Movement"] = {
 			options: "\nIn Yard\nIn Transit\nPartial",
 		},
 		{
+			fieldname: "dwell_bucket",
+			label: __("Days in Yard"),
+			fieldtype: "Select",
+			options: [
+				{ label: "", value: "" },
+				{ label: __("Fresh — 0 to 2 days"), value: "fresh" },
+				{ label: __("Watch — 3 to 6 days"), value: "watch" },
+				{ label: __("Critical — 7+ days"), value: "critical" },
+				{ label: __("Any dwell — 1+ days"), value: "any" },
+				{ label: __("Custom range…"), value: "custom" },
+			],
+		},
+		{
+			fieldname: "min_days",
+			label: __("From"),
+			fieldtype: "Int",
+			placeholder: __("Min days"),
+			depends_on: "eval:doc.dwell_bucket=='custom'",
+		},
+		{
+			fieldname: "max_days",
+			label: __("To"),
+			fieldtype: "Int",
+			placeholder: __("Max days"),
+			depends_on: "eval:doc.dwell_bucket=='custom'",
+		},
+		{
 			fieldname: "customer",
 			label: __("Customer"),
 			fieldtype: "Link",
@@ -72,6 +99,18 @@ frappe.query_reports["Container Movement"] = {
 			options: "Project",
 		},
 	],
+
+	onload(report) {
+		report.page.add_inner_message(
+			`<span class="text-muted" style="font-size:12px;">
+				<span style="color:#15803d;font-weight:600;">●</span> Fresh 0–2
+				&nbsp;&nbsp;
+				<span style="color:#ea580c;font-weight:600;">●</span> Watch 3–6
+				&nbsp;&nbsp;
+				<span style="color:#b91c1c;font-weight:600;">●</span> Critical 7+
+			</span>`
+		);
+	},
 
 	formatter(value, row, column, data, default_formatter) {
 		const formatted = default_formatter(value, row, column, data);
@@ -107,10 +146,22 @@ frappe.query_reports["Container Movement"] = {
 			">${safe}</span>`;
 		}
 
-		if (column.fieldname === "dwell_days" && cint(value) > 0) {
+		if (column.fieldname === "dwell_days") {
 			const days = cint(value);
 			const color = days >= 7 ? "#b91c1c" : days >= 3 ? "#ea580c" : "#15803d";
-			return `<span style="color:${color};font-weight:600;">${days}</span>`;
+			const label = days === 1 ? __("1 day") : __("{0} days", [days]);
+			return `<span style="
+				display:inline-block;
+				padding:2px 10px;
+				border-radius:999px;
+				background:${color}18;
+				color:${color};
+				font-weight:600;
+				font-size:12px;
+				line-height:1.4;
+				min-width:3.5rem;
+				text-align:center;
+			">${frappe.utils.escape_html(label)}</span>`;
 		}
 
 		return formatted;
