@@ -150,6 +150,12 @@ frappe.query_reports["Container Movement"] = {
 			fieldtype: "Link",
 			options: "Driver",
 		},
+		{
+			fieldname: "transporter",
+			label: __("Transporter"),
+			fieldtype: "Link",
+			options: "Supplier",
+		},
 	],
 
 	onload(report) {

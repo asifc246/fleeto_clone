@@ -122,6 +122,13 @@ def get_columns():
 			"width": 140,
 		},
 		{
+			"label": _("Transporter"),
+			"fieldname": "transporter",
+			"fieldtype": "Link",
+			"options": "Supplier",
+			"width": 140,
+		},
+		{
 			"label": _("Status"),
 			"fieldname": "movement_status",
 			"fieldtype": "Data",
@@ -261,6 +268,10 @@ def get_data(filters):
 		conditions.append("IFNULL(e.driver, w.driver) = %(driver)s")
 		values["driver"] = filters.driver
 
+	if filters.get("transporter"):
+		conditions.append("IFNULL(e.transporter, w.transporter) = %(transporter)s")
+		values["transporter"] = filters.transporter
+
 	where_sql = " AND ".join(conditions)
 
 	eirs = frappe.db.sql(
@@ -286,6 +297,7 @@ def get_data(filters):
 			IFNULL(e.vehicle, w.vehicle) as vehicle,
 			IFNULL(e.driver, w.driver) as driver,
 			IFNULL(e.driver_name, w.driver_name) as driver_name,
+			IFNULL(e.transporter, w.transporter) as transporter,
 			w.status as waybill_status
 		from `tabEIR` e
 		left join `tabProject Waybill` w on w.name = e.project_waybill
@@ -320,6 +332,7 @@ def get_data(filters):
 				"vehicle": eir.vehicle,
 				"driver": eir.driver,
 				"driver_name": eir.driver_name,
+				"transporter": eir.transporter,
 				"out_eir": None,
 				"out_yard": None,
 				"out_time": None,
@@ -345,6 +358,8 @@ def get_data(filters):
 			row["driver"] = eir.driver
 		if eir.driver_name and not row.get("driver_name"):
 			row["driver_name"] = eir.driver_name
+		if eir.transporter and not row.get("transporter"):
+			row["transporter"] = eir.transporter
 
 		if eir.gate_pass_type == "OUT":
 			out_ts = eir.gate_out_time or eir.gate_in_time
@@ -362,6 +377,8 @@ def get_data(filters):
 					row["driver"] = eir.driver
 				if eir.driver_name:
 					row["driver_name"] = eir.driver_name
+				if eir.transporter:
+					row["transporter"] = eir.transporter
 		elif eir.gate_pass_type == "IN":
 			in_ts = eir.gate_in_time
 			if in_ts and (not row["in_time"] or in_ts >= row["in_time"]):
@@ -376,6 +393,8 @@ def get_data(filters):
 					row["driver"] = eir.driver
 				if eir.driver_name and not row.get("driver_name"):
 					row["driver_name"] = eir.driver_name
+				if eir.transporter and not row.get("transporter"):
+					row["transporter"] = eir.transporter
 
 	_enrich_waybill_details(pairs.values())
 	serial_warehouses = _get_serial_warehouses([row["container_number"] for row in pairs.values()])
