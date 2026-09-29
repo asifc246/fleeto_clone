@@ -96,12 +96,25 @@ def validate_sales_order_routes(doc, method=None):
         )
 
 
+# def _calculate_route_amounts(km: float, fuel_average: float, diesel_price: float) -> dict:
+#     km = flt(km)
+#     fuel_average = flt(fuel_average)
+#     diesel_price = flt(diesel_price)
+#     diesel_liters = flt(km / fuel_average) if km and fuel_average else 0
+#     diesel_amount = flt(flt(diesel_liters) * diesel_price, 2) if diesel_liters and diesel_price else 0
+#     return {
+#         "diesel_liters": diesel_liters,
+#         "diesel_amount": diesel_amount,
+#     }
+
 def _calculate_route_amounts(km: float, fuel_average: float, diesel_price: float) -> dict:
     km = flt(km)
     fuel_average = flt(fuel_average)
     diesel_price = flt(diesel_price)
-    diesel_liters = flt(km / fuel_average) if km and fuel_average else 0
-    diesel_amount = flt(flt(diesel_liters) * diesel_price, 2) if diesel_liters and diesel_price else 0
+
+    diesel_liters = flt(km / fuel_average, precision=2) if fuel_average > 0 else 0.0
+    diesel_amount = flt(diesel_liters * diesel_price, precision=2) if diesel_liters and diesel_price else 0.0
+
     return {
         "diesel_liters": diesel_liters,
         "diesel_amount": diesel_amount,
