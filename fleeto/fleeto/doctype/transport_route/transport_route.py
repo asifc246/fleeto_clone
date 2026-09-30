@@ -4,7 +4,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
-ROUTE_NAME_PATTERN = re.compile(r"^[A-Z0-9-]+ / [A-Z0-9-]+$")
+ROUTE_NAME_PATTERN = re.compile(r"^[A-Z0-9]+(?:[ -][A-Z0-9]+)*(?: / [A-Z0-9]+(?:[ -][A-Z0-9]+)*)+$")
 
 
 class TransportRoute(Document):
@@ -16,8 +16,9 @@ class TransportRoute(Document):
 			frappe.throw(
 				_(
 					"Route Name must be like {0} "
-					"(uppercase letters, numbers, or hyphens, with space-slash-space)."
-				).format("KANOOTMLSCV1JED / AL-HAJRITMLJUB"),
+					"(uppercase letters, numbers, spaces, or hyphens in each leg, "
+					"joined by space-slash-space; two or more legs)."
+				).format("JEDDAH / TAIF / RIYADH"),
 				title=_("Invalid Route Name"),
 			)
 

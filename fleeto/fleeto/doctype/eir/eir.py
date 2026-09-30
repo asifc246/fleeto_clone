@@ -31,9 +31,7 @@ class EIR(Document):
 			in_time = self._get_last_gate_in_time()
 			if in_time:
 				self.gate_in_time = get_datetime(in_time)
-				self.days_in_yard = max(
-					0, date_diff(getdate(self.gate_out_time), getdate(self.gate_in_time))
-				)
+				self.days_in_yard = max(0, date_diff(getdate(self.gate_out_time), getdate(self.gate_in_time)))
 			else:
 				self.gate_in_time = None
 				self.days_in_yard = 0
@@ -98,11 +96,12 @@ class EIR(Document):
 		if self.gate_pass_type == "IN":
 			if serial_doc:
 				if serial_doc.warehouse:
+					hint = self._related_movement_hint(yard=serial_doc.warehouse)
 					frappe.throw(
 						_(
 							"Container <b>{0}</b> is already in yard <b>{1}</b>. "
-							"Register an OUT EIR first."
-						).format(self.container_number, serial_doc.warehouse)
+							"Register an OUT EIR first.{2}"
+						).format(self.container_number, serial_doc.warehouse, hint)
 					)
 			else:
 				self.create_new_serial_number()
@@ -111,29 +110,118 @@ class EIR(Document):
 			has_prior_eir = self._has_prior_submitted_eir()
 			if not serial_doc:
 				if has_prior_eir:
+					hint = self._related_movement_hint()
 					frappe.throw(
 						_(
 							"OUT EIR cannot be created for container <b>{0}</b> "
-							"because it is not currently in any yard."
-						).format(self.container_number)
+							"because it is not currently in any yard.{1}"
+						).format(self.container_number, hint)
 					)
 				self.create_new_serial_number()
 				self.flags.eir_bootstrap_stock = True
 			elif not serial_doc.warehouse:
 				if has_prior_eir:
+					hint = self._related_movement_hint()
 					frappe.throw(
 						_(
 							"OUT EIR cannot be created for container <b>{0}</b> "
-							"because it is not currently in any yard."
-						).format(self.container_number)
+							"because it is not currently in any yard.{1}"
+						).format(self.container_number, hint)
 					)
 				self.flags.eir_bootstrap_stock = True
 			elif serial_doc.warehouse != self.yard:
+				hint = self._related_movement_hint(yard=serial_doc.warehouse)
 				frappe.throw(
-					_(
-						"Container is in yard <b>{0}</b>, not <b>{1}</b>."
-					).format(serial_doc.warehouse, self.yard)
+					_("Container is in yard <b>{0}</b>, not <b>{1}</b>.{2}").format(
+						serial_doc.warehouse, self.yard, hint
+					)
 				)
+
+	def _related_movement_hint(self, yard=None) -> str:
+		from frappe.utils import get_link_to_form
+
+		container = (self.container_number or "").strip()
+		if not container:
+			return ""
+
+		parts = []
+		exclude = None if self.is_new() else self.name
+
+		open_waybills = self._open_waybills_for_container(container, exclude_waybill=self.project_waybill)
+		if open_waybills:
+			links = ", ".join(
+				"{} ({})".format(
+					get_link_to_form("Project Waybill", row.name),
+					_(row.status) if row.status else _("Unknown"),
+				)
+				for row in open_waybills
+			)
+			parts.append(_("Another waybill may not have completed properly: {0}.").format(links))
+
+		last_eir = self._latest_eir_for_container(container, yard=yard, exclude=exclude)
+		if last_eir:
+			eir_bits = [
+				get_link_to_form("EIR", last_eir.name),
+				last_eir.gate_pass_type or "",
+			]
+			if last_eir.yard:
+				eir_bits.append(last_eir.yard)
+			line = _("Last EIR: {0}.").format(" · ".join(b for b in eir_bits if b))
+			if last_eir.project_waybill:
+				wb_status = frappe.db.get_value("Project Waybill", last_eir.project_waybill, "status") or ""
+				wb_link = get_link_to_form("Project Waybill", last_eir.project_waybill)
+				if wb_status:
+					line += " " + _("Waybill: {0} ({1}).").format(wb_link, _(wb_status))
+				else:
+					line += " " + _("Waybill: {0}.").format(wb_link)
+			parts.append(line)
+
+		if not parts:
+			return ""
+		return "<br><br>" + "<br>".join(parts)
+
+	def _open_waybills_for_container(self, container: str, exclude_waybill=None):
+		values = {"container": container}
+		exclude_sql = ""
+		if exclude_waybill:
+			exclude_sql = "AND pw.name != %(exclude_waybill)s"
+			values["exclude_waybill"] = exclude_waybill
+
+		return frappe.db.sql(
+			f"""
+			select pw.name, pw.status
+			from `tabWaybill Container` wc
+			inner join `tabProject Waybill` pw
+				on pw.name = wc.parent
+			where wc.parenttype = 'Project Waybill'
+				and wc.container_number = %(container)s
+				and pw.docstatus < 2
+				and ifnull(pw.status, '') not in ('Delivered', 'Canceled')
+				{exclude_sql}
+			order by pw.modified desc
+			limit 5
+			""",
+			values,
+			as_dict=True,
+		)
+
+	def _latest_eir_for_container(self, container: str, yard=None, exclude=None):
+		filters = {
+			"container_number": container,
+			"docstatus": 1,
+		}
+		if yard:
+			filters["yard"] = yard
+		if exclude:
+			filters["name"] = ["!=", exclude]
+
+		return frappe.db.get_value(
+			"EIR",
+			filters,
+			["name", "project_waybill", "gate_pass_type", "yard"],
+			order_by="IFNULL(gate_in_time, gate_out_time) desc, creation desc",
+			as_dict=True,
+		)
 
 	def _has_prior_submitted_eir(self):
 		container = (self.container_number or "").strip()
@@ -154,9 +242,9 @@ class EIR(Document):
 
 		if not frappe.db.exists("Item", container_item_code):
 			frappe.throw(
-				_(
-					"Item <b>{0}</b> does not exist. Create Items 20DC, 40DC, 20HC, 40HC first."
-				).format(container_item_code)
+				_("Item <b>{0}</b> does not exist. Create Items 20DC, 40DC, 20HC, 40HC first.").format(
+					container_item_code
+				)
 			)
 
 		new_serial = frappe.new_doc("Serial No")
@@ -176,9 +264,7 @@ class EIR(Document):
 	def create_stock_entry(self):
 		if self.stock_entry_ref:
 			frappe.throw(
-				_("Stock Entry already exists for this gate pass: <b>{0}</b>").format(
-					self.stock_entry_ref
-				)
+				_("Stock Entry already exists for this gate pass: <b>{0}</b>").format(self.stock_entry_ref)
 			)
 
 		if self.gate_pass_type not in ("IN", "OUT"):
@@ -266,11 +352,7 @@ class EIR(Document):
 			raise
 		except Exception as e:
 			frappe.log_error(frappe.get_traceback(), "EIR Serial Bundle Failed")
-			frappe.throw(
-				_("Error creating Serial and Batch Bundle: {0}").format(
-					_exception_message(e)
-				)
-			)
+			frappe.throw(_("Error creating Serial and Batch Bundle: {0}").format(_exception_message(e)))
 
 		stock_entry = frappe.new_doc("Stock Entry")
 		stock_entry.company = company
@@ -299,9 +381,7 @@ class EIR(Document):
 			raise
 		except Exception as e:
 			frappe.log_error(frappe.get_traceback(), "EIR Stock Entry Failed")
-			frappe.throw(
-				_("Error creating Stock Entry: {0}").format(_exception_message(e))
-			)
+			frappe.throw(_("Error creating Stock Entry: {0}").format(_exception_message(e)))
 
 		return stock_entry
 
