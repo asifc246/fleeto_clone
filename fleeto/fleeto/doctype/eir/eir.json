@@ -23,7 +23,8 @@
   "gate_out_time",
   "days_in_yard",
   "destination",
-  "stock_entry_ref"
+  "stock_entry_ref",
+  "remarks"
  ],
  "fields": [
   {
@@ -145,13 +146,20 @@
    "label": "Stock Entry Ref",
    "options": "Stock Entry",
    "read_only": 1
+  },
+  {
+   "allow_in_quick_entry": 1,
+   "allow_on_submit": 1,
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Remarks"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-09-22 17:42:00.000000",
+ "modified": "2026-10-01 12:50:34.615635",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "EIR",

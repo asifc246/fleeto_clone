@@ -45,6 +45,7 @@
   "outsource_transport",
   "vehicle",
   "transporter",
+  "movement_remarks",
   "column_break_wtbr",
   "documents_status",
   "trailer_type",
@@ -527,6 +528,12 @@
    "fieldtype": "Link",
    "label": "Transporter",
    "options": "Supplier"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "movement_remarks",
+   "fieldtype": "Small Text",
+   "label": "Remarks"
   },
   {
    "fieldname": "booking_number",

@@ -159,6 +159,8 @@ class EIR(Document):
 			parts.append(_("Another waybill may not have completed properly: {0}.").format(links))
 
 		last_eir = self._latest_eir_for_container(container, yard=yard, exclude=exclude)
+		if not last_eir and yard:
+			last_eir = self._latest_eir_for_container(container, exclude=exclude)
 		if last_eir:
 			eir_bits = [
 				get_link_to_form("EIR", last_eir.name),
@@ -206,22 +208,30 @@ class EIR(Document):
 		)
 
 	def _latest_eir_for_container(self, container: str, yard=None, exclude=None):
-		filters = {
-			"container_number": container,
-			"docstatus": 1,
-		}
+		conditions = [
+			"container_number = %(container)s",
+			"docstatus = 1",
+		]
+		values = {"container": container}
 		if yard:
-			filters["yard"] = yard
+			conditions.append("yard = %(yard)s")
+			values["yard"] = yard
 		if exclude:
-			filters["name"] = ["!=", exclude]
+			conditions.append("name != %(exclude)s")
+			values["exclude"] = exclude
 
-		return frappe.db.get_value(
-			"EIR",
-			filters,
-			["name", "project_waybill", "gate_pass_type", "yard"],
-			order_by="IFNULL(gate_in_time, gate_out_time) desc, creation desc",
+		rows = frappe.db.sql(
+			f"""
+			select name, project_waybill, gate_pass_type, yard
+			from `tabEIR`
+			where {" and ".join(conditions)}
+			order by ifnull(gate_in_time, gate_out_time) desc, creation desc
+			limit 1
+			""",
+			values,
 			as_dict=True,
 		)
+		return rows[0] if rows else None
 
 	def _has_prior_submitted_eir(self):
 		container = (self.container_number or "").strip()

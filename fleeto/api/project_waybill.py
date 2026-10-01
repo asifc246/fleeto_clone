@@ -141,7 +141,9 @@ def _update_way_bill_duration_kpis(way_bill) -> None:
 
 
 @frappe.whitelist()
-def advance_way_bill_status(way_bill_name: str, new_status: str | None = None):
+def advance_way_bill_status(
+	way_bill_name: str, new_status: str | None = None, eir_remarks: str | None = None
+):
 	if not way_bill_name:
 		frappe.throw(_("Project Waybill name is required."))
 
@@ -171,7 +173,9 @@ def advance_way_bill_status(way_bill_name: str, new_status: str | None = None):
 
 	from fleeto.api.eir_automation import auto_create_eirs_for_waybill
 
-	created_eirs = auto_create_eirs_for_waybill(way_bill, requested_status)
+	created_eirs = auto_create_eirs_for_waybill(
+		way_bill, requested_status, remarks=(eir_remarks or "").strip() or None
+	)
 
 	return {
 		"status": way_bill.status,
