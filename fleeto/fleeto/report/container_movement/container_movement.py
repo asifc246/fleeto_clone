@@ -129,6 +129,12 @@ def get_columns():
 			"width": 140,
 		},
 		{
+			"label": _("Waybill Remarks"),
+			"fieldname": "waybill_remarks",
+			"fieldtype": "Data",
+			"width": 180,
+		},
+		{
 			"label": _("Status"),
 			"fieldname": "movement_status",
 			"fieldtype": "Data",
@@ -161,6 +167,12 @@ def get_columns():
 			"width": 150,
 		},
 		{
+			"label": _("OUT Remarks"),
+			"fieldname": "out_remarks",
+			"fieldtype": "Data",
+			"width": 180,
+		},
+		{
 			"label": _("IN Yard"),
 			"fieldname": "in_yard",
 			"fieldtype": "Link",
@@ -172,6 +184,12 @@ def get_columns():
 			"fieldname": "in_time",
 			"fieldtype": "Datetime",
 			"width": 150,
+		},
+		{
+			"label": _("IN Remarks"),
+			"fieldname": "in_remarks",
+			"fieldtype": "Data",
+			"width": 180,
 		},
 		{
 			"label": _("Days"),
@@ -298,6 +316,8 @@ def get_data(filters):
 			IFNULL(e.driver, w.driver) as driver,
 			IFNULL(e.driver_name, w.driver_name) as driver_name,
 			IFNULL(e.transporter, w.transporter) as transporter,
+			w.movement_remarks as waybill_remarks,
+			e.remarks as eir_remarks,
 			w.status as waybill_status
 		from `tabEIR` e
 		left join `tabProject Waybill` w on w.name = e.project_waybill
@@ -333,6 +353,9 @@ def get_data(filters):
 				"driver": eir.driver,
 				"driver_name": eir.driver_name,
 				"transporter": eir.transporter,
+				"waybill_remarks": eir.waybill_remarks,
+				"out_remarks": None,
+				"in_remarks": None,
 				"out_eir": None,
 				"out_yard": None,
 				"out_time": None,
@@ -360,6 +383,8 @@ def get_data(filters):
 			row["driver_name"] = eir.driver_name
 		if eir.transporter and not row.get("transporter"):
 			row["transporter"] = eir.transporter
+		if eir.waybill_remarks and not row.get("waybill_remarks"):
+			row["waybill_remarks"] = eir.waybill_remarks
 
 		if eir.gate_pass_type == "OUT":
 			out_ts = eir.gate_out_time or eir.gate_in_time
@@ -379,6 +404,7 @@ def get_data(filters):
 					row["driver_name"] = eir.driver_name
 				if eir.transporter:
 					row["transporter"] = eir.transporter
+				row["out_remarks"] = cstr(eir.eir_remarks).strip() or None
 		elif eir.gate_pass_type == "IN":
 			in_ts = eir.gate_in_time
 			if in_ts and (not row["in_time"] or in_ts >= row["in_time"]):
@@ -395,6 +421,7 @@ def get_data(filters):
 					row["driver_name"] = eir.driver_name
 				if eir.transporter and not row.get("transporter"):
 					row["transporter"] = eir.transporter
+				row["in_remarks"] = cstr(eir.eir_remarks).strip() or None
 
 	_enrich_waybill_details(pairs.values())
 	serial_warehouses = _get_serial_warehouses([row["container_number"] for row in pairs.values()])

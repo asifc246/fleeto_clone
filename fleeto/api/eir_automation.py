@@ -13,20 +13,19 @@ STATUS_EIR_MAP = {
 }
 
 
-def auto_create_eirs_for_waybill(way_bill, status: str) -> list[str]:
+def auto_create_eirs_for_waybill(way_bill, status: str, remarks: str | None = None) -> list[str]:
 	gate_pass_type = STATUS_EIR_MAP.get((status or "").strip())
 	if not gate_pass_type:
 		return []
 
 	containers = [
-		row
-		for row in (way_bill.get("containers") or [])
-		if (row.get("container_number") or "").strip()
+		row for row in (way_bill.get("containers") or []) if (row.get("container_number") or "").strip()
 	]
 	if not containers:
 		return []
 
 	route_warehouse = get_own_yard_warehouse(_resolve_location_for_status(way_bill, status))
+	eir_remarks = (remarks or "").strip() or None
 
 	created = []
 	prev_mute = frappe.flags.get("mute_messages")
@@ -45,9 +44,7 @@ def auto_create_eirs_for_waybill(way_bill, status: str) -> list[str]:
 			if _eir_already_exists(way_bill.name, container_number, gate_pass_type):
 				continue
 
-			warehouse = _resolve_warehouse_for_container(
-				gate_pass_type, container_number, route_warehouse
-			)
+			warehouse = _resolve_warehouse_for_container(gate_pass_type, container_number, route_warehouse)
 			if not warehouse:
 				continue
 
@@ -60,6 +57,7 @@ def auto_create_eirs_for_waybill(way_bill, status: str) -> list[str]:
 					"project_waybill": way_bill.name,
 					"yard": warehouse,
 					"destination": _resolve_destination(way_bill, gate_pass_type),
+					"remarks": eir_remarks,
 				}
 			)
 			if gate_pass_type == "IN":
@@ -90,9 +88,7 @@ def _resolve_warehouse_for_container(
 	gate_pass_type: str, container_number: str, route_warehouse: str | None
 ) -> str | None:
 	if gate_pass_type == "OUT":
-		serial_warehouse = (
-			frappe.db.get_value("Serial No", container_number, "warehouse") or ""
-		).strip()
+		serial_warehouse = (frappe.db.get_value("Serial No", container_number, "warehouse") or "").strip()
 		if serial_warehouse and is_own_yard_warehouse(serial_warehouse):
 			return serial_warehouse
 		return route_warehouse
