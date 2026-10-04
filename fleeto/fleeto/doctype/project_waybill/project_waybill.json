@@ -609,7 +609,7 @@
   {
    "fieldname": "remarks",
    "fieldtype": "Small Text",
-   "label": "Waybill Remarks"
+   "label": "Remarks"
   },
   {
    "fieldname": "voy",
@@ -764,7 +764,7 @@
    "link_fieldname": "project_waybill"
   }
  ],
- "modified": "2026-10-04 14:30:14.195659",
+ "modified": "2026-10-04 14:41:26.656363",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",
