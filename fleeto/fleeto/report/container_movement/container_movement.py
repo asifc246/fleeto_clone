@@ -316,7 +316,7 @@ def get_data(filters):
 			IFNULL(e.driver, w.driver) as driver,
 			IFNULL(e.driver_name, w.driver_name) as driver_name,
 			IFNULL(e.transporter, w.transporter) as transporter,
-			w.movement_remarks as waybill_remarks,
+			w.remarks as waybill_remarks,
 			e.remarks as eir_remarks,
 			w.status as waybill_status
 		from `tabEIR` e
@@ -695,3 +695,71 @@ def project_route_query(doctype=None, txt=None, searchfield=None, start=0, page_
 		""",
 		{"project": project, "term": term, "start": start, "page_len": page_len},
 	)
+
+
+@frappe.whitelist()
+def export_with_columns():
+	from frappe.desk.query_report import build_xlsx_data, format_fields, run
+	from frappe.desk.reportview import clean_params, parse_json
+	from frappe.desk.utils import get_csv_bytes, pop_csv_params, provide_binary_file
+	from frappe.utils.xlsxutils import handle_html, make_xlsx
+
+	form_params = frappe._dict(frappe.local.form_dict)
+	csv_params = pop_csv_params(form_params)
+	clean_params(form_params)
+	parse_json(form_params)
+
+	report_name = form_params.report_name or "Container Movement"
+	frappe.permissions.can_export(
+		frappe.get_cached_value("Report", report_name, "ref_doctype"),
+		raise_exception=True,
+	)
+
+	selected = form_params.selected_columns
+	if isinstance(selected, str):
+		selected = frappe.parse_json(selected)
+	selected = [cstr(c) for c in (selected or []) if c]
+	if not selected:
+		frappe.throw(_("Please select at least one column."))
+
+	visible_idx = form_params.visible_idx
+	if isinstance(visible_idx, str):
+		visible_idx = frappe.parse_json(visible_idx)
+
+	data = frappe._dict(run(report_name, form_params.filters, custom_columns=[], are_default_filters=False))
+	data.filters = form_params.applied_filters
+
+	if not data.columns:
+		frappe.respond_as_web_page(
+			_("No data to export"),
+			_("You can try changing the filters of your report."),
+		)
+		return
+
+	by_field = {col.get("fieldname"): col for col in data.columns}
+	data.columns = [by_field[field] for field in selected if field in by_field]
+	if not data.columns:
+		frappe.throw(_("None of the selected columns are available in this report."))
+
+	format_fields(data)
+	xlsx_data, column_widths = build_xlsx_data(
+		data,
+		visible_idx or [],
+		include_indentation=False,
+		include_filters=cint(form_params.include_filters),
+		include_hidden_columns=True,
+	)
+
+	file_format_type = form_params.file_format_type or "Excel"
+	if file_format_type == "CSV":
+		content = get_csv_bytes(
+			[
+				[handle_html(frappe.as_unicode(v)) if isinstance(v, str) else v for v in row]
+				for row in xlsx_data
+			],
+			csv_params,
+		)
+		provide_binary_file(_(report_name), "csv", content)
+	else:
+		content = make_xlsx(xlsx_data, "Query Report", column_widths=column_widths).getvalue()
+		provide_binary_file(_(report_name), "xlsx", content)
