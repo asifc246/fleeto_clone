@@ -1003,47 +1003,41 @@ function calculate_branch_row_fuel(frm, cdt, cdn) {
 }
 
 function calculate_trip_totals_silent(frm, mark_dirty = false) {
-	if (frm.doc.transporter) {
-		silent_set_value(frm, "total_trip_km", 0);
-		silent_set_value(frm, "total_diesel_cost", 0);
-		silent_set_value(frm, "total_trip_amount", 0);
-		silent_set_value(frm, "legs", 0);
-		if (mark_dirty) frm.dirty();
-		return;
-	}
+    const is_internal = cint(frm.doc.is_internal_supplier);
+    const has_external_transporter = frm.doc.transporter && !is_internal;
 
-	let total_km = 0;
-	let total_diesel_amount = 0;
-	let total_trip_sum = 0;
-	const diesel_precision = get_way_bill_field_precision(frm, "total_diesel_cost", 2);
-	const trip_amount_precision = get_way_bill_field_precision(frm, "total_trip_amount", 2);
+    let total_km = 0;
+    let total_diesel_amount = 0;
+    let total_trip_sum = 0;
+    const diesel_precision = get_way_bill_field_precision(frm, "total_diesel_cost", 2);
+    const trip_amount_precision = get_way_bill_field_precision(frm, "total_trip_amount", 2);
 
-	(frm.doc.route_details || []).forEach((row) => {
-		total_km += flt(row.km);
-		total_diesel_amount += flt(row.diesel_amount);
-		total_trip_sum += flt(row.trip_amount);
-	});
+    (frm.doc.route_details || []).forEach((row) => {
+        total_km += flt(row.km);
+        total_diesel_amount += flt(row.diesel_amount);
+        total_trip_sum += flt(row.trip_amount);
+    });
 
-	if (frm.doc.allow_branch_deliveries) {
-		(frm.doc.route_branch_details || []).forEach((row) => {
-			total_km += flt(row.km);
-			total_diesel_amount += flt(row.diesel_amount);
-			total_trip_sum += flt(row.trip_amount);
-		});
-	}
+    if (frm.doc.allow_branch_deliveries) {
+        (frm.doc.route_branch_details || []).forEach((row) => {
+            total_km += flt(row.km);
+            total_diesel_amount += flt(row.diesel_amount);
+            total_trip_sum += flt(row.trip_amount);
+        });
+    }
 
-	const calc_diesel = flt(total_diesel_amount, diesel_precision);
-	const calc_trip = flt(total_trip_sum, trip_amount_precision);
-	const calc_legs = (frm.doc.route_details || []).length;
+    const calc_diesel = has_external_transporter ? 0 : flt(total_diesel_amount, diesel_precision);
+    const calc_trip = has_external_transporter ? 0 : flt(total_trip_sum, trip_amount_precision);
+    const calc_legs = (frm.doc.route_details || []).length;
 
-	silent_set_value(frm, "total_trip_km", total_km);
-	silent_set_value(frm, "total_diesel_cost", calc_diesel);
-	silent_set_value(frm, "total_trip_amount", calc_trip);
-	silent_set_value(frm, "legs", calc_legs);
+    silent_set_value(frm, "total_trip_km", total_km);
+    silent_set_value(frm, "legs", calc_legs);
+    silent_set_value(frm, "total_diesel_cost", calc_diesel);
+    silent_set_value(frm, "total_trip_amount", calc_trip);
 
-	if (mark_dirty) {
-		frm.dirty();
-	}
+    if (mark_dirty) {
+        frm.dirty();
+    }
 }
 
 function sync_allow_branch_deliveries_from_project(frm) {
@@ -3894,45 +3888,36 @@ function parse_multiselect_fields(value) {
 }
 
 function calculate_booking_route_totals(frm) {
-	if (frm.doc.transporter) {
-		silent_set_value(frm, "custom_total_trip_km", 0);
-		silent_set_value(frm, "total_trip_km", 0);
+    const is_internal = cint(frm.doc.is_internal_supplier);
+    const has_external_transporter = frm.doc.transporter && !is_internal;
 
-		silent_set_value(frm, "custom_total_diesel_cost", 0);
-		silent_set_value(frm, "total_diesel_cost", 0);
+    let total_km = 0;
+    let total_diesel_amount = 0;
+    let total_trip_sum = 0;
+    const rows = frm.doc.route_details || [];
 
-		silent_set_value(frm, "custom_total_trip_amount", 0);
-		silent_set_value(frm, "total_trip_amount", 0);
+    rows.forEach((row) => {
+        total_km += flt(row.km);
+        total_diesel_amount += flt(row.diesel_amount);
+        total_trip_sum += flt(row.trip_amount);
+    });
 
-		silent_set_value(frm, "custom_legs", 0);
-		silent_set_value(frm, "legs", 0);
-		return;
-	}
+    frm.refresh_field("route_details");
 
-	let total_km = 0;
-	let total_diesel_amount = 0;
-	let total_trip_sum = 0;
-	const rows = frm.doc.route_details || [];
+    // Always calculate distance and leg count
+    silent_set_value(frm, "custom_total_trip_km", total_km);
+    silent_set_value(frm, "total_trip_km", total_km);
+    silent_set_value(frm, "custom_legs", rows.length);
+    silent_set_value(frm, "legs", rows.length);
 
-	rows.forEach((row) => {
-		total_km += flt(row.km);
-		total_diesel_amount += flt(row.diesel_amount);
-		total_trip_sum += flt(row.trip_amount);
-	});
+    // Only set costs if internal or no transporter
+    const diesel_cost = has_external_transporter ? 0 : flt(total_diesel_amount, 2);
+    const trip_amt = has_external_transporter ? 0 : flt(total_trip_sum, 2);
 
-	frm.refresh_field("route_details");
-
-	silent_set_value(frm, "custom_total_trip_km", total_km);
-	silent_set_value(frm, "total_trip_km", total_km);
-
-	silent_set_value(frm, "custom_total_diesel_cost", flt(total_diesel_amount, 2));
-	silent_set_value(frm, "total_diesel_cost", flt(total_diesel_amount, 2));
-
-	silent_set_value(frm, "custom_total_trip_amount", flt(total_trip_sum, 2));
-	silent_set_value(frm, "total_trip_amount", flt(total_trip_sum, 2));
-
-	silent_set_value(frm, "custom_legs", rows.length);
-	silent_set_value(frm, "legs", rows.length);
+    silent_set_value(frm, "custom_total_diesel_cost", diesel_cost);
+    silent_set_value(frm, "total_diesel_cost", diesel_cost);
+    silent_set_value(frm, "custom_total_trip_amount", trip_amt);
+    silent_set_value(frm, "total_trip_amount", trip_amt);
 }
 
 function generate_material_rows(frm) {
