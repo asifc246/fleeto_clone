@@ -168,6 +168,8 @@ frappe.query_reports["Container Movement"] = {
 				<span style="color:#b91c1c;font-weight:600;">●</span> Critical 7+
 			</span>`
 		);
+
+		report.export_report = () => export_container_movement_with_columns(report);
 	},
 
 	formatter(value, row, column, data, default_formatter) {
@@ -229,4 +231,87 @@ frappe.query_reports["Container Movement"] = {
 function cint(v) {
 	const n = parseInt(v, 10);
 	return isNaN(n) ? 0 : n;
+}
+
+function export_container_movement_with_columns(report) {
+	const columns = (report.columns || []).filter(
+		(col) => col.fieldname && col.fieldtype !== "Check" && !col.hidden
+	);
+	if (!columns.length) {
+		frappe.msgprint(__("No columns available to export."));
+		return;
+	}
+
+	const dialog = new frappe.ui.Dialog({
+		title: __("Export Report: {0}", [__("Container Movement")]),
+		fields: [
+			{
+				label: __("File Format"),
+				fieldname: "file_format",
+				fieldtype: "Select",
+				options: ["Excel", "CSV"],
+				default: "Excel",
+				reqd: 1,
+			},
+			{
+				label: __("Include filters"),
+				fieldname: "include_filters",
+				fieldtype: "Check",
+			},
+			{
+				fieldtype: "Section Break",
+				label: __("Columns"),
+			},
+			{
+				label: __("Select Columns"),
+				fieldname: "columns",
+				fieldtype: "MultiCheck",
+				columns: 2,
+				select_all: true,
+				options: columns.map((df) => ({
+					label: __(df.label),
+					value: df.fieldname,
+					checked: true,
+				})),
+			},
+		],
+		primary_action_label: __("Download"),
+		primary_action(values) {
+			const selected = values.columns || [];
+			if (!selected.length) {
+				frappe.msgprint(__("Please select at least one column."));
+				return;
+			}
+
+			const filters = report.get_filter_values(true);
+			const applied_filters = {};
+			Object.entries(filters || {}).forEach(([key, value]) => {
+				const filter = report.get_filter(key);
+				if (filter && filter.df && !filter.df.hidden_due_to_dependency) {
+					applied_filters[filter.df.label] = value;
+				}
+			});
+
+			const visible_idx = report.datatable?.bodyRenderer?.visibleRowIndices || [];
+			if (visible_idx.length + 1 === (report.data || []).length) {
+				visible_idx.push(visible_idx.length);
+			}
+
+			open_url_post(frappe.request.url, {
+				cmd: "fleeto.fleeto.report.container_movement.container_movement.export_with_columns",
+				report_name: report.report_name,
+				file_format_type: values.file_format,
+				filters,
+				applied_filters,
+				selected_columns: selected,
+				visible_idx,
+				include_filters: values.include_filters ? 1 : 0,
+				csv_delimiter: ",",
+				csv_quoting: 2,
+			});
+			dialog.hide();
+		},
+	});
+
+	dialog.show();
 }
