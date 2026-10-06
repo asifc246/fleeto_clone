@@ -140,9 +140,15 @@ frappe.ui.form.on("Project Waybill", {
 			lock_submitted_child_rows(frm, "route_details"); // replace with your actual fieldname
 		}
 	},
-
 	validate(frm) {
-		if (frm.doc.docstatus > 0 || frm.is_submitting || frm.flags.route_validation_done) {
+		// Stop if doc is submitted/cancelled, already in submit process,
+		// or if the dialog selection has already been completed!
+		if (
+			frm.doc.docstatus > 0 ||
+			frm.is_submitting ||
+			frm.flags.route_validation_done ||
+			frm.flags.modal_selection_completed
+		) {
 			return;
 		}
 
@@ -159,10 +165,13 @@ frappe.ui.form.on("Project Waybill", {
 
 				let routes = frm.doc.route_details || [];
 				let containers = frm.doc.containers || [];
+				let materials = frm.doc.material_details || [];
+
 				const outcome = await handle_route_and_container_filtering(
 					frm,
 					routes,
-					containers
+					containers,
+					materials
 				);
 
 				if (outcome === "blocked") {
@@ -617,6 +626,7 @@ frappe.ui.form.on("Route Details", {
 				}
 			);
 		}
+        update_activity_options(frm);
 	},
 
 	km(frm, cdt, cdn) {
@@ -783,7 +793,7 @@ function update_activity_options(frm) {
 
 	if (has_materials) {
 		// Condition: When custom_material_details is not empty
-		allowed_options = ["", "Inbound", "Outbound"];
+		allowed_options = ["", "Inbound", "Outbound","Direct"];
 	} else {
 		// Fallback to your existing logic when material table is empty
 		let first_selected = rows.find((r) => r.activity);
@@ -1877,104 +1887,6 @@ function clear_invalid_project_routes(frm) {
 	});
 }
 
-// function set_fleet_queries(frm) {
-// 	if (frm.doc.docstatus === 1) return;
-
-// 	// frm.set_query("route_master", "route_details", () => {
-// 	// 	if (!frm.doc.project) {
-// 	// 		return {};
-// 	// 		// return { filters: { name: ["in", []] } };
-// 	// 	}
-// 	// 	return {
-// 	// 		query: "fleeto.api.project_route.waybill_route_query",
-// 	// 		filters: { project: frm.doc.project },
-// 	// 	};
-// 	// });
-
-// 		frm.set_query("route_master", "route_details", () => {
-// 	// If neither project nor customer is chosen, return no routes
-// 	if (!frm.doc.project && !frm.doc.customer) {
-// 		return {
-// 			filters: {
-// 				name: ["in", []],
-// 			},
-// 		};
-// 	}
-
-// 	return {
-// 		query: "fleeto.api.project_route.waybill_route_query",
-// 		filters: {
-// 			project: frm.doc.project || "",
-// 			customer: frm.doc.customer || "",
-// 		},
-// 	};
-// });
-
-// 	frm.set_query("vehicle", () => {
-// 		if (cint(frm.doc.outsource_transport)) {
-// 			return {
-// 				query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
-// 				filters: {
-// 					outsource_transport: 1,
-// 				},
-// 			};
-// 		}
-// 		return {
-// 			query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
-// 			filters: {
-// 				project: frm.doc.project || "",
-// 				customer: frm.doc.customer || "",
-// 				company: frm.doc.company || "",
-// 				current_vehicle: frm.doc.vehicle || "",
-// 			},
-// 		};
-// 	});
-
-// 	frm.set_query("driver", () => {
-// 		if (cint(frm.doc.outsource_transport)) {
-// 			return {
-// 				filters: {
-// 					custom_driver_type: "Hired Employee",
-// 				},
-// 			};
-// 		}
-// 		return {
-// 			query: "fleeto.api.truck_driver_assign.driver_query_for_way_bill",
-// 			filters: {
-// 				project: frm.doc.project || "",
-// 				customer: frm.doc.customer || "",
-// 				company: frm.doc.company || "",
-// 				current_driver: frm.doc.driver || "",
-// 			},
-// 		};
-// 	});
-
-// 	frm.set_query("operation_template", () => {
-// 		if (!frm.doc.project) {
-// 			return { filters: { name: ["in", []] } };
-// 		}
-// 		return {
-// 			query: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_project_operation_templates",
-// 			filters: { project: frm.doc.project },
-// 		};
-// 	});
-
-// 	if (cint(frm.doc.outsource_transport)) {
-// 		frm.set_query("transporter", () => ({
-// 			filters: {
-// 				is_transporter: 1,
-// 			},
-// 		}));
-// 	} else {
-// 		frm.set_query("transporter", () => ({
-// 			filters: {
-// 				is_transporter: 1,
-// 				supplier_group: "Subcontractors & Transport",
-// 			},
-// 		}));
-// 	}
-// }
-
 function set_fleet_queries(frm) {
 	if (frm.doc.docstatus === 1) return;
 
@@ -2144,95 +2056,6 @@ function set_fleet_queries(frm) {
 	}
 }
 
-// 	function apply_fleet_sync_result(frm, data, source_field) {
-// 		if (data.belongs_to_scope === false) {
-// 			frm._fleeto_syncing_fleet = true;
-// 			if (source_field === "driver" || data.rejected_driver) {
-// 				frm.set_value("driver", "");
-// 			}
-// 			if (source_field === "vehicle" || data.rejected_vehicle) {
-// 				frm.set_value("vehicle", "");
-// 			}
-// 			frm._fleeto_syncing_fleet = false;
-// 			set_fleet_queries(frm);
-// 			frappe.msgprint({
-// 				title: __("Not Assigned"),
-// 				message:
-// 					data.scope_message ||
-// 					__("The selected driver or vehicle is not assigned to this project and customer."),
-// 				indicator: "orange",
-// 			});
-// 			return;
-// 		}
-
-// 		frm._fleeto_syncing_fleet = true;
-// 		if (source_field === "driver") {
-// 			console.log(data.vehicle,"pling")
-// 			frm.set_value("vehicle", data.vehicle || "");
-// 		} else if (source_field === "vehicle") {
-// 			frm.set_value("driver", data.driver || "");
-// 		}
-// 		frm._fleeto_syncing_fleet = false;
-// 		set_fleet_queries(frm);
-// 		show_dispatch_availability_warning(data);
-// 	}
-
-// 	// function set_vehicle_from_driver(frm) {
-// 	// 	if (!frm.doc.driver) {
-// 	// 		frm.set_value("vehicle", "");
-// 	// 		set_fleet_queries(frm);
-// 	// 		return;
-// 	// 	}
-// 	// 	if (!frm.doc.project || !frm.doc.customer) {
-// 	// 		set_fleet_queries(frm);
-// 	// 		return;
-// 	// 	}
-
-// 	// 	frappe.call({
-// 	// 		method: "fleeto.api.truck_driver_assign.get_fleet_details_for_driver",
-// 	// 		args: {
-// 	// 			driver: frm.doc.driver,
-// 	// 			project: frm.doc.project || "",
-// 	// 			customer: frm.doc.customer || "",
-// 	// 			company: frm.doc.company || "",
-// 	// 			way_bill_name: frm.is_new() ? "" : frm.doc.name,
-// 	// 		},
-// 	// 		callback(r) {
-// 	// 			apply_fleet_sync_result(frm, r.message || {}, "driver");
-// 	// 		},
-// 	// 	});
-// 	// }
-
-// 	function set_vehicle_from_driver(frm) {
-//     if (!frm.doc.driver) {
-//         set_fleet_queries(frm);
-//         return;
-//     }
-//     if (cint(frm.doc.outsource_transport)) {
-//         set_fleet_queries(frm);
-//         return;
-//     }
-//     // Must have at least project OR customer
-//     if (!frm.doc.project && !frm.doc.customer) {
-//         set_fleet_queries(frm);
-//         return;
-//     }
-
-//     frappe.call({
-//         method: "fleeto.api.truck_driver_assign.get_fleet_details_for_driver",
-//         args: {
-//             driver: frm.doc.driver,
-//             project: frm.doc.project || "",
-//             customer: frm.doc.customer || "",
-//             company: frm.doc.company || "",
-//             way_bill_name: frm.is_new() ? "" : frm.doc.name,
-//         },
-//         callback(r) {
-//             apply_fleet_sync_result(frm, r.message || {}, "driver");
-//         },
-//     });
-// }
-
 // Helper: Checks master flags prioritizing Project over Customer
 function check_master_flags(frm) {
 	let allow_all_routes = false;
@@ -2279,43 +2102,6 @@ function check_master_flags(frm) {
 	return { allow_all_routes, allow_all_driver_vehicle };
 }
 
-// function apply_fleet_sync_result(frm, data, source_field) {
-//     if (data.belongs_to_scope === false) {
-//         frm._fleeto_syncing_fleet = true;
-//         if (source_field === "driver" || data.rejected_driver) {
-//             frm.set_value("driver", "");
-//         }
-//         if (source_field === "vehicle" || data.rejected_vehicle) {
-//             frm.set_value("vehicle", "");
-//         }
-//         frm._fleeto_syncing_fleet = false;
-//         set_fleet_queries(frm);
-//         frappe.msgprint({
-//             title: __("Not Assigned"),
-//             message:
-//                 data.scope_message ||
-//                 __("The selected driver or vehicle is not assigned to this project and customer."),
-//             indicator: "orange",
-//         });
-//         return;
-//     }
-
-//     const { allow_all_driver_vehicle } = check_master_flags(frm);
-
-//     // If allow_all is active, do not auto-populate the paired field
-//     if (!allow_all_driver_vehicle) {
-//         frm._fleeto_syncing_fleet = true;
-//         if (source_field === "driver") {
-//             frm.set_value("vehicle", data.vehicle || "");
-//         } else if (source_field === "vehicle") {
-//             frm.set_value("driver", data.driver || "");
-//         }
-//         frm._fleeto_syncing_fleet = false;
-//     }
-
-//     set_fleet_queries(frm);
-//     show_dispatch_availability_warning(data);
-// }
 
 function apply_fleet_sync_result(frm, data, source_field) {
 	if (data.belongs_to_scope === false) {
@@ -2406,35 +2192,6 @@ function show_dispatch_availability_warning(data) {
 	});
 }
 
-// function set_driver_from_vehicle(frm) {
-// 	if (!frm.doc.vehicle) {
-// 		set_fleet_queries(frm);
-// 		return;
-// 	}
-// 	if (cint(frm.doc.outsource_transport)) {
-// 		set_fleet_queries(frm);
-// 		return;
-// 	}
-// 	if (!frm.doc.project || !frm.doc.customer) {
-// 		set_fleet_queries(frm);
-// 		return;
-// 	}
-
-// 	frappe.call({
-// 		method: "fleeto.api.truck_driver_assign.get_fleet_details_for_vehicle",
-// 		args: {
-// 			vehicle: frm.doc.vehicle,
-// 			project: frm.doc.project || "",
-// 			customer: frm.doc.customer || "",
-// 			company: frm.doc.company || "",
-// 			way_bill_name: frm.is_new() ? "" : frm.doc.name,
-// 			outsource_transport: cint(frm.doc.outsource_transport),
-// 		},
-// 		callback(r) {
-// 			apply_fleet_sync_result(frm, r.message || {}, "vehicle");
-// 		},
-// 	});
-// }
 
 function set_driver_from_vehicle(frm) {
 	if (!frm.doc.vehicle) {
@@ -2480,7 +2237,6 @@ function setup_sales_order_search(frm) {
 
 	frm.page.page_actions.find(".pwb-so-header-search-container").remove();
 
-	// Adjusted width, overflow, and box-sizing
 	const header_widget = $(`
         <div class="pwb-so-header-search-container" style="display: inline-flex; align-items: center; position: relative; margin-right: 8px;">
             <input type="text"
@@ -2502,7 +2258,6 @@ function setup_sales_order_search(frm) {
 	let currentFocus = -1;
 	let searchTimeout = null;
 
-	// Load data logic extracted to reuse when clicking "Load into Form" inside dialog
 	function load_so_into_waybill(selected_so, selected_cro) {
 		$input.val(selected_so + (selected_cro ? ` (${selected_cro})` : ""));
 		$list.hide();
@@ -2521,7 +2276,7 @@ function setup_sales_order_search(frm) {
 				const so = data.so;
 				const pending_routes = data.pending_routes || [];
 				const pending_containers = data.pending_containers || [];
-				const pending_materials = data.pending_materials || [];
+				let pending_materials = data.pending_materials || [];
 
 				frm._fleeto_syncing_scope = true;
 				frm._fleeto_syncing_fleet = true;
@@ -2536,9 +2291,7 @@ function setup_sales_order_search(frm) {
 						total_diesel_cost: flt(so.total_diesel_cost || 0),
 						total_trip_amount: flt(so.total_trip_amount || 0),
 						legs: flt(so.legs || 0),
-						operation_type: so.custom_operation_type
-							? so.custom_operation_type.toUpperCase()
-							: null,
+						operation_type: so.custom_operation_type ? so.custom_operation_type.toUpperCase() : null,
 						remarks: so.custom_remarks,
 						to_type: so.custom_to_type,
 						shipping_line: so.custom_shipping_line,
@@ -2553,8 +2306,8 @@ function setup_sales_order_search(frm) {
 						shipment_type: so.custom_shipment_type,
 						trailer_type: so.custom_trailer_type,
 						truck_qty: so.custom_truck_qty,
-						delivery_number: so.custom_delivery_number,
-						shipment_number: so.custom_shipment_number,
+						delivery_number: so.delivery_number,
+						shipment_number: so.shipment_number,
 					});
 
 					if (frm.fields_dict["booking_number"]) {
@@ -2583,6 +2336,8 @@ function setup_sales_order_search(frm) {
 							row.qty = flt(m.qty);
 							row.pallet_qty = flt(m.pallet_qty);
 							row.unique_name = m.unique_name;
+							row.material_in = cint(m.material_in);
+							row.material_out = cint(m.material_out);
 						});
 						frm.refresh_field("material_details");
 					}
@@ -2590,10 +2345,7 @@ function setup_sales_order_search(frm) {
 					frm.clear_table("route_details");
 					if (pending_routes.length > 0) {
 						await frm.set_value("loading_location", pending_routes[0].loading || "");
-						await frm.set_value(
-							"delivery_location",
-							pending_routes[pending_routes.length - 1].off_loading || ""
-						);
+						await frm.set_value("delivery_location", pending_routes[pending_routes.length - 1].off_loading || "");
 
 						pending_routes.forEach((r) => {
 							let row = frm.add_child("route_details");
@@ -2602,7 +2354,7 @@ function setup_sales_order_search(frm) {
 							row.activity = r.activity || "";
 							row.loading = r.loading || "";
 							row.off_loading = r.off_loading || "";
-							row.route_type = r.route_type || "";
+							row.route_type = r.route_type || "OneWay";
 							row.required_time = flt(r.required_time);
 							row.km = flt(r.km);
 							row.fuel_average = flt(r.fuel_average);
@@ -2629,39 +2381,20 @@ function setup_sales_order_search(frm) {
 					frm._fleeto_syncing_fleet = false;
 				}
 
-				if (typeof set_fleet_queries === "function") set_fleet_queries(frm);
-				if (typeof sync_allow_branch_deliveries_from_project === "function")
-					sync_allow_branch_deliveries_from_project(frm);
-				if (typeof sync_custom_calculation_from_project === "function")
-					sync_custom_calculation_from_project(frm);
-				if (typeof sync_invoicing_status_from_project === "function")
-					sync_invoicing_status_from_project(frm);
-				if (typeof calculate_trip_totals_silent === "function")
-					calculate_trip_totals_silent(frm, true);
-
-				frm.flags = frm.flags || {};
-				frm.flags.route_validation_done = false;
-
 				if (pending_routes.length === 0) {
 					frappe.msgprint({
 						title: __("All Routes Completed"),
-						message: __("All routes for Sales Order <b>{0}</b> have been completed.", [
-							selected_so,
-						]),
+						message: __("All routes for Sales Order <b>{0}</b> have been completed.", [selected_so]),
 						indicator: "orange",
 					});
 				} else {
-					frappe.show_alert({
-						message: __(
-							"Loaded {0} route(s), {1} container(s), and {2} material line(s)",
-							[
-								pending_routes.length,
-								pending_containers.length,
-								pending_materials.length,
-							]
-						),
-						indicator: "green",
-					});
+					// Single trigger of dialog without secondary double execution
+					handle_route_and_container_filtering(
+						frm,
+						pending_routes,
+						pending_containers,
+						pending_materials
+					);
 				}
 			},
 		});
@@ -2673,59 +2406,24 @@ function setup_sales_order_search(frm) {
 		query = (query || "").toLowerCase().trim();
 
 		if (!records || !records.length) {
-			$list.append(
-				'<li class="p-3 text-muted text-center" style="font-size: 12px;">No matching Sales Orders found</li>'
-			);
+			$list.append('<li class="p-3 text-muted text-center" style="font-size: 12px;">No matching Sales Orders found</li>');
 		} else {
 			records.forEach((r) => {
-				const containers = r.container_numbers
-					? r.container_numbers.split(", ").map((s) => s.trim())
-					: [];
-				let cro_tag = r.custom_order_number_or_cro_number
-					? ` | Booking: <strong>${frappe.utils.escape_html(
-							r.custom_order_number_or_cro_number
-					  )}</strong>`
-					: "";
-				let cro_tag_og =
-					r.custom_cro_number &&
-					r.custom_cro_number !== r.custom_order_number_or_cro_number
-						? ` | CRO: <strong>${frappe.utils.escape_html(
-								r.custom_cro_number
-						  )}</strong>`
-						: "";
-				let cust_tag = r.customer
-					? `<span class="text-muted small" style="white-space: nowrap; margin-left: 8px;">(${frappe.utils.escape_html(
-							r.customer
-					  )})</span>`
-					: "";
-
-				let op_type_badge = r.custom_operation_type
-					? `<span class="badge" style="font-size: 10px; font-weight: 600; background-color: #ebf5fa; color: #17548d; border: 1px solid rgba(23,84,141,0.15); margin-right: 6px; padding: 2px 5px; border-radius: 3px; white-space: nowrap;">${frappe.utils.escape_html(
-							r.custom_operation_type
-					  )}</span>`
-					: "";
+				const containers = r.container_numbers ? r.container_numbers.split(", ").map((s) => s.trim()) : [];
+				let cro_tag = r.custom_order_number_or_cro_number ? ` | Booking: <strong>${frappe.utils.escape_html(r.custom_order_number_or_cro_number)}</strong>` : "";
+				let cro_tag_og = r.custom_cro_number && r.custom_cro_number !== r.custom_order_number_or_cro_number ? ` | CRO: <strong>${frappe.utils.escape_html(r.custom_cro_number)}</strong>` : "";
+				let cust_tag = r.customer ? `<span class="text-muted small" style="white-space: nowrap; margin-left: 8px;">(${frappe.utils.escape_html(r.customer)})</span>` : "";
+				let op_type_badge = r.custom_operation_type ? `<span class="badge" style="font-size: 10px; font-weight: 600; background-color: #ebf5fa; color: #17548d; border: 1px solid rgba(23,84,141,0.15); margin-right: 6px; padding: 2px 5px; border-radius: 3px; white-space: nowrap;">${frappe.utils.escape_html(r.custom_operation_type)}</span>` : "";
 
 				let container_tags = "";
 				if (containers.length) {
-					let matched =
-						query.length >= 2
-							? containers.filter((c) => c.toLowerCase().includes(query))
-							: [];
-
+					let matched = query.length >= 2 ? containers.filter((c) => c.toLowerCase().includes(query)) : [];
 					if (matched.length) {
-						let displayed_matches =
-							matched.slice(0, 5).join(", ") +
-							(matched.length > 5 ? ` +${matched.length - 5} more` : "");
-						container_tags = `<div class="text-muted mt-1 text-truncate" style="font-size: 11px;">Matched: <span style="color: #0070e0; font-weight: 600;">${frappe.utils.escape_html(
-							displayed_matches
-						)}</span></div>`;
+						let displayed_matches = matched.slice(0, 5).join(", ") + (matched.length > 5 ? ` +${matched.length - 5} more` : "");
+						container_tags = `<div class="text-muted mt-1 text-truncate" style="font-size: 11px;">Matched: <span style="color: #0070e0; font-weight: 600;">${frappe.utils.escape_html(displayed_matches)}</span></div>`;
 					} else {
-						let displayed_all =
-							containers.slice(0, 3).join(", ") +
-							(containers.length > 3 ? ` +${containers.length - 3} more` : "");
-						container_tags = `<div class="text-muted mt-1 text-truncate" style="font-size: 10.5px; opacity: 0.85;">Containers: ${frappe.utils.escape_html(
-							displayed_all
-						)}</div>`;
+						let displayed_all = containers.slice(0, 3).join(", ") + (containers.length > 3 ? ` +${containers.length - 3} more` : "");
+						container_tags = `<div class="text-muted mt-1 text-truncate" style="font-size: 10.5px; opacity: 0.85;">Containers: ${frappe.utils.escape_html(displayed_all)}</div>`;
 					}
 				}
 
@@ -2733,9 +2431,7 @@ function setup_sales_order_search(frm) {
                     <li style="border-bottom: 1px solid #f0f0f0;">
                         <div class="dropdown-item py-2 px-3 d-flex align-items-center justify-content-between so-search-row"
                              data-so="${r.name}"
-                             data-cro="${frappe.utils.escape_html(
-									r.custom_order_number_or_cro_number || ""
-								)}"
+                             data-cro="${frappe.utils.escape_html(r.custom_order_number_or_cro_number || "")}"
                              style="cursor: pointer; width: 100%;">
                             <div style="flex: 1 1 auto; min-width: 0; padding-right: 12px;">
                                 <div style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
@@ -2864,63 +2560,70 @@ function setup_sales_order_search(frm) {
 	$(document)
 		.off("click.pwb_so_header_search")
 		.on("click.pwb_so_header_search", function (e) {
-			if (!$(e.target).closest(header_widget).length) {
-				$list.hide();
+			if (!$(e.target).closest(header_widget).length) {$list.hide();
 			}
 		});
 }
 
 function get_route_key(r) {
 	return [
-		String(r.route_master || r.project_route || "")
-			.trim()
-			.toUpperCase(),
-		String(r.activity || "")
-			.trim()
-			.toUpperCase(),
-		String(r.loading || "")
-			.trim()
-			.toUpperCase(),
-		String(r.off_loading || "")
-			.trim()
-			.toUpperCase(),
+		String(r.route_master || r.project_route || "").trim().toUpperCase(),
+		String(r.activity || "").trim().toUpperCase(),
+		String(r.loading || "").trim().toUpperCase(),
+		String(r.off_loading || "").trim().toUpperCase(),
 	].join("::");
 }
 
 function get_container_key(c) {
-	return String(c.container_number || c.container_no || "")
-		.trim()
-		.toUpperCase();
+	return String(c.container_number || c.container_no || "").trim().toUpperCase();
 }
 
 function get_material_key(m) {
 	let u_name = String(m.unique_name || "").trim();
 	if (u_name) return u_name;
 
-	let mat = String(m.material || "")
-		.trim()
-		.toUpperCase();
-	let cust = String(m.customer_name || "")
-		.trim()
-		.toUpperCase();
+	let mat = String(m.material || "").trim().toUpperCase();
+	let cust = String(m.customer_name || "").trim().toUpperCase();
 	return `${mat}::${cust}`;
 }
 
 async function get_completed_pairs_for_booking(booking_number, current_docname) {
-	let completed_container_pairs = new Map(); // key: r_key||c_key -> waybill_name
-	let completed_material_pairs = new Map(); // key: r_key||unique_name -> waybill_name
-	if (!booking_number)
+	let completed_container_pairs = new Map();
+	let completed_material_pairs = new Map();
+	let material_stages = new Map();
+
+	if (!booking_number) {
 		return {
 			container_pairs: completed_container_pairs,
 			material_pairs: completed_material_pairs,
+			material_stages: material_stages,
 		};
+	}
+
+	try {
+		let so_doc = await frappe.db.get_doc("Sales Order", booking_number);
+		let so_materials = so_doc.custom_material_details || so_doc.material_details || [];
+		so_materials.forEach((sm) => {
+			let u_key = get_material_key(sm);
+			material_stages.set(u_key, {
+				in: cint(sm.material_in) === 1,
+				out: cint(sm.material_out) === 1,
+			});
+		});
+	} catch (e) {
+		console.warn("Could not load Sales Order materials", e);
+	}
+
+	let filters = {
+		booking_number: booking_number,
+		docstatus: ["!=", 2],
+	};
+	if (current_docname && !current_docname.startsWith("new-")) {
+		filters["name"] = ["!=", current_docname];
+	}
 
 	let existing_waybills = await frappe.db.get_list("Project Waybill", {
-		filters: {
-			booking_number: booking_number,
-			name: ["!=", current_docname || ""],
-			docstatus: ["!=", 2],
-		},
+		filters: filters,
 		fields: ["name"],
 	});
 
@@ -2935,27 +2638,30 @@ async function get_completed_pairs_for_booking(booking_number, current_docname) 
 			let r_key = get_route_key(r);
 			if (!r_key) return;
 
-			// Container Tracking
 			if (c_list.length > 0) {
-				c_list.forEach((c_no) => {
-					completed_container_pairs.set(`${r_key}||${c_no}`, wb.name);
-				});
+				c_list.forEach((c_no) => completed_container_pairs.set(`${r_key}||${c_no}`, wb.name));
 			} else {
 				completed_container_pairs.set(`${r_key}||__NO_CONTAINER__`, wb.name);
 			}
 
-			// Material Tracking (unique_name-backed)
 			if (m_list.length > 0) {
-				m_list.forEach((m_key) => {
-					completed_material_pairs.set(`${r_key}||${m_key}`, wb.name);
-				});
+				m_list.forEach((m_key) => completed_material_pairs.set(`${r_key}||${m_key}`, wb.name));
 			}
+		});
+
+		(doc.material_details || []).forEach((m) => {
+			let u_key = get_material_key(m);
+			let existing = material_stages.get(u_key) || { in: false, out: false };
+			if (cint(m.material_in) === 1) existing.in = true;
+			if (cint(m.material_out) === 1) existing.out = true;
+			material_stages.set(u_key, existing);
 		});
 	}
 
 	return {
 		container_pairs: completed_container_pairs,
 		material_pairs: completed_material_pairs,
+		material_stages: material_stages,
 	};
 }
 
@@ -3002,171 +2708,8 @@ function get_form_grid_records(frm, table_fieldname, default_records = null) {
 	return JSON.parse(JSON.stringify(base_records));
 }
 
-function apply_records_to_form(frm, kept_routes, kept_containers, kept_materials = []) {
-	// 1. Routes
-	frm.clear_table("route_details");
-	let total_km = 0,
-		total_diesel = 0,
-		total_trip = 0;
 
-	kept_routes.forEach((r) => {
-		let row = frm.add_child("route_details");
-		row.route_master = r.route_master || r.project_route || "";
-		row.route_name = r.route_name || "";
-		row.activity = r.activity || "";
-		row.loading = r.loading || "";
-		row.off_loading = r.off_loading || "";
-		row.route_type = r.route_type || "";
-		row.required_time = flt(r.required_time);
-		row.km = flt(r.km);
-		row.fuel_average = flt(r.fuel_average);
-		row.diesel_liters = flt(r.diesel_liters);
-		row.diesel_price = flt(r.diesel_price);
-		row.diesel_amount = flt(r.diesel_amount);
-		row.trip_amount = flt(r.trip_amount);
-		row.shipment_number = r.shipment_number || "";
-		row.container_number = r.container_number || "";
-
-		total_km += flt(r.km);
-		total_diesel += flt(r.diesel_amount);
-		total_trip += flt(r.trip_amount);
-	});
-
-	if (kept_routes.length > 0) {
-		frm.set_value("loading_location", kept_routes[0].loading || "");
-		frm.set_value("delivery_location", kept_routes[kept_routes.length - 1].off_loading || "");
-	}
-	frm.set_value("total_trip_km", cint(total_km));
-	frm.set_value("total_diesel_cost", flt(total_diesel, 2));
-	frm.set_value("total_trip_amount", flt(total_trip, 2));
-	frm.set_value("legs", kept_routes.length);
-
-	// 2. Containers
-	frm.clear_table("containers");
-	kept_containers.forEach((c) => {
-		let row = frm.add_child("containers");
-		row.container_number = c.container_number || c.container_no || "";
-		row.container_type = c.container_type || "";
-		row.container_weight = flt(c.container_weight || 0);
-		row.container_seal = c.container_seal || "";
-		row.shipment_number = c.shipment_number || "";
-	});
-	frm.set_value("container_qty", kept_containers.length);
-
-	// 3. Materials (Sets unique_name on Project Waybill child row)
-	if (frm.fields_dict["material_details"]) {
-		frm.clear_table("material_details");
-		kept_materials.forEach((m) => {
-			let row = frm.add_child("material_details");
-			row.unique_name = m.unique_name || m.name || "";
-			row.material = m.material || "";
-			row.customer_name = m.customer_name || "";
-			row.qty = flt(m.qty);
-			row.pallet_qty = flt(m.pallet_qty);
-		});
-	}
-
-	["route_details", "containers", "material_details"].forEach((field) => {
-		let grid = frm.fields_dict[field]?.grid;
-		if (grid && typeof grid.clear_all_rows_selection === "function") {
-			grid.clear_all_rows_selection();
-		}
-		frm.refresh_field(field);
-	});
-
-	frm.dirty();
-}
-
-async function handle_route_and_container_filtering(
-	frm,
-	routes = null,
-	containers = null,
-	materials = null
-) {
-	routes = get_form_grid_records(frm, "route_details", routes);
-	containers = get_form_grid_records(frm, "containers", containers);
-	materials = get_form_grid_records(frm, "material_details", materials);
-
-	const mode =
-		containers.length > 0 ? "container" : materials.length > 0 ? "material" : "route_only";
-
-	if (!routes.length && !containers.length && !materials.length) {
-		frappe.msgprint(__("No routes, containers, or materials available on the form."));
-		return "blocked";
-	}
-
-	let { container_pairs, material_pairs } = await get_completed_pairs_for_booking(
-		frm.doc.booking_number,
-		frm.doc.name
-	);
-
-	function is_pair_billed(r, item) {
-		if (mode === "container") {
-			let c_key = item ? get_container_key(item) : "__NO_CONTAINER__";
-			return container_pairs.has(`${get_route_key(r)}||${c_key}`);
-		} else if (mode === "material") {
-			let m_key = item ? get_material_key(item) : "__NO_MATERIAL__";
-			return material_pairs.has(`${get_route_key(r)}||${m_key}`);
-		}
-		return false;
-	}
-
-	let secondary_items = mode === "container" ? containers : materials;
-
-	if (routes.length === 1 && secondary_items.length > 1) {
-		let single_route = routes[0];
-		let remaining = secondary_items.filter((item) => !is_pair_billed(single_route, item));
-
-		if (!remaining.length) {
-			frappe.msgprint({
-				title: __("Cannot Save"),
-				message:
-					mode === "container"
-						? __("All containers have already been waybilled for this route.")
-						: __("All materials have already been waybilled for this route."),
-				indicator: "red",
-			});
-			return "blocked";
-		}
-
-		if (mode === "container") containers = remaining;
-		else materials = remaining;
-	}
-
-	if (secondary_items.length === 1 && routes.length > 1) {
-		let single_item = secondary_items[0];
-		let remaining_routes = routes.filter((r) => !is_pair_billed(r, single_item));
-
-		if (!remaining_routes.length) {
-			frappe.msgprint({
-				title: __("Cannot Save"),
-				message:
-					mode === "container"
-						? __("All routes have already been waybilled for this container.")
-						: __("All routes have already been waybilled for this material."),
-				indicator: "red",
-			});
-			return "blocked";
-		}
-
-		routes = remaining_routes;
-	}
-
-	if (routes.length <= 1 && secondary_items.length <= 1) {
-		apply_records_to_form(frm, routes, containers, materials);
-		return "applied";
-	}
-
-	return show_multi_selection_dialog(
-		frm,
-		routes,
-		containers,
-		materials,
-		container_pairs,
-		material_pairs,
-		mode
-	);
-}
+let CURRENT_SELECTION_DIALOG = null;
 
 function show_multi_selection_dialog(
 	frm,
@@ -3175,10 +2718,32 @@ function show_multi_selection_dialog(
 	materials,
 	container_pairs,
 	material_pairs,
-	mode
+	mode,
+	material_stages = new Map(),
+	fleet_context = {}
 ) {
 	return new Promise((resolve) => {
+		if (CURRENT_SELECTION_DIALOG && CURRENT_SELECTION_DIALOG.display) {
+			resolve("already_open");
+			return;
+		}
+
 		const is_material_mode = mode === "material";
+
+		// Restrict activities to ONLY Inbound, Outbound, Direct for Material mode
+		const material_activities = ["Inbound", "Outbound", "Direct"];
+		const standard_container_activities = [
+			"Empty Collection", "Empty Delivery", "Full Receive", "Full Collection",
+			"Full Delivery", "Port Shuttling", "Pull Out", "Damage Collection",
+			"Damage Delivery", "Damage Return", "Damage Repair", "Live Loading",
+		];
+
+		const allowed_activities = is_material_mode ? material_activities : standard_container_activities;
+
+		const master_flags = { allow_all_routes: false, allow_all_driver_vehicle: false };
+		if (typeof check_master_flags === "function") {
+			Object.assign(master_flags, check_master_flags(frm));
+		}
 
 		function is_pair_billed(r, item) {
 			if (is_material_mode) {
@@ -3190,221 +2755,317 @@ function show_multi_selection_dialog(
 			}
 		}
 
-		let route_rows = routes
-			.map((r, index) => {
-				let route_name = frappe.utils.escape_html(
-					r.route_name || r.route_master || `Route #${index + 1}`
-				);
-				let loading = frappe.utils.escape_html(r.loading || "-");
-				let off_loading = frappe.utils.escape_html(r.off_loading || "-");
-				let activity = frappe.utils.escape_html(r.activity || "-");
-				let row_id = r.name || String(index);
-
-				let search_text =
-					`${route_name} ${loading} ${off_loading} ${activity}`.toLowerCase();
-
-				return `
-                <tr class="route-table-row" data-route-id="${row_id}" data-search="${search_text}">
-                    <td style="text-align: center; vertical-align: middle;">
-                        <input type="checkbox" class="route-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
-                    </td>
-                    <td class="route-idx" style="text-align: center; vertical-align: middle;">${
-						index + 1
-					}</td>
-                    <td style="font-weight: 500; vertical-align: middle;">${route_name}</td>
-                    <td style="vertical-align: middle;">${loading} ➔ ${off_loading}</td>
-                    <td style="vertical-align: middle;"><span class="badge badge-light border">${activity}</span></td>
-                    <td style="text-align: right; vertical-align: middle;">${format_currency(
-						flt(r.diesel_amount)
-					)}</td>
-                    <td style="text-align: right; vertical-align: middle;">${format_currency(
-						flt(r.trip_amount)
-					)}</td>
-                </tr>
-            `;
-			})
-			.join("");
-
-		let secondary_rows = "";
-		let secondary_header_html = "";
+		// -------------------------------------------------------------
+		// 1. ROUTES SECTION
+		// -------------------------------------------------------------
+		let route_rows_html = "";
+		let routes_header_html = "";
 
 		if (is_material_mode) {
-			secondary_rows = materials
+			let any_in_done = false;
+			materials.forEach((m) => {
+				let stage = material_stages.get(get_material_key(m)) || { in: false, out: false };
+				if (stage.in) any_in_done = true;
+			});
+
+			route_rows_html = routes
+				.map((r, index) => {
+					let route_val = frappe.utils.escape_html(r.route_master || r.project_route || r.route_name || "");
+					let default_act = any_in_done ? "Outbound" : "Inbound";
+					let activity_val = (r.activity || default_act).trim();
+					let loading = frappe.utils.escape_html(r.loading || "-");
+					let off_loading = frappe.utils.escape_html(r.off_loading || "-");
+					let row_id = r.name || String(index);
+
+					// Only Inbound, Outbound, Direct options
+					let activity_options = allowed_activities
+						.map(
+							(act) =>
+								`<option value="${act}" ${
+									act.toLowerCase() === activity_val.toLowerCase() ? "selected" : ""
+								}>${act}</option>`
+						)
+						.join("");
+
+					return `
+						<tr class="modal-route-row route-table-row" data-id="${row_id}">
+							<td style="text-align: center; vertical-align: middle;">
+								<input type="checkbox" class="route-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
+							</td>
+							<td class="route-idx" style="text-align: center; vertical-align: middle;">${index + 1}</td>
+							<td style="vertical-align: middle; width: 230px;" class="route-link-control-cell" data-id="${row_id}" data-initial-value="${route_val}"></td>
+							<td style="vertical-align: middle; width: 140px;">
+								<select class="form-control form-control-xs route-activity-select" data-id="${row_id}" style="height: 28px; font-size: 12px; font-weight: 500;">
+									<option value="">${__("-- Select Activity --")}</option>
+									${activity_options}
+								</select>
+							</td>
+							<td style="vertical-align: middle;" class="route-path-cell">${loading} ➔ ${off_loading}</td>
+							<td style="text-align: right; vertical-align: middle;" class="route-diesel-cell">${format_currency(flt(r.diesel_amount))}</td>
+							<td style="text-align: right; vertical-align: middle;" class="route-trip-cell">${format_currency(flt(r.trip_amount))}</td>
+						</tr>
+					`;
+				})
+				.join("");
+
+			routes_header_html = `
+				<div class="d-flex justify-content-between align-items-center mb-1">
+					<strong style="font-size: 13px;">${__("Routes")} (${routes.length})</strong>
+					<span class="text-muted small">${__("Check the route leg to include in this Waybill")}</span>
+				</div>
+			`;
+		} else {
+			// Container Mode Route Rows
+			route_rows_html = routes
+				.map((r, index) => {
+					let route_name = frappe.utils.escape_html(r.route_name || r.route_master || `Route #${index + 1}`);
+					let loading = frappe.utils.escape_html(r.loading || "-");
+					let off_loading = frappe.utils.escape_html(r.off_loading || "-");
+					let activity = frappe.utils.escape_html(r.activity || "-");
+					let row_id = r.name || String(index);
+					let search_text = `${route_name} ${loading} ${off_loading} ${activity}`.toLowerCase();
+
+					return `
+						<tr class="route-table-row modal-route-row" data-id="${row_id}" data-search="${search_text}">
+							<td style="text-align: center; vertical-align: middle;">
+								<input type="checkbox" class="route-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
+							</td>
+							<td class="route-idx" style="text-align: center; vertical-align: middle;">${index + 1}</td>
+							<td style="font-weight: 500; vertical-align: middle;">${route_name}</td>
+							<td style="vertical-align: middle;">${loading} ➔ ${off_loading}</td>
+							<td style="vertical-align: middle;"><span class="badge badge-light border">${activity}</span></td>
+							<td style="text-align: right; vertical-align: middle;">${format_currency(flt(r.diesel_amount))}</td>
+							<td style="text-align: right; vertical-align: middle;">${format_currency(flt(r.trip_amount))}</td>
+						</tr>
+					`;
+				})
+				.join("");
+
+			routes_header_html = `
+				<div class="d-flex justify-content-between align-items-center mb-1">
+					<strong style="font-size: 13px;">${__("Routes")} (<span id="route_count_label">${routes.length}</span>)</strong>
+					<div class="d-flex align-items-center" style="gap: 8px;">
+						<input type="text" id="route_search_box" class="form-control form-control-xs" placeholder="${__("Filter routes...")}" style="width: 200px; height: 26px; font-size: 12px;">
+						<button type="button" class="btn btn-primary btn-xs" id="btn_filter_secondary_by_selected_routes">
+							<i class="fa fa-filter"></i> ${__("Remove Billed Containers for Selected Route(s)")}
+						</button>
+					</div>
+				</div>
+			`;
+		}
+
+		// -------------------------------------------------------------
+		// 2. SECONDARY ITEMS (MATERIALS VS CONTAINERS)
+		// -------------------------------------------------------------
+		let secondary_rows_html = "";
+		let secondary_header_html = "";
+		let secondary_top_bar_html = "";
+
+		if (is_material_mode) {
+			secondary_rows_html = materials
 				.map((m, index) => {
 					let material_name = frappe.utils.escape_html(m.material || "-");
 					let customer = frappe.utils.escape_html(m.customer_name || "-");
 					let unique_id = frappe.utils.escape_html(m.unique_name || "");
 					let row_id = m.unique_name || m.name || String(index);
-					let search_text = `${material_name} ${customer} ${unique_id}`.toLowerCase();
+
+					let stage = material_stages.get(get_material_key(m)) || { in: false, out: false };
+					let is_done_in = stage.in;
+					let is_done_out = stage.out;
+
+					let prev_v = m.previous_vehicle_info || {};
+					let prev_vehicle_no = prev_v.vehicle || fleet_context.in_vehicle || "";
+					let prev_driver_code = prev_v.driver || fleet_context.in_driver || "";
+					let prev_driver_name = prev_v.driver_name || fleet_context.in_driver_name || prev_driver_code || "";
+					let prev_transporter = prev_v.transporter || fleet_context.in_transporter || "";
+					let prev_wb_name = prev_v.waybill || "";
+
+					let fleet_info_html = "";
+					if (prev_vehicle_no) {
+						fleet_info_html = `
+							<div class="mt-1 p-1 bg-light border rounded" style="font-size: 11px; line-height: 1.35;">
+								<div><i class="fa fa-truck text-muted mr-1"></i><strong>${prev_vehicle_no}</strong> ${prev_wb_name ? `<span class="badge badge-light border text-muted">${prev_wb_name}</span>` : ""}</div>
+								${prev_driver_name ? `<div class="text-secondary"><i class="fa fa-user text-muted mr-1"></i>${prev_driver_name}</div>` : ""}
+								<div class="mt-1 pt-1 border-top">
+									<label style="cursor: pointer; margin-bottom: 0; font-size: 11px; font-weight: normal; color: var(--primary);">
+										<input type="checkbox" class="chk-row-assign-fleet"
+											data-vehicle="${prev_vehicle_no}"
+											data-driver="${prev_driver_code}"
+											data-driver-name="${prev_driver_name}"
+											data-transporter="${prev_transporter}"
+											style="cursor: pointer; vertical-align: middle;">
+										${__("Assign this Fleet")}
+									</label>
+								</div>
+							</div>
+						`;
+					} else {
+						fleet_info_html = `<div class="text-muted small mt-1">- ${__("No previous fleet")} -</div>`;
+					}
+
+					let in_checkbox_html = is_done_in
+						? `<input type="checkbox" disabled checked style="cursor: not-allowed;"><br><span class="badge badge-success" style="font-size: 8px;">Done</span>`
+						: `<input type="checkbox" class="material-in-chk" data-id="${row_id}" style="cursor: pointer;">`;
+
+					let out_checkbox_html = is_done_out
+						? `<input type="checkbox" disabled checked style="cursor: not-allowed;"><br><span class="badge badge-success" style="font-size: 8px;">Done</span>`
+						: `<input type="checkbox" class="material-out-chk" data-id="${row_id}" style="cursor: pointer;">`;
+
+					let search_text = `${material_name} ${customer} ${unique_id} ${prev_vehicle_no} ${prev_driver_name}`.toLowerCase();
 
 					return `
-                    <tr class="secondary-table-row" data-item-id="${row_id}" data-search="${search_text}">
-                        <td style="text-align: center; vertical-align: middle;">
-                            <input type="checkbox" class="secondary-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
-                        </td>
-                        <td class="item-idx" style="text-align: center; vertical-align: middle;">${
-							index + 1
-						}</td>
-                        <td style="font-weight: 500; vertical-align: middle;">
-                            ${material_name}
-                            ${
-								unique_id
-									? `<br><small class="text-muted">(${unique_id})</small>`
-									: ""
-							}
-                        </td>
-                        <td style="vertical-align: middle;">${customer}</td>
-                        <td style="text-align: right; vertical-align: middle;">${flt(m.qty)}</td>
-                        <td style="text-align: right; vertical-align: middle;">${flt(
-							m.pallet_qty
-						)}</td>
-                    </tr>
-                `;
+						<tr class="modal-material-row secondary-table-row" data-id="${row_id}" data-search="${search_text}">
+							<td style="text-align: center; vertical-align: middle;">
+								<input type="checkbox" class="material-select-chk secondary-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
+							</td>
+							<td class="item-idx" style="text-align: center; vertical-align: middle;">${index + 1}</td>
+							<td style="font-weight: 500; vertical-align: middle;">
+								${material_name}
+								${unique_id ? `<br><small class="text-muted">(${unique_id})</small>` : ""}
+							</td>
+							<td style="vertical-align: middle;">
+								<span class="font-weight-bold text-dark">${customer}</span>
+								${fleet_info_html}
+							</td>
+							<td style="text-align: center; vertical-align: middle;" class="in-cell">${in_checkbox_html}</td>
+							<td style="text-align: center; vertical-align: middle;" class="out-cell">${out_checkbox_html}</td>
+							<td style="text-align: right; vertical-align: middle;">${flt(m.qty)}</td>
+							<td style="text-align: right; vertical-align: middle;">${flt(m.pallet_qty)}</td>
+						</tr>
+					`;
 				})
 				.join("");
 
 			secondary_header_html = `
-                <tr>
-                    <th style="width: 35px; text-align: center;"><input type="checkbox" id="select_all_secondary" style="cursor: pointer;"></th>
-                    <th style="width: 35px; text-align: center;">#</th>
-                    <th>Material</th>
-                    <th>Customer Name</th>
-                    <th style="width: 100px; text-align: right;">Qty</th>
-                    <th style="width: 110px; text-align: right;">Pallet Qty</th>
-                </tr>
-            `;
+				<tr>
+					<th style="width: 35px; text-align: center;"><input type="checkbox" id="modal_select_all_materials" style="cursor: pointer;"></th>
+					<th style="width: 35px; text-align: center;">#</th>
+					<th style="width: 170px;">${__("Material")}</th>
+					<th style="width: 240px;">${__("Customer & Previous Fleet")}</th>
+					<th style="width: 65px; text-align: center;">${__("In")}</th>
+					<th style="width: 65px; text-align: center;">${__("Out")}</th>
+					<th style="width: 75px; text-align: right;">${__("Qty")}</th>
+					<th style="width: 75px; text-align: right;">${__("Pallets")}</th>
+				</tr>
+			`;
+
+			secondary_top_bar_html = `
+				<div class="d-flex justify-content-between align-items-center mb-1">
+					<strong style="font-size: 13px;">${__("Materials")} (<span id="secondary_count_label">${materials.length}</span>)</strong>
+					<div class="d-flex align-items-center" style="gap: 8px;">
+						<input type="text" id="secondary_search_box" class="form-control form-control-xs" placeholder="${__("Filter material, vehicle, driver...")}" style="width: 250px; height: 26px; font-size: 12px;">
+					</div>
+				</div>
+			`;
 		} else {
-			secondary_rows = containers
+			// Container Mode Secondary Rows
+			secondary_rows_html = containers
 				.map((c, index) => {
-					let container_no = frappe.utils.escape_html(
-						c.container_number || c.container_no || ""
-					);
+					let container_no = frappe.utils.escape_html(c.container_number || c.container_no || "");
 					let container_type = frappe.utils.escape_html(c.container_type || "-");
 					let row_id = c.name || String(index);
 					let search_text = `${container_no} ${container_type}`.toLowerCase();
 
 					return `
-                    <tr class="secondary-table-row" data-item-id="${row_id}" data-search="${search_text}">
-                        <td style="text-align: center; vertical-align: middle;">
-                            <input type="checkbox" class="secondary-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
-                        </td>
-                        <td class="item-idx" style="text-align: center; vertical-align: middle;">${
-							index + 1
-						}</td>
-                        <td style="vertical-align: middle;">
-                            <input type="text"
-                                   class="form-control form-control-xs container-no-input"
-                                   data-id="${row_id}"
-                                   value="${container_no}"
-                                   placeholder="${__("Enter Container No")}"
-                                   style="height: 28px; font-size: 12px;">
-                        </td>
-                        <td style="vertical-align: middle;">${container_type}</td>
-                        <td style="text-align: right; vertical-align: middle;">${cint(
-							c.container_weight || 0
-						)} KG</td>
-						<td style="vertical-align: middle;">${c.container_seal}</td>
-                    </tr>
-                `;
+						<tr class="modal-container-row secondary-table-row" data-id="${row_id}" data-search="${search_text}">
+							<td style="text-align: center; vertical-align: middle;">
+								<input type="checkbox" class="container-select-chk secondary-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
+							</td>
+							<td class="item-idx" style="text-align: center; vertical-align: middle;">${index + 1}</td>
+							<td style="vertical-align: middle;">
+								<input type="text" class="form-control form-control-xs container-no-input" data-id="${row_id}" value="${container_no}" placeholder="${__(
+									"Enter Container No"
+								)}" style="height: 28px; font-size: 12px;">
+							</td>
+							<td style="vertical-align: middle;">${container_type}</td>
+							<td style="text-align: right; vertical-align: middle;">${cint(c.container_weight || 0)} KG</td>
+							<td style="vertical-align: middle;">${frappe.utils.escape_html(c.container_seal || "-")}</td>
+						</tr>
+					`;
 				})
 				.join("");
 
 			secondary_header_html = `
-                <tr>
-                    <th style="width: 35px; text-align: center;"><input type="checkbox" id="select_all_secondary" style="cursor: pointer;"></th>
-                    <th style="width: 35px; text-align: center;">#</th>
-                    <th style="width: 200px;">Container Number</th>
-                    <th>Type</th>
-                    <th style="width: 100px; text-align: right;">Weight</th>
-					<th>Seal</th>
-                </tr>
-            `;
+				<tr>
+					<th style="width: 35px; text-align: center;"><input type="checkbox" id="modal_select_all_containers" style="cursor: pointer;"></th>
+					<th style="width: 35px; text-align: center;">#</th>
+					<th style="width: 220px;">${__("Container Number")}</th>
+					<th>${__("Type")}</th>
+					<th style="width: 100px; text-align: right;">${__("Weight")}</th>
+					<th>${__("Seal")}</th>
+				</tr>
+			`;
+
+			secondary_top_bar_html = `
+				<div class="d-flex justify-content-between align-items-center mb-1">
+					<strong style="font-size: 13px;">${__("Containers")} (<span id="secondary_count_label">${containers.length}</span>)</strong>
+					<div class="d-flex align-items-center" style="gap: 8px;">
+						<input type="text" id="secondary_search_box" class="form-control form-control-xs" placeholder="${__("Filter container no...")}" style="width: 200px; height: 26px; font-size: 12px;">
+						<button type="button" class="btn btn-info btn-xs text-white" id="btn_filter_routes_by_selected_secondary">
+							<i class="fa fa-filter"></i> ${__("Remove Billed Routes for Selected Container(s)")}
+						</button>
+					</div>
+				</div>
+			`;
 		}
 
-		let secondary_title = is_material_mode ? __("Materials") : __("Containers");
-		let secondary_count = is_material_mode ? materials.length : containers.length;
-		let remove_btn_1_label = is_material_mode
-			? __("Remove Billed Materials for Selected Route(s)")
-			: __("Remove Billed Containers for Selected Route(s)");
-		let remove_btn_2_label = is_material_mode
-			? __("Remove Billed Routes for Selected Material(s)")
-			: __("Remove Billed Routes for Selected Container(s)");
-		let search_placeholder = is_material_mode
-			? __("Filter materials...")
-			: __("Filter container no...");
+		const combined_html = `
+			<style>
+				.table-visible {
+					overflow: visible !important;
+					min-height: 140px;
+					border: 1px solid var(--border-color, #d1d8dd);
+					border-radius: 4px;
+				}
+				.table-visible .dropdown-menu { z-index: 1060 !important; }
+			</style>
 
-		let combined_html = `
-            <div class="alert alert-info py-2 px-3 mb-2" style="font-size: 12px;">
-                <strong>Booking:</strong> ${frappe.utils.escape_html(
-					frm.doc.booking_number || "-"
-				)}
-            </div>
+			<div class="alert alert-info py-2 px-3 mb-2 d-flex justify-content-between align-items-center" style="font-size: 12px;">
+				<div><strong>Booking:</strong> ${frappe.utils.escape_html(frm.doc.booking_number || "-")}</div>
+				<div><strong>Customer:</strong> ${frappe.utils.escape_html(frm.doc.customer || "-")}</div>
+			</div>
 
-            <!-- Routes Section -->
-            <div class="mb-3">
-                <div class="d-flex justify-content-between align-items-center mb-1">
-                    <strong style="font-size: 13px;">${__(
-						"Routes"
-					)} (<span id="route_count_label">${routes.length}</span>)</strong>
-                    <div class="d-flex align-items-center" style="gap: 8px;">
-                        <input type="text" id="route_search_box" class="form-control form-control-xs" placeholder="${__(
-							"Filter routes..."
-						)}" style="width: 200px; height: 26px; font-size: 12px;">
-                        <button type="button" class="btn btn-primary btn-xs" id="btn_filter_secondary_by_selected_routes">
-                            <i class="fa fa-filter"></i> ${remove_btn_1_label}
-                        </button>
-                    </div>
-                </div>
-                <div style="max-height: 180px; overflow-y: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px;">
-                    <table class="table table-bordered table-sm table-hover" style="margin-bottom: 0; font-size: 12px;">
-                        <thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
-                            <tr>
-                                <th style="width: 35px; text-align: center;"><input type="checkbox" id="select_all_routes" style="cursor: pointer;"></th>
-                                <th style="width: 35px; text-align: center;">#</th>
-                                <th>Route Name</th>
-                                <th>Path (From ➔ To)</th>
-                                <th style="width: 110px;">Activity</th>
-                                <th style="width: 95px; text-align: right;">Diesel Amt</th>
-                                <th style="width: 95px; text-align: right;">Trip Amt</th>
-                            </tr>
-                        </thead>
-                        <tbody id="routes_table_body">${
-							route_rows ||
-							'<tr><td colspan="7" class="text-center text-muted">No routes available</td></tr>'
-						}</tbody>
-                    </table>
-                </div>
-            </div>
+			<!-- Routes Section -->
+			<div class="mb-3">
+				${routes_header_html}
+				<div class="${is_material_mode ? 'table-visible' : ''}" style="${!is_material_mode ? 'max-height: 180px; overflow-y: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px;' : ''}">
+					<table class="table table-bordered table-sm table-hover mb-0" style="font-size: 12px;">
+						<thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
+							<tr>
+								<th style="width: 35px; text-align: center;"><input type="checkbox" id="modal_select_all_routes" style="cursor: pointer;"></th>
+								<th style="width: 35px; text-align: center;">#</th>
+								<th style="${is_material_mode ? 'width: 230px;' : ''}">${is_material_mode ? __("Project Route") : __("Route Name")}</th>
+								<th>${is_material_mode ? __("Activity") : __("Path (From ➔ To)")}</th>
+								<th>${is_material_mode ? __("Path (From ➔ To)") : __("Activity")}</th>
+								<th style="width: 95px; text-align: right;">${__("Diesel Amt")}</th>
+								<th style="width: 95px; text-align: right;">${__("Trip Amt")}</th>
+							</tr>
+						</thead>
+						<tbody id="routes_table_body">${route_rows_html || `<tr><td colspan="7" class="text-center text-muted py-2">${__("No routes available")}</td></tr>`}</tbody>
+					</table>
+				</div>
+			</div>
 
-            <!-- Secondary Section (Containers or Materials) -->
-            <div>
-                <div class="d-flex justify-content-between align-items-center mb-1">
-                    <strong style="font-size: 13px;">${secondary_title} (<span id="secondary_count_label">${secondary_count}</span>)</strong>
-                    <div class="d-flex align-items-center" style="gap: 8px;">
-                        <input type="text" id="secondary_search_box" class="form-control form-control-xs" placeholder="${search_placeholder}" style="width: 200px; height: 26px; font-size: 12px;">
-                        <button type="button" class="btn btn-info btn-xs text-white" id="btn_filter_routes_by_selected_secondary">
-                            <i class="fa fa-filter"></i> ${remove_btn_2_label}
-                        </button>
-                    </div>
-                </div>
-                <div style="max-height: 170px; overflow-y: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px;">
-                    <table class="table table-bordered table-sm table-hover" style="margin-bottom: 0; font-size: 12px;">
-                        <thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
-                            ${secondary_header_html}
-                        </thead>
-                        <tbody id="secondary_table_body">${
-							secondary_rows ||
-							`<tr><td colspan="6" class="text-center text-muted">No ${secondary_title.toLowerCase()} available</td></tr>`
-						}</tbody>
-                    </table>
-                </div>
-            </div>
-        `;
+			<!-- Secondary Section -->
+			<div>
+				${secondary_top_bar_html}
+				<div style="max-height: 230px; overflow-y: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px;">
+					<table class="table table-bordered table-sm table-hover mb-0" style="font-size: 12px;">
+						<thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
+							${secondary_header_html}
+						</thead>
+						<tbody id="secondary_table_body">${secondary_rows_html || `<tr><td colspan="8" class="text-center text-muted py-2">No ${is_material_mode ? 'materials' : 'containers'} available</td></tr>`}</tbody>
+					</table>
+				</div>
+			</div>
+		`;
 
 		let settled = false;
 		const settle = (val) => {
 			if (settled) return;
 			settled = true;
+			CURRENT_SELECTION_DIALOG = null;
+			frm._filter_dialog_active = false;
 			resolve(val);
 		};
 
@@ -3413,7 +3074,7 @@ function show_multi_selection_dialog(
 				? __("Filter & Retain Routes / Materials")
 				: __("Filter & Retain Routes / Containers"),
 			size: "large",
-			fields: [{ fieldtype: "HTML", fieldname: "selection_tables", options: combined_html }],
+			fields: [{ fieldtype: "HTML", fieldname: "selection_area", options: combined_html }],
 			primary_action_label: __("Apply Selection"),
 			primary_action() {
 				let selected_route_ids = [];
@@ -3426,14 +3087,11 @@ function show_multi_selection_dialog(
 					selected_secondary_ids.push(String($(this).data("id")));
 				});
 
-				if (routes.length && !selected_route_ids.length) {
+				if (!selected_route_ids.length) {
 					frappe.msgprint(__("Please select at least one route."));
 					return;
 				}
-				if (
-					(is_material_mode ? materials.length : containers.length) &&
-					!selected_secondary_ids.length
-				) {
+				if (!selected_secondary_ids.length) {
 					frappe.msgprint(
 						is_material_mode
 							? __("Please select at least one material.")
@@ -3442,37 +3100,53 @@ function show_multi_selection_dialog(
 					return;
 				}
 
-				// If containers, run container number validations
-				if (!is_material_mode) {
-					let validation_error = null;
-					d.$wrapper.find(".secondary-table-row").each(function () {
-						let $row = $(this);
-						let is_checked = $row.find(".secondary-select-chk").is(":checked");
-						let c_id = String($row.find(".secondary-select-chk").data("id"));
-						let input_val = ($row.find(".container-no-input").val() || "").trim();
-
-						if (is_checked) {
-							if (!input_val) {
-								validation_error = __(
-									"Container Number cannot be empty for selected containers."
-								);
-								return false;
-							}
-							if (/\s/.test(input_val)) {
-								validation_error = __(
-									"Spaces are not allowed in Container Number: <b>{0}</b>",
-									[input_val]
-								);
-								return false;
-							}
+				let selected_activity = "";
+				if (is_material_mode) {
+					d.$wrapper.find(".modal-route-row").each(function () {
+						let r_id = String($(this).find(".route-select-chk").data("id"));
+						if (selected_route_ids.includes(r_id)) {
+							selected_activity = (
+								$(this).find(".route-activity-select").val() || ""
+							).trim().toLowerCase();
 						}
+					});
 
-						let matched_c = containers.find(
-							(c, idx) => String(c.name || idx) === c_id
-						);
-						if (matched_c) {
-							matched_c.container_number = input_val;
-							matched_c.container_no = input_val;
+					// Validate activity against material in/out
+					let validation_error = null;
+					d.$wrapper.find(".modal-material-row").each(function () {
+						let m_id = String($(this).find(".material-select-chk").data("id"));
+						if (selected_secondary_ids.includes(m_id)) {
+							let is_in =
+								$(this).find(".material-in-chk").is(":checked") &&
+								!$(this).find(".material-in-chk").is(":disabled");
+							let is_out =
+								$(this).find(".material-out-chk").is(":checked") &&
+								!$(this).find(".material-out-chk").is(":disabled");
+
+							if (selected_activity === "inbound") {
+								if (!is_in && !is_out) {
+									validation_error = __("For <b>Inbound</b> activity, <b>Material In</b> must be selected.");
+									return false;
+								}
+								if (is_out) {
+									validation_error = __("For <b>Inbound</b> activity, <b>Material Out</b> cannot be selected.");
+									return false;
+								}
+							} else if (selected_activity === "outbound") {
+								if (!is_out && !is_in) {
+									validation_error = __("For <b>Outbound</b> activity, <b>Material Out</b> must be selected.");
+									return false;
+								}
+								if (is_in) {
+									validation_error = __("For <b>Outbound</b> activity, <b>Material In</b> cannot be selected.");
+									return false;
+								}
+							} else if (selected_activity === "direct") {
+								if (!is_in || !is_out) {
+									validation_error = __("For <b>Direct</b> activity, both <b>Material In</b> and <b>Material Out</b> must be selected.");
+									return false;
+								}
+							}
 						}
 					});
 
@@ -3486,288 +3160,603 @@ function show_multi_selection_dialog(
 					}
 				}
 
-				let kept_routes = routes.filter((r, idx) =>
-					selected_route_ids.includes(String(r.name || idx))
-				);
-				let kept_containers = !is_material_mode
-					? containers.filter((c, idx) =>
-							selected_secondary_ids.includes(String(c.name || idx))
-					  )
-					: [];
-				let kept_materials = is_material_mode
-					? materials.filter((m, idx) =>
-							selected_secondary_ids.includes(String(m.unique_name || m.name || idx))
-					  )
-					: [];
+				// Collect selected materials
+				let kept_materials = [];
+				if (is_material_mode) {
+					d.$wrapper.find(".modal-material-row").each(function () {
+						let m_id = String($(this).find(".material-select-chk").data("id"));
+						if (selected_secondary_ids.includes(m_id)) {
+							let matched_m = materials.find(
+								(m, idx) => String(m.unique_name || m.name || idx) === m_id
+							);
+							if (matched_m) {
+								let copy_m = Object.assign({}, matched_m);
+								copy_m.material_in = $(this).find(".material-in-chk").is(":checked") ? 1 : 0;
+								copy_m.material_out = $(this).find(".material-out-chk").is(":checked") ? 1 : 0;
+								kept_materials.push(copy_m);
+							}
+						}
+					});
+				}
 
-				// 1. Check duplicate route activity
-				let seen_selected = new Set();
-				for (let i = 0; i < kept_routes.length; i++) {
-					let r = kept_routes[i];
-					let r_key = get_route_key(r);
-					if (seen_selected.has(r_key)) {
+				// Collect selected routes
+				let kept_routes = [];
+				d.$wrapper.find(".modal-route-row").each(function () {
+					let r_id = String($(this).find(".route-select-chk").data("id"));
+					if (selected_route_ids.includes(r_id)) {
+						let matched_r = routes.find((r, idx) => String(r.name || idx) === r_id);
+						if (matched_r) {
+							let copy_r = Object.assign({}, matched_r);
+							if (is_material_mode) {
+								copy_r.activity = $(this).find(".route-activity-select").val() || copy_r.activity;
+							}
+							kept_routes.push(copy_r);
+						}
+					}
+				});
+
+				// Collect selected containers
+				let kept_containers = [];
+				if (!is_material_mode) {
+					let container_validation_err = null;
+					d.$wrapper.find(".modal-container-row").each(function () {
+						let c_id = String($(this).find(".container-select-chk").data("id"));
+						if (selected_secondary_ids.includes(c_id)) {
+							let matched_c = containers.find((c, idx) => String(c.name || idx) === c_id);
+							if (matched_c) {
+								let input_val = ($(this).find(".container-no-input").val() || "").trim();
+								if (!input_val) {
+									container_validation_err = __("Container Number cannot be empty for selected containers.");
+									return false;
+								}
+								let copy_c = Object.assign({}, matched_c);
+								copy_c.container_number = input_val;
+								copy_c.container_no = input_val;
+								kept_containers.push(copy_c);
+							}
+						}
+					});
+
+					if (container_validation_err) {
 						frappe.msgprint({
-							title: __("Duplicate Route Activity"),
+							title: __("Validation Error"),
 							indicator: "red",
-							message: __(
-								"Route <b>{0}</b> with Activity <b>{1}</b> is selected multiple times in this selection.",
-								[r.route_name || r.route_master, r.activity || ""]
-							),
+							message: container_validation_err,
 						});
 						return;
 					}
-					seen_selected.add(r_key);
 				}
 
-				// 2. Validate against previously completed waybills
-				for (let r of kept_routes) {
-					let r_key = get_route_key(r);
-					let r_title = r.route_name || r.route_master;
-
-					if (is_material_mode) {
-						for (let m of kept_materials) {
-							let m_key = get_material_key(m);
-							let pair_key = `${r_key}||${m_key}`;
-							if (material_pairs.has(pair_key)) {
-								let ex_waybill = material_pairs.get(pair_key);
-								frappe.msgprint({
-									title: __("Duplicate Route Activity"),
-									indicator: "red",
-									message: __(
-										'Route <b>{0}</b> with Activity <b>{1}</b> for Material <b>{2}</b> has already been processed in Waybill <a href="/app/project-waybill/{3}" target="_blank"><b>{3}</b></a>.',
-										[r_title, r.activity || "", m.material || "-", ex_waybill]
-									),
-								});
-								return;
-							}
-						}
-					} else {
-						let selected_c_nos = kept_containers
-							.map((c) => get_container_key(c))
-							.filter(Boolean);
-						if (selected_c_nos.length > 0) {
-							for (let c_no of selected_c_nos) {
-								let pair_key = `${r_key}||${c_no}`;
-								if (container_pairs.has(pair_key)) {
-									let ex_waybill = container_pairs.get(pair_key);
-									frappe.msgprint({
-										title: __("Duplicate Route Activity"),
-										indicator: "red",
-										message: __(
-											'Route <b>{0}</b> with Activity <b>{1}</b> for Container <b>{2}</b> has already been processed in Waybill <a href="/app/project-waybill/{3}" target="_blank"><b>{3}</b></a>.',
-											[r_title, r.activity || "", c_no, ex_waybill]
-										),
-									});
-									return;
-								}
-							}
-						} else {
-							let pair_key = `${r_key}||__NO_CONTAINER__`;
-							if (container_pairs.has(pair_key)) {
-								let ex_waybill = container_pairs.get(pair_key);
-								frappe.msgprint({
-									title: __("Duplicate Route Activity"),
-									indicator: "red",
-									message: __(
-										'Route <b>{0}</b> with Activity <b>{1}</b> has already been processed in Waybill <a href="/app/project-waybill/{2}" target="_blank"><b>{2}</b></a>.',
-										[r_title, r.activity || "", ex_waybill]
-									),
-								});
-								return;
-							}
-						}
+				// Collect Fleet from checked row checkbox in table
+				let final_fleet = null;
+				if (is_material_mode) {
+					let $checked_fleet_box = d.$wrapper.find(".chk-row-assign-fleet:checked").first();
+					if ($checked_fleet_box.length) {
+						final_fleet = {
+							vehicle: $checked_fleet_box.data("vehicle") || "",
+							driver: $checked_fleet_box.data("driver") || "",
+							driver_name: $checked_fleet_box.data("driver-name") || "",
+							transporter: $checked_fleet_box.data("transporter") || "",
+							outsource_transport: 0,
+						};
 					}
 				}
 
-				apply_records_to_form(frm, kept_routes, kept_containers, kept_materials);
+				apply_records_to_form(
+					frm,
+					kept_routes,
+					kept_containers,
+					kept_materials,
+					selected_activity,
+					final_fleet
+				);
+
+				frm.flags.modal_selection_completed = true;
+
 				d.hide();
 				settle("applied");
 			},
 		});
 
 		d.$wrapper.on("hidden.bs.modal", () => {
-			if (settled) return;
-			frappe.show_alert(
-				{
-					message: __(
-						'Save cancelled. Select records and click "Apply Selection" to save.'
-					),
-					indicator: "orange",
-				},
-				5
-			);
 			settle("blocked");
 		});
 
+		CURRENT_SELECTION_DIALOG = d;
+
+		// -------------------------------------------------------------
+		// 3. EVENT LISTENERS
+		// -------------------------------------------------------------
 		function refresh_row_indices() {
 			d.$wrapper.find(".route-table-row:visible").each(function (i) {
-				$(this)
-					.find(".route-idx")
-					.text(i + 1);
+				$(this).find(".route-idx").text(i + 1);
 			});
-			d.$wrapper
-				.find("#route_count_label")
-				.text(d.$wrapper.find(".route-table-row:visible").length);
+			d.$wrapper.find("#route_count_label").text(d.$wrapper.find(".route-table-row:visible").length);
 
 			d.$wrapper.find(".secondary-table-row:visible").each(function (i) {
-				$(this)
-					.find(".item-idx")
-					.text(i + 1);
+				$(this).find(".item-idx").text(i + 1);
 			});
-			d.$wrapper
-				.find("#secondary_count_label")
-				.text(d.$wrapper.find(".secondary-table-row:visible").length);
+			d.$wrapper.find("#secondary_count_label").text(d.$wrapper.find(".secondary-table-row:visible").length);
 		}
 
-		// Real-time space removal on container number input
-		d.$wrapper.on("input", ".container-no-input", function () {
-			let val = $(this).val();
-			if (/\s/.test(val)) {
-				$(this).val(val.replace(/\s+/g, ""));
-			}
-			let $row = $(this).closest(".secondary-table-row");
-			let c_type = $row.find("td:nth-child(4)").text().trim();
-			$row.attr("data-search", `${$(this).val()} ${c_type}`.toLowerCase());
-		});
-
-		// Search: Routes
-		d.$wrapper.on("input", "#route_search_box", function () {
-			let q = ($(this).val() || "").toLowerCase().trim();
-			d.$wrapper.find(".route-table-row").each(function () {
-				let match = !q || $(this).data("search").includes(q);
-				$(this).toggle(match);
-			});
-			refresh_row_indices();
-		});
-
-		// Search: Secondary (Containers/Materials)
-		d.$wrapper.on("input", "#secondary_search_box", function () {
-			let q = ($(this).val() || "").toLowerCase().trim();
-			d.$wrapper.find(".secondary-table-row").each(function () {
-				let match = !q || $(this).attr("data-search").includes(q);
-				$(this).toggle(match);
-			});
-			refresh_row_indices();
-		});
-
-		// Select All checks visible rows
-		d.$wrapper.on("change", "#select_all_routes", function () {
-			d.$wrapper
-				.find(".route-table-row:visible .route-select-chk")
-				.prop("checked", $(this).is(":checked"));
-		});
-
-		d.$wrapper.on("change", "#select_all_secondary", function () {
-			d.$wrapper
-				.find(".secondary-table-row:visible .secondary-select-chk")
-				.prop("checked", $(this).is(":checked"));
-		});
-
-		// Filter Secondary items by Selected Routes
-		d.$wrapper.on("click", "#btn_filter_secondary_by_selected_routes", function () {
-			let selected_route_ids = [];
-			d.$wrapper.find(".route-select-chk:checked").each(function () {
-				selected_route_ids.push(String($(this).data("id")));
+		if (is_material_mode) {
+			// Search for Material, Customer, Unique Name, Vehicle, Driver
+			d.$wrapper.on("input", "#secondary_search_box", function () {
+				let q = ($(this).val() || "").toLowerCase().trim();
+				d.$wrapper.find(".modal-material-row").each(function () {
+					let match = !q || $(this).data("search").includes(q);
+					$(this).toggle(match);
+				});
+				refresh_row_indices();
 			});
 
-			if (!selected_route_ids.length) {
-				frappe.msgprint(__("Please check at least one route first."));
-				return;
+			// Mutual exclusivity for Assign Fleet checkboxes across rows
+			d.$wrapper.on("change", ".chk-row-assign-fleet", function () {
+				if ($(this).is(":checked")) {
+					d.$wrapper.find(".chk-row-assign-fleet").not(this).prop("checked", false);
+				}
+			});
+
+			// Function to dynamically check/uncheck In and Out based on Route Activity
+			function sync_materials_with_route_activity(activity) {
+				activity = (activity || "").trim().toLowerCase();
+
+				d.$wrapper.find(".modal-material-row").each(function () {
+					let is_selected = $(this).find(".material-select-chk").is(":checked");
+					// Only synchronize materials that are CHECKED
+					if (!is_selected) return;
+
+					let $in =$(this).find(".material-in-chk");
+					let $out =$(this).find(".material-out-chk");
+
+					if (activity === "inbound") {
+						if (!$in.is(":disabled")) $in.prop("checked", true);
+						if (!$out.is(":disabled")) $out.prop("checked", false);
+					} else if (activity === "outbound") {
+						if (!$out.is(":disabled")) $out.prop("checked", true);
+						if (!$in.is(":disabled")) $in.prop("checked", false);
+					} else if (activity === "direct") {
+						if (!$in.is(":disabled")) $in.prop("checked", true);
+						if (!$out.is(":disabled")) $out.prop("checked", true);
+					}
+				});
 			}
 
-			let active_routes = routes.filter((r, idx) =>
-				selected_route_ids.includes(String(r.name || idx))
-			);
-			let removed_count = 0;
+			// When Route Activity dropdown changes -> immediately trigger Material In/Out sync
+			d.$wrapper.on("change", ".route-activity-select", function () {
+				sync_materials_with_route_activity($(this).val());
+			});
 
-			d.$wrapper.find(".secondary-table-row").each(function () {
-				let $row = $(this);
-				let item_id = String($row.find(".secondary-select-chk").data("id"));
+			// When a material row is checked, inherit the current activity's check rule
+			d.$wrapper.on("change", ".material-select-chk", function () {
+				let $row =$(this).closest(".modal-material-row");
+				let is_checked = $(this).is(":checked");
+				let current_act = (d.$wrapper.find(".route-activity-select").val() || "").trim().toLowerCase();
 
-				let item = is_material_mode
-					? materials.find(
-							(m, idx) => String(m.unique_name || m.name || idx) === item_id
-					  )
-					: containers.find((c, idx) => String(c.name || idx) === item_id);
+				let $in =$row.find(".material-in-chk");
+				let $out =$row.find(".material-out-chk");
 
-				if (item && active_routes.every((r) => is_pair_billed(r, item))) {
-					$row.remove();
-					if (is_material_mode) {
-						let m_key = get_material_key(item);
-						materials = materials.filter((m) => get_material_key(m) !== m_key);
-					} else {
+				if (is_checked) {
+					if (current_act === "inbound") {
+						if (!$in.is(":disabled")) $in.prop("checked", true);
+						if (!$out.is(":disabled")) $out.prop("checked", false);
+					} else if (current_act === "outbound") {
+						if (!$out.is(":disabled")) $out.prop("checked", true);
+						if (!$in.is(":disabled")) $in.prop("checked", false);
+					} else if (current_act === "direct") {
+						if (!$in.is(":disabled")) $in.prop("checked", true);
+						if (!$out.is(":disabled")) $out.prop("checked", true);
+					}
+				} else {
+					if (!$in.is(":disabled")) $in.prop("checked", false);
+					if (!$out.is(":disabled")) $out.prop("checked", false);
+				}
+			});
+
+			d.$wrapper.on("change", ".material-in-chk", function () {
+				let current_act = (d.$wrapper.find(".route-activity-select").val() || "").trim().toLowerCase();
+				if (current_act !== "direct" && $(this).is(":checked")) {
+					let $out =$(this).closest("tr").find(".material-out-chk");
+					if (!$out.is(":disabled")) $out.prop("checked", false);
+				}
+			});
+
+			d.$wrapper.on("change", ".material-out-chk", function () {
+				let current_act = (d.$wrapper.find(".route-activity-select").val() || "").trim().toLowerCase();
+				if (current_act !== "direct" && $(this).is(":checked")) {
+					let $in =$(this).closest("tr").find(".material-in-chk");
+					if (!$in.is(":disabled")) $in.prop("checked", false);
+				}
+			});
+
+			d.$wrapper.on("change", "#modal_select_all_materials", function () {
+				const checked = $(this).is(":checked");
+				d.$wrapper.find(".material-select-chk:visible").prop("checked", checked).trigger("change");
+			});
+
+			// Route Link Control
+			d.$wrapper.find(".route-link-control-cell").each(function () {
+				const $cell =$(this);
+				const r_id = String($cell.data("id"));
+				const initial_val = $cell.data("initial-value") || "";
+
+				const route_ctrl = frappe.ui.form.make_control({
+					parent: $cell[0],
+					df: {
+						fieldtype: "Link",
+						options: "Transport Route",
+						fieldname: "route_master",
+						placeholder: __("Select Route..."),
+						only_input: true,
+					},
+					render_input: true,
+				});
+
+				route_ctrl.set_value(initial_val);
+				if (route_ctrl.$input) route_ctrl.$input.css({ height: "28px", "font-size": "12px" });
+
+				route_ctrl.change = function () {
+					const chosen_route = (this.get_value() || "").trim();
+					const $row =$cell.closest(".modal-route-row");
+					let matched_r = routes.find((r, idx) => String(r.name || idx) === r_id);
+
+					if (matched_r) {
+						matched_r.project_route = chosen_route;
+						matched_r.route_master = chosen_route;
+						matched_r.route_name = chosen_route;
+					}
+
+					if (!chosen_route) return;
+
+					frappe.db.get_value(
+						"Transport Route",
+						chosen_route,
+						["loading", "off_loading", "activity", "diesel_amount", "trip_amount", "km", "diesel_liters", "diesel_price"],
+						(rates) => {
+							rates = rates || {};
+							$row.find(".route-path-cell").text(`${rates.loading || "-"} ➔ ${rates.off_loading || "-"}`);
+							$row.find(".route-diesel-cell").text(format_currency(flt(rates.diesel_amount)));
+							$row.find(".route-trip-cell").text(format_currency(flt(rates.trip_amount)));
+
+							if (matched_r) {
+								matched_r.loading = rates.loading || "";
+								matched_r.off_loading = rates.off_loading || "";
+								matched_r.diesel_amount = flt(rates.diesel_amount);
+								matched_r.trip_amount = flt(rates.trip_amount);
+								matched_r.km = flt(rates.km);
+								matched_r.diesel_liters = flt(rates.diesel_liters);
+								matched_r.diesel_price = flt(rates.diesel_price);
+							}
+
+							// If route activity matches allowed material activities, set and sync
+							if (rates.activity && material_activities.includes(rates.activity)) {
+								$row.find(".route-activity-select").val(rates.activity);
+								if (matched_r) matched_r.activity = rates.activity;
+								sync_materials_with_route_activity(rates.activity);
+							}
+						}
+					);
+				};
+			});
+		} else {
+			// Container Search & Filters
+			d.$wrapper.on("input", "#route_search_box", function () {
+				let q = ($(this).val() || "").toLowerCase().trim();
+				d.$wrapper.find(".route-table-row").each(function () {
+					let match = !q || $(this).data("search").includes(q);
+					$(this).toggle(match);
+				});
+				refresh_row_indices();
+			});
+
+			d.$wrapper.on("input", "#secondary_search_box", function () {
+				let q = ($(this).val() || "").toLowerCase().trim();
+				d.$wrapper.find(".secondary-table-row").each(function () {
+					let match = !q || $(this).attr("data-search").includes(q);
+					$(this).toggle(match);
+				});
+				refresh_row_indices();
+			});
+
+			d.$wrapper.on("change", "#modal_select_all_containers", function () {
+				d.$wrapper.find(".container-select-chk:visible").prop("checked", $(this).is(":checked"));
+			});
+
+			d.$wrapper.on("click", "#btn_filter_secondary_by_selected_routes", function () {
+				let selected_route_ids = [];
+				d.$wrapper.find(".route-select-chk:checked").each(function () {
+					selected_route_ids.push(String($(this).data("id")));
+				});
+
+				if (!selected_route_ids.length) {
+					frappe.msgprint(__("Please check at least one route first."));
+					return;
+				}
+
+				let active_routes = routes.filter((r, idx) => selected_route_ids.includes(String(r.name || idx)));
+				let removed_count = 0;
+
+				d.$wrapper.find(".secondary-table-row").each(function () {
+					let $row =$(this);
+					let item_id = String($row.find(".secondary-select-chk").data("id"));
+					let item = containers.find((c, idx) => String(c.name || idx) === item_id);
+
+					if (item && active_routes.every((r) => is_pair_billed(r, item))) {
+						$row.remove();
 						let c_key = get_container_key(item);
 						containers = containers.filter((c) => get_container_key(c) !== c_key);
+						removed_count++;
 					}
-					removed_count++;
+				});
+
+				refresh_row_indices();
+				frappe.show_alert({
+					message: __(`Removed ${removed_count} container(s) already waybilled for selected route(s)`),
+					indicator: removed_count ? "orange" : "green",
+				}, 3);
+			});
+
+			d.$wrapper.on("click", "#btn_filter_routes_by_selected_secondary", function () {
+				let selected_secondary_ids = [];
+				d.$wrapper.find(".secondary-select-chk:checked").each(function () {
+					selected_secondary_ids.push(String($(this).data("id")));
+				});
+
+				if (!selected_secondary_ids.length) {
+					frappe.msgprint(__("Please check at least one container first."));
+					return;
+				}
+
+				let active_items = containers.filter((c, idx) => selected_secondary_ids.includes(String(c.name || idx)));
+				let removed_count = 0;
+
+				d.$wrapper.find(".route-table-row").each(function () {
+					let $row =$(this);
+					let r_id = String($row.find(".route-select-chk").data("id"));
+					let route = routes.find((r, idx) => String(r.name || idx) === r_id);
+
+					if (route && active_items.every((item) => is_pair_billed(route, item))) {
+						$row.remove();
+						let r_key = get_route_key(route);
+						routes = routes.filter((r) => get_route_key(r) !== r_key);
+						removed_count++;
+					}
+				});
+
+				refresh_row_indices();
+				frappe.show_alert({
+					message: __(`Removed ${removed_count} route(s) already waybilled for selected container(s)`),
+					indicator: removed_count ? "orange" : "green",
+				}, 3);
+			});
+
+			d.$wrapper.on("input", ".container-no-input", function () {
+				let val = $(this).val();
+				if (/\s/.test(val)) {
+					$(this).val(val.replace(/\s+/g, ""));
 				}
 			});
+		}
 
-			refresh_row_indices();
-			frappe.show_alert(
-				{
-					message: __(
-						`Removed ${removed_count} item(s) already waybilled for selected route(s)`
-					),
-					indicator: removed_count ? "orange" : "green",
-				},
-				3
-			);
-		});
-
-		// Filter Routes by Selected Secondary items
-		d.$wrapper.on("click", "#btn_filter_routes_by_selected_secondary", function () {
-			let selected_secondary_ids = [];
-			d.$wrapper.find(".secondary-select-chk:checked").each(function () {
-				selected_secondary_ids.push(String($(this).data("id")));
-			});
-
-			if (!selected_secondary_ids.length) {
-				frappe.msgprint(
-					is_material_mode
-						? __("Please check at least one material first.")
-						: __("Please check at least one container first.")
-				);
-				return;
-			}
-
-			let active_items = is_material_mode
-				? materials.filter((m, idx) =>
-						selected_secondary_ids.includes(String(m.unique_name || m.name || idx))
-				  )
-				: containers.filter((c, idx) =>
-						selected_secondary_ids.includes(String(c.name || idx))
-				  );
-
-			let removed_count = 0;
-
-			d.$wrapper.find(".route-table-row").each(function () {
-				let $row = $(this);
-				let r_id = String($row.find(".route-select-chk").data("id"));
-				let route = routes.find((r, idx) => String(r.name || idx) === r_id);
-
-				if (route && active_items.every((item) => is_pair_billed(route, item))) {
-					$row.remove();
-					let r_key = get_route_key(route);
-					routes = routes.filter((r) => get_route_key(r) !== r_key);
-					removed_count++;
-				}
-			});
-
-			refresh_row_indices();
-			frappe.show_alert(
-				{
-					message: __(
-						`Removed ${removed_count} route(s) already waybilled for selected item(s)`
-					),
-					indicator: removed_count ? "orange" : "green",
-				},
-				3
-			);
+		// Common route select all
+		d.$wrapper.on("change", "#modal_select_all_routes", function () {
+			d.$wrapper.find(".route-select-chk:visible").prop("checked", $(this).is(":checked"));
 		});
 
 		d.show();
 	});
+}
+
+function apply_records_to_form(
+	frm,
+	kept_routes,
+	kept_containers,
+	kept_materials = [],
+	selected_activity = "",
+	fleet_data = null
+) {
+	// 1. Sync Fleet Data to Waybill Form (ONLY APPLIED IF CHECKED FOR MATERIALS)
+	if (fleet_data) {
+		frm.set_value({
+			vehicle: fleet_data.vehicle || "",
+			driver: fleet_data.driver || "",
+			driver_name: fleet_data.driver_name || "",
+			transporter: fleet_data.transporter || "",
+			outsource_transport: fleet_data.outsource_transport || 0,
+		});
+	}
+
+	// 2. Set Routes
+	if (kept_routes && kept_routes.length > 0) {
+		frm.clear_table("route_details");
+		let total_km = 0,
+			total_diesel = 0,
+			total_trip = 0;
+
+		kept_routes.forEach((r) => {
+			let row = frm.add_child("route_details");
+			row.route_master = r.route_master || r.project_route || "";
+			row.route_name = r.route_name || r.route_master || "";
+			row.activity = r.activity || "";
+			row.loading = r.loading || "";
+			row.off_loading = r.off_loading || "";
+			row.route_type = r.route_type || "OneWay";
+			row.required_time = flt(r.required_time);
+			row.km = flt(r.km);
+			row.fuel_average = flt(r.fuel_average);
+			row.diesel_liters = flt(r.diesel_liters);
+			row.diesel_price = flt(r.diesel_price);
+			row.diesel_amount = flt(r.diesel_amount);
+			row.trip_amount = flt(r.trip_amount);
+			row.shipment_number = r.shipment_number || "";
+			row.container_number = r.container_number || "";
+
+			total_km += flt(r.km);
+			total_diesel += flt(r.diesel_amount);
+			total_trip += flt(r.trip_amount);
+		});
+
+		frm.set_value("loading_location", kept_routes[0].loading || "");
+		frm.set_value("delivery_location", kept_routes[kept_routes.length - 1].off_loading || "");
+		frm.set_value("total_trip_km", cint(total_km));
+		frm.set_value("total_diesel_cost", flt(total_diesel, 2));
+		frm.set_value("total_trip_amount", flt(total_trip, 2));
+		frm.set_value("legs", kept_routes.length);
+	}
+
+	// 3. Set Containers
+	if (kept_containers && kept_containers.length > 0) {
+		frm.clear_table("containers");
+		kept_containers.forEach((c) => {
+			let row = frm.add_child("containers");
+			row.container_number = c.container_number || c.container_no || "";
+			row.container_type = c.container_type || "";
+			row.container_weight = flt(c.container_weight || 0);
+			row.container_seal = c.container_seal || "";
+			row.shipment_number = c.shipment_number || "";
+		});
+		frm.set_value("container_qty", kept_containers.length);
+	}
+
+	// 4. Set Materials
+	if (kept_materials && kept_materials.length > 0 && frm.fields_dict["material_details"]) {
+		frm.clear_table("material_details");
+		kept_materials.forEach((m) => {
+			let row = frm.add_child("material_details");
+			row.unique_name = m.unique_name || m.name || "";
+			row.material = m.material || "";
+			row.customer_name = m.customer_name || "";
+			row.qty = flt(m.qty);
+			row.pallet_qty = flt(m.pallet_qty);
+			row.material_in = cint(m.material_in);
+			row.material_out = cint(m.material_out);
+		});
+
+		// 5. Set Material Movement
+		if (frm.fields_dict["material_movement"]) {
+			const act = (selected_activity || "").toLowerCase();
+			if (act === "direct") {
+				frm.set_value("material_movement", "Direct");
+			} else if (act === "outbound") {
+				frm.set_value("material_movement", "Material-Out");
+			} else if (act === "inbound") {
+				frm.set_value("material_movement", "Material-In");
+			}
+		}
+	}
+
+	["route_details", "containers", "material_details"].forEach((field) => {
+		let grid = frm.fields_dict[field]?.grid;
+		if (grid && typeof grid.clear_all_rows_selection === "function") {
+			grid.clear_all_rows_selection();
+		}
+		frm.refresh_field(field);
+	});
+
+	// Flag selection completed so saving does not re-open the modal!
+	frm.flags.modal_selection_completed = true;
+	frm.dirty();
+}
+
+
+function sync_dialog_outsource_fleet_reference(vehicle, driver, d) {
+	frappe.call({
+		method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_previous_outsource_fleet_by_reference",
+		args: {
+			vehicle: vehicle,
+			driver: driver,
+			current_waybill: "",
+		},
+		callback: function (r) {
+			if (r && r.message) {
+				d._fleeto_syncing_fleet = true;
+				if (vehicle && r.message.driver && d._driver_ctrl) {
+					d._driver_ctrl.set_value(r.message.driver);
+					d.$wrapper.find("#modal_driver_name_display").val(r.message.driver_name || "");
+				}
+				if (driver && r.message.vehicle && d._vehicle_ctrl) {
+					d._vehicle_ctrl.set_value(r.message.vehicle);
+				}
+				if (r.message.transporter && d._transporter_ctrl) {
+					d._transporter_ctrl.set_value(r.message.transporter);
+				}
+				d._fleeto_syncing_fleet = false;
+			}
+		},
+	});
+}
+
+async function handle_route_and_container_filtering(
+	frm,
+	routes = null,
+	containers = null,
+	materials = null
+) {
+	if (frm._filter_dialog_active) {
+		return "already_open";
+	}
+
+	routes = get_form_grid_records(frm, "route_details", routes);
+	containers = get_form_grid_records(frm, "containers", containers);
+	materials = get_form_grid_records(frm, "material_details", materials);
+
+	const mode = containers.length > 0 ? "container" : materials.length > 0 ? "material" : "route_only";
+
+	if (!routes.length && !containers.length && !materials.length) {
+		frappe.msgprint(__("No routes, containers, or materials available on the form."));
+		return "blocked";
+	}
+
+	// 1. Fetch completed stage pairs
+	let { container_pairs, material_pairs, material_stages } =
+		await get_completed_pairs_for_booking(frm.doc.booking_number, frm.doc.name);
+
+	// 2. Fetch previous fleet info from the earlier Waybill (Material-In)
+	let fleet_context = {
+		in_vehicle: "",
+		in_driver: "",
+		in_driver_name: "",
+		in_transporter: ""
+	};
+
+	if (frm.doc.booking_number) {
+		try {
+			const prev_wb_list = await frappe.db.get_list("Project Waybill", {
+				filters: {
+					booking_number: frm.doc.booking_number,
+					name: ["!=", frm.doc.name || ""],
+					docstatus: ["!=", 2],
+				},
+				fields: ["name", "vehicle", "driver", "driver_name", "transporter"],
+				order_by: "creation asc",
+				limit: 1
+			});
+
+			if (prev_wb_list && prev_wb_list.length > 0) {
+				const prev_wb = prev_wb_list[0];
+				fleet_context.in_vehicle = prev_wb.vehicle || "";
+				fleet_context.in_driver = prev_wb.driver || "";
+				fleet_context.in_driver_name = prev_wb.driver_name || "";
+				fleet_context.in_transporter = prev_wb.transporter || "";
+			}
+		} catch (e) {
+			console.warn("Could not load previous fleet info", e);
+		}
+	}
+
+	frm._filter_dialog_active = true;
+
+	return show_multi_selection_dialog(
+		frm,
+		routes,
+		containers,
+		materials,
+		container_pairs,
+		material_pairs,
+		mode,
+		material_stages,
+		fleet_context
+	);
 }
 
 function update_container_qty(frm) {
@@ -3775,32 +3764,6 @@ function update_container_qty(frm) {
 	silent_set_value(frm, "container_qty", count);
 }
 
-// function apply_project_field_visibility(frm) {
-// 	reset_all_fields_visibility(frm);
-
-// 	if (!frm.doc.project) return;
-
-// 	frappe.db.get_doc('Project', frm.doc.project).then(project_doc => {
-// 		const rows = project_doc.custom_hidden_waybill_fields || [];
-// 		if (rows.length === 0) return;
-
-// 		rows.forEach(row => {
-// 			const target_field = row.field;
-// 			if (frm.fields_dict[target_field]) {
-// 				frm.set_df_property(target_field, 'hidden', 1);
-// 			}
-// 		});
-// 	});
-// }
-
-// function reset_all_fields_visibility(frm) {
-// 	const meta = frappe.get_meta('Project Waybill');
-// 	meta.fields.forEach(df => {
-// 		if (!df.hidden) {
-// 			frm.set_df_property(df.fieldname, 'hidden', 0);
-// 		}
-// 	});
-// }
 
 function apply_project_field_visibility(frm) {
 	reset_all_fields_visibility(frm);
@@ -3887,6 +3850,7 @@ function parse_multiselect_fields(value) {
 	return [];
 }
 
+
 function calculate_booking_route_totals(frm) {
     const is_internal = cint(frm.doc.is_internal_supplier);
     const has_external_transporter = frm.doc.transporter && !is_internal;
@@ -3919,6 +3883,7 @@ function calculate_booking_route_totals(frm) {
     silent_set_value(frm, "custom_total_trip_amount", trip_amt);
     silent_set_value(frm, "total_trip_amount", trip_amt);
 }
+
 
 function generate_material_rows(frm) {
 	const truck_qty = flt(frm.doc.truck_qty);
@@ -4141,32 +4106,6 @@ function lock_submitted_child_rows(frm, table_fieldname) {
 	enforce_lock();
 }
 
-// function set_previous_outsource_fleet(frm) {
-//     // Skip if already submitted or checkbox is unchecked
-//     if (frm.doc.docstatus === 1 || !cint(frm.doc.outsource_transport)) {
-//         return;
-//     }
-
-//     frappe.call({
-//         method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_previous_outsource_fleet",
-//         args: {
-//             current_waybill: frm.doc.name || "",
-//             project: frm.doc.project || "",
-//             customer: frm.doc.customer || "",
-//             transporter: frm.doc.transporter || ""
-//         },
-//         callback: function(r) {
-//             if (r && r.message) {
-//                 if (r.message.vehicle) {
-//                     frm.set_value("vehicle", r.message.vehicle);
-//                 }
-//                 if (r.message.driver) {
-//                     frm.set_value("driver", r.message.driver);
-//                 }
-//             }
-//         }
-//     });
-// }
 
 function sync_outsource_fleet_reference(frm, source_field) {
 	if (frm.doc.docstatus === 1) return;

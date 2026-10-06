@@ -20,6 +20,7 @@
   "yard",
   "column_break_kkhc",
   "operation_type",
+  "material_movement",
   "sales_invoice",
   "status",
   "invoicing_status",
@@ -770,6 +771,13 @@
    "fieldtype": "Check",
    "hidden": 1,
    "label": "Is Internal Supplier"
+  },
+  {
+   "fieldname": "material_movement",
+   "fieldtype": "Select",
+   "label": "Material Movement",
+   "options": "\nMaterial-In\nMaterial-Out\nDirect",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
@@ -781,7 +789,7 @@
    "link_fieldname": "project_waybill"
   }
  ],
- "modified": "2026-10-04 15:01:32.972954",
+ "modified": "2026-10-06 15:13:34.817050",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",

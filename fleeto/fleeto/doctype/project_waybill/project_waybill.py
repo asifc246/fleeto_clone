@@ -5,6 +5,8 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, flt
+import re
+
 
 from fleeto.api.project_waybill import apply_way_bill_status_timestamps, validate_way_bill_status_transition
 from fleeto.api.project_route import get_project_route_billing_amounts
@@ -46,6 +48,8 @@ class ProjectWaybill(Document):
         apply_way_bill_status_timestamps(self)
         self.sync_containers_to_sales_order()
         self.calculate_weight_and_truck_qty()
+        self.sync_materials_to_sales_order()
+        self.set_material_movement()
 
     def before_update_after_submit(self):
         validate_way_bill_status_transition(self)
@@ -104,6 +108,8 @@ class ProjectWaybill(Document):
 
     def on_trash(self):
         self.update_booking_status_by_route_completion()
+        if self.docstatus != 2:  # If deleting while still Draft (0), also unlink
+            self.unlink_materials_from_sales_order()
 
     def on_cancel(self):
         reason, detail = validate_cancel_reason(self.cancel_reason, self.cancel_reason_detail)
@@ -122,52 +128,11 @@ class ProjectWaybill(Document):
         apply_vehicle_status_for_cancel_reason(self.vehicle, reason)
         self.update_booking_status_by_route_completion()
         self.update_sales_order_route_details()
+        self.unlink_materials_from_sales_order()
 
     def before_cancel(self):
         validate_cancel_reason(self.cancel_reason, self.cancel_reason_detail)
 
-    # def _calculate_and_set_trip_totals(self):
-    #     """Calculates total_trip_km, total_diesel_cost, total_trip_amount, and legs from child tables."""
-    #     if self.transporter:
-    #         self.total_trip_km = 0
-    #         self.total_diesel_cost = 0
-    #         self.total_trip_amount = 0
-    #         self.legs = 0
-    #         if self.meta.has_field("custom_total_trip_km"):
-    #             self.custom_total_trip_km = 0
-    #         if self.meta.has_field("custom_total_diesel_cost"):
-    #             self.custom_total_diesel_cost = 0
-    #         if self.meta.has_field("custom_total_trip_amount"):
-    #             self.custom_total_trip_amount = 0
-    #         if self.meta.has_field("custom_legs"):
-    #             self.custom_legs = 0
-    #         return
-
-    #     routes = self.get("route_details") or []
-    #     branch_routes = (self.get("route_branch_details") or []) if self.allow_branch_deliveries else []
-
-    #     total_km = sum(flt(r.get("km")) for r in routes) + sum(flt(r.get("km")) for r in branch_routes)
-    #     total_diesel = sum(flt(r.get("diesel_amount")) for r in routes) + sum(flt(r.get("diesel_amount")) for r in branch_routes)
-    #     total_trip = sum(flt(r.get("trip_amount")) for r in routes) + sum(flt(r.get("trip_amount")) for r in branch_routes)
-    #     legs_count = len(routes)
-
-    #     self.total_trip_km = cint(total_km)
-    #     self.total_diesel_cost = flt(total_diesel, 2)
-    #     self.total_trip_amount = flt(total_trip, 2)
-    #     self.legs = legs_count
-
-    #     if self.meta.has_field("custom_total_trip_km"):
-    #         self.custom_total_trip_km = cint(total_km)
-    #     if self.meta.has_field("custom_total_diesel_cost"):
-    #         self.custom_total_diesel_cost = flt(total_diesel, 2)
-    #     if self.meta.has_field("custom_total_trip_amount"):
-    #         self.custom_total_trip_amount = flt(total_trip, 2)
-    #     if self.meta.has_field("custom_legs"):
-    #         self.custom_legs = legs_count
-
-    #     if routes:
-    #         self.loading_location = routes[0].get("loading") or ""
-    #         self.delivery_location = routes[-1].get("off_loading") or ""
 
     def _calculate_and_set_trip_totals(self):
         """Calculates total_trip_km, total_diesel_cost, total_trip_amount, and legs from child tables."""
@@ -236,46 +201,7 @@ class ProjectWaybill(Document):
         if default_company:
             self.company = default_company
 
-    # def _sync_scope_from_assignment(self):
-    #     if cint(self.outsource_transport):
-    #         if self.project:
-    #             project_customer, project_company = frappe.db.get_value(
-    #                 "Project", self.project, ["customer", "company"]
-    #             ) or (None, None)
-    #             if project_customer:
-    #                 self.customer = project_customer
-    #             if project_company and not self.company:
-    #                 self.company = project_company
-    #         return
-
-    #     if self.project:
-    #         scope = get_way_bill_scope_from_project(self.project, self.company)
-    #         if not scope:
-    #             frappe.throw(
-    #                 _("No active Fleet Truck Driver Assignment was found for project {0}.").format(
-    #                     self.project
-    #                 ),
-    #                 title=_("No Active Assignment"),
-    #             )
-    #         if scope.get("customer"):
-    #             self.customer = scope["customer"]
-    #         if scope.get("company"):
-    #             self.company = scope["company"]
-    #         return
-
-    #     if self.customer:
-    #         scope = get_way_bill_scope_from_customer(self.customer, self.company)
-    #         if not scope:
-    #             frappe.throw(
-    #                 _("No active Fleet Truck Driver Assignment was found for customer {0}.").format(
-    #                     self.customer
-    #                 ),
-    #                 title=_("No Active Assignment"),
-    #             )
-    #         if scope.get("project"):
-    #             self.project = scope["project"]
-    #         if scope.get("company"):
-    #             self.company = scope["company"]
+    
 
     def _sync_scope_from_assignment(self):
         if cint(self.outsource_transport):
@@ -995,18 +921,212 @@ class ProjectWaybill(Document):
         self.weight = sum(row.qty or 0.0 for row in rows)
         self.truck_qty = len(rows)
 
+    def sync_materials_to_sales_order(self):
+        """
+        Syncs material_in and material_out check statuses from Project Waybill
+        back to Sales Order's material child table (Booking Material Details).
+        Matches rows primarily by unique_name, then by (material + customer_name).
+        """
+        if not self.booking_number:
+            return
 
-import frappe
-from frappe.utils import cint, flt
+        so = frappe.get_doc("Sales Order", self.booking_number)
+        
+        # Replace 'custom_material_details' with the exact fieldname on your Sales Order
+        so_materials = so.get("custom_material_details") or so.get("material_details") or []
+        if not so_materials:
+            return
+
+        updated = False
+
+        for wb_m in self.get("material_details") or []:
+            wb_in = cint(wb_m.get("material_in"))
+            wb_out = cint(wb_m.get("material_out"))
+
+            # Only sync if at least one check is marked
+            if not wb_in and not wb_out:
+                continue
+
+            wb_unique = (wb_m.get("unique_name") or "").strip()
+            wb_material = (wb_m.get("material") or "").strip().upper()
+            wb_customer = (wb_m.get("customer_name") or "").strip().upper()
+
+            target_row = None
+
+            # 1. Match by unique_name if available
+            if wb_unique:
+                for sm in so_materials:
+                    if (sm.get("unique_name") or "").strip() == wb_unique:
+                        target_row = sm
+                        break
+
+            # 2. Fallback: Match by material and customer_name
+            if not target_row and wb_material:
+                for sm in so_materials:
+                    sm_material = (sm.get("material") or "").strip().upper()
+                    sm_customer = (sm.get("customer_name") or "").strip().upper()
+                    if sm_material == wb_material and (not wb_customer or sm_customer == wb_customer):
+                        target_row = sm
+                        break
+
+            # 3. Apply the checked states (preserves existing 1s with OR assignment)
+            if target_row:
+                change = False
+                if wb_in and not cint(target_row.get("material_in")):
+                    target_row.material_in = 1
+                    change = True
+                if wb_out and not cint(target_row.get("material_out")):
+                    target_row.material_out = 1
+                    change = True
+
+                if change:
+                    updated = True
+
+        if updated:
+            if so.docstatus == 1:
+                so.flags.ignore_validate_update_after_submit = True
+                so.save(ignore_permissions=True)
+            else:
+                so.save(ignore_permissions=True)
 
 
-import re
+    def unlink_materials_from_sales_order(self):
+        """
+        Unlinks/resets material_in and material_out on the associated Sales Order
+        child table rows when this waybill is cancelled or deleted.
+        Safely checks if other active Project Waybills still maintain the flag.
+        """
+        if not self.booking_number:
+            return
+
+        so = frappe.get_doc("Sales Order", self.booking_number)
+        so_materials = (
+            so.get("custom_material_details")
+            or so.get("material_details")
+            or so.get("booking_material_details")
+            or []
+        )
+        if not so_materials:
+            return
+
+        # 1. Fetch other active waybills for this booking (excluding this waybill and cancelled docs)
+        sibling_wb_names = frappe.get_all(
+            "Project Waybill",
+            filters={
+                "booking_number": self.booking_number,
+                "name": ["!=", self.name],
+                "docstatus": ["!=", 2],
+            },
+            pluck="name",
+        )
+
+        # 2. Map existing active flags from other sibling waybills
+        other_in_keys = set()
+        other_out_keys = set()
+
+        if sibling_wb_names:
+            sibling_materials = frappe.get_all(
+                "Waybill Material Details",
+                filters={"parent": ["in", sibling_wb_names], "parenttype": "Project Waybill"},
+                fields=["unique_name", "material", "customer_name", "material_in", "material_out"],
+            )
+
+            for sm in sibling_materials:
+                key = (sm.get("unique_name") or "").strip()
+                if not key:
+                    mat = (sm.get("material") or "").strip().upper()
+                    cust = (sm.get("customer_name") or "").strip().upper()
+                    key = f"{mat}::{cust}"
+
+                if cint(sm.get("material_in")):
+                    other_in_keys.add(key)
+                if cint(sm.get("material_out")):
+                    other_out_keys.add(key)
+
+        updated = False
+
+        # 3. For each material in the current waybill, reset Sales Order flags if not backed by siblings
+        for wb_m in self.get("material_details") or []:
+            wb_in = cint(wb_m.get("material_in"))
+            wb_out = cint(wb_m.get("material_out"))
+
+            if not wb_in and not wb_out:
+                continue
+
+            wb_unique = (wb_m.get("unique_name") or "").strip()
+            wb_mat = (wb_m.get("material") or "").strip().upper()
+            wb_cust = (wb_m.get("customer_name") or "").strip().upper()
+            wb_fallback_key = f"{wb_mat}::{wb_cust}"
+
+            # Locate matching row in Sales Order
+            target_row = None
+            if wb_unique:
+                for row in so_materials:
+                    if (row.get("unique_name") or "").strip() == wb_unique:
+                        target_row = row
+                        break
+
+            if not target_row and wb_mat:
+                for row in so_materials:
+                    rmat = (row.get("material") or "").strip().upper()
+                    rcust = (row.get("customer_name") or "").strip().upper()
+                    if rmat == wb_mat and (not wb_cust or rcust == wb_cust):
+                        target_row = row
+                        break
+
+            if not target_row:
+                continue
+
+            # Check if another active waybill still supports this material's flags
+            has_other_in = (wb_unique in other_in_keys) or (wb_fallback_key in other_in_keys)
+            has_other_out = (wb_unique in other_out_keys) or (wb_fallback_key in other_out_keys)
+
+            # Uncheck if the flag was set in this waybill and no other sibling waybill needs it
+            if wb_in and not has_other_in and cint(target_row.get("material_in")) == 1:
+                target_row.material_in = 0
+                updated = True
+
+            if wb_out and not has_other_out and cint(target_row.get("material_out")) == 1:
+                target_row.material_out = 0
+                updated = True
+
+        # 4. Save Sales Order (allowing submitted document update)
+        if updated:
+            if so.docstatus == 1:
+                so.flags.ignore_validate_update_after_submit = True
+                so.save(ignore_permissions=True)
+            else:
+                so.save(ignore_permissions=True)
+
+
+    def set_material_movement(self):
+        """
+        Determines and sets the parent field material_movement based on child table flags.
+        """
+        if not self.get("material_details"):
+            return
+
+        has_in = any(cint(m.get("material_in")) == 1 for m in self.material_details)
+        has_out = any(cint(m.get("material_out")) == 1 for m in self.material_details)
+        # has_direct = any(cint(m.get("material_out")) == 1 for m in self.material_details) and any(cint(m.get("material_in")) == 1 for m in self.material_details)
+        if has_in and has_out:
+            self.material_movement = "Direct"
+        elif has_in and not has_out:
+            self.material_movement = "Material-In"
+        elif has_out and not has_in:
+            self.material_movement = "Material-Out"
+        
+        elif not has_in and not has_out:
+            self.material_movement = ""
+
+
 
 def normalize_str(val):
     if not val:
         return ""
     # Replace non-breaking spaces (\u00a0) and multiple whitespace with single space
     return re.sub(r"\s+", " ", str(val)).strip().upper()
+
 
 @frappe.whitelist()
 def get_pending_so_details(sales_order, current_waybill=None):
@@ -1015,6 +1135,7 @@ def get_pending_so_details(sales_order, current_waybill=None):
 
     so = frappe.get_doc("Sales Order", sales_order)
 
+    # 1. Fetch other waybills excluding the current waybill and cancelled docs
     filters = {
         "booking_number": sales_order,
         "docstatus": ["!=", 2],
@@ -1026,9 +1147,36 @@ def get_pending_so_details(sales_order, current_waybill=None):
 
     completed_combos = set()
     used_container_numbers = set()
-    route_material_dispatched = {}
+    material_flow_status = {}
+
+    previous_movement_info = {
+        "vehicle": "",
+        "driver": "",
+        "driver_name": "",
+        "transporter": "",
+        "waybill": "",
+        "movement": "",
+    }
 
     if existing_pwbs:
+        # Check last active waybill with an assigned vehicle
+        last_wb = frappe.db.get_value(
+            "Project Waybill",
+            {"name": ["in", existing_pwbs], "vehicle": ["!=", ""]},
+            ["name", "vehicle", "driver", "driver_name", "transporter", "material_movement"],
+            as_dict=True,
+            order_by="creation desc",
+        )
+        if last_wb:
+            previous_movement_info = {
+                "vehicle": last_wb.vehicle or "",
+                "driver": last_wb.driver or "",
+                "driver_name": last_wb.driver_name or "",
+                "transporter": last_wb.transporter or "",
+                "waybill": last_wb.name,
+                "movement": last_wb.material_movement or "Previous Movement",
+            }
+
         routes = frappe.get_all(
             "Route Details",
             filters={"parent": ["in", existing_pwbs], "parenttype": "Project Waybill"},
@@ -1042,7 +1190,14 @@ def get_pending_so_details(sales_order, current_waybill=None):
         materials = frappe.get_all(
             "Waybill Material Details",
             filters={"parent": ["in", existing_pwbs], "parenttype": "Project Waybill"},
-            fields=["parent", "unique_name", "material", "customer_name", "qty", "pallet_qty"],
+            fields=[
+                "parent",
+                "unique_name",
+                "material",
+                "customer_name",
+                "material_in",
+                "material_out",
+            ],
         )
 
         pwb_containers = {}
@@ -1052,7 +1207,6 @@ def get_pending_so_details(sales_order, current_waybill=None):
                 used_container_numbers.add(c_no)
                 pwb_containers.setdefault(c.parent, set()).add(c_no)
 
-        pwb_materials = {}
         for m in materials:
             u_name = (m.get("unique_name") or "").strip()
             if not u_name:
@@ -1060,11 +1214,15 @@ def get_pending_so_details(sales_order, current_waybill=None):
                 cust = normalize_str(m.get("customer_name"))
                 u_name = f"{mat}::{cust}"
 
-            pwb_materials.setdefault(m.parent, []).append({
-                "key": u_name,
-                "qty": flt(m.get("qty")),
-                "pallet_qty": flt(m.get("pallet_qty")),
-            })
+            m_in = cint(m.get("material_in"))
+            m_out = cint(m.get("material_out"))
+
+            if u_name not in material_flow_status:
+                material_flow_status[u_name] = {"in": 0, "out": 0}
+            if m_in:
+                material_flow_status[u_name]["in"] = 1
+            if m_out:
+                material_flow_status[u_name]["out"] = 1
 
         for r in routes:
             r_key = (
@@ -1080,15 +1238,7 @@ def get_pending_so_details(sales_order, current_waybill=None):
             else:
                 completed_combos.add((r_key, None))
 
-            m_list = pwb_materials.get(r.parent, [])
-            for m_item in m_list:
-                combo_key = (r_key, m_item["key"])
-                if combo_key not in route_material_dispatched:
-                    route_material_dispatched[combo_key] = {"qty": 0.0, "pallet_qty": 0.0}
-                route_material_dispatched[combo_key]["qty"] += m_item["qty"]
-                route_material_dispatched[combo_key]["pallet_qty"] += m_item["pallet_qty"]
-
-    # 1. Parse Sales Order Containers
+    # 2. Parse Sales Order Containers
     raw_containers = so.get("custom_containers") or []
     all_so_containers = []
     for c in raw_containers:
@@ -1100,8 +1250,13 @@ def get_pending_so_details(sales_order, current_waybill=None):
             "container_seal": c.get("container_seal"),
         })
 
-    # 2. Parse Sales Order Materials
-    raw_materials = so.get("custom_material_details") or []
+    # 3. Parse Sales Order Materials (Pure In/Out Check Status)
+    raw_materials = (
+        so.get("custom_material_details")
+        or so.get("material_details")
+        or so.get("booking_material_details")
+        or []
+    )
     all_so_materials = []
     for m in raw_materials:
         u_name = (m.get("unique_name") or m.get("name") or "").strip()
@@ -1110,6 +1265,11 @@ def get_pending_so_details(sales_order, current_waybill=None):
             cust = normalize_str(m.get("customer_name"))
             u_name = f"{mat}::{cust}"
 
+        prior_flows = material_flow_status.get(u_name, {"in": 0, "out": 0})
+        already_in = 1 if (cint(m.get("material_in")) or prior_flows["in"]) else 0
+        already_out = 1 if (cint(m.get("material_out")) or prior_flows["out"]) else 0
+        flow_finished = bool(already_in and already_out)
+
         all_so_materials.append({
             "key": u_name,
             "unique_name": u_name,
@@ -1117,9 +1277,12 @@ def get_pending_so_details(sales_order, current_waybill=None):
             "customer_name": m.get("customer_name") or "",
             "qty": flt(m.get("qty")),
             "pallet_qty": flt(m.get("pallet_qty")),
+            "already_in": already_in,
+            "already_out": already_out,
+            "flow_finished": flow_finished,
         })
 
-    # 3. Parse Pending Routes
+    # 4. Parse Pending Routes
     raw_routes = so.get("custom_route_details") or []
     pending_routes = []
 
@@ -1130,7 +1293,6 @@ def get_pending_so_details(sales_order, current_waybill=None):
         r_offload = normalize_str(r.get("off_loading"))
         r_key = (r_master, r_activity, r_load, r_offload)
 
-        # Check Containers
         assigned = [c for c in all_so_containers if c["container_number"]]
         unassigned = [c for c in all_so_containers if not c["container_number"]]
 
@@ -1144,23 +1306,17 @@ def get_pending_so_details(sales_order, current_waybill=None):
             if not all_so_materials:
                 containers_done = (r_key, None) in completed_combos
 
-        # Check Materials
         materials_done = True
         if all_so_materials:
             for m in all_so_materials:
-                dispatched = route_material_dispatched.get(
-                    (r_key, m["key"]), {"qty": 0.0, "pallet_qty": 0.0}
-                )
-                # If any line still has remaining qty or pallets, this route is NOT done
-                if (m["qty"] - dispatched["qty"]) > 0.001 or (m["pallet_qty"] - dispatched["pallet_qty"]) > 0.001:
+                if not m["flow_finished"]:
                     materials_done = False
                     break
 
-        # ONLY treat route as complete if BOTH containers and materials are completed
         if not (containers_done and materials_done):
             pending_routes.append(r.as_dict() if hasattr(r, "as_dict") else dict(r))
 
-    # 4. Build Pending Containers
+    # 5. Build Pending Containers
     pending_containers = []
     if all_so_containers and pending_routes:
         for c in all_so_containers:
@@ -1182,36 +1338,24 @@ def get_pending_so_details(sales_order, current_waybill=None):
                 if has_pending:
                     pending_containers.append(c)
 
-    # 5. Build Pending Materials
+    # 6. Build Pending Materials
     pending_materials = []
     if all_so_materials and pending_routes:
         for m in all_so_materials:
-            max_balance_qty = 0.0
-            max_balance_pallet_qty = 0.0
+            if not m["flow_finished"]:
+                default_in = 1 if not m["already_in"] else 0
+                default_out = 1 if (m["already_in"] and not m["already_out"]) else 0
 
-            for r in pending_routes:
-                r_master = normalize_str(r.get("project_route") or r.get("route_master"))
-                r_activity = normalize_str(r.get("activity"))
-                r_load = normalize_str(r.get("loading"))
-                r_offload = normalize_str(r.get("off_loading"))
-                r_key = (r_master, r_activity, r_load, r_offload)
-
-                disp = route_material_dispatched.get((r_key, m["key"]), {"qty": 0.0, "pallet_qty": 0.0})
-                rem_qty = max(0.0, m["qty"] - disp["qty"])
-                rem_pallet = max(0.0, m["pallet_qty"] - disp["pallet_qty"])
-
-                if rem_qty > max_balance_qty:
-                    max_balance_qty = rem_qty
-                if rem_pallet > max_balance_pallet_qty:
-                    max_balance_pallet_qty = rem_pallet
-
-            if max_balance_qty > 0.001 or max_balance_pallet_qty > 0.001:
                 pending_materials.append({
                     "unique_name": m["unique_name"],
                     "material": m["material"],
                     "customer_name": m["customer_name"],
-                    "qty": max_balance_qty,
-                    "pallet_qty": max_balance_pallet_qty,
+                    "qty": m["qty"],
+                    "pallet_qty": m["pallet_qty"],
+                    "already_in": m["already_in"],
+                    "already_out": m["already_out"],
+                    "material_in": default_in,
+                    "material_out": default_out,
                 })
 
     return {
@@ -1246,7 +1390,9 @@ def get_pending_so_details(sales_order, current_waybill=None):
         "pending_routes": pending_routes,
         "pending_containers": pending_containers,
         "pending_materials": pending_materials,
+        "previous_movement_info": previous_movement_info,
     }
+
 
 @frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs

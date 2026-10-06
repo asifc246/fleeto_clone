@@ -10,7 +10,9 @@
   "customer_name",
   "qty",
   "pallet_qty",
-  "unique_name"
+  "unique_name",
+  "material_in",
+  "material_out"
  ],
  "fields": [
   {
@@ -43,13 +45,27 @@
    "fieldtype": "Data",
    "label": "Unique Name",
    "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "material_in",
+   "fieldtype": "Check",
+   "label": "Material In",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "material_out",
+   "fieldtype": "Check",
+   "label": "Material Out",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-09-14 16:19:14.342089",
+ "modified": "2026-10-06 15:14:24.910260",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Waybill Material Details",

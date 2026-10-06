@@ -49,11 +49,11 @@
    "fieldname": "activity",
    "fieldtype": "Select",
    "label": "Activity",
-   "options": "\nEmpty Collection\nEmpty Delivery\nFull Receive\nFull Collection\nFull Delivery\nPort Shuttling"
+   "options": "\nEmpty Collection\nEmpty Delivery\nFull Receive\nFull Collection\nFull Delivery\nPort Shuttling\nPull Out\nDamage Collection\nDamage Delivery\nDamage Return\nDamage Repair\nLive Loading\nInbound\nOutbound\nDirect"
   }
  ],
  "links": [],
- "modified": "2026-08-25 09:08:52.546614",
+ "modified": "2026-10-03 09:25:29.914683",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Transport Route",
