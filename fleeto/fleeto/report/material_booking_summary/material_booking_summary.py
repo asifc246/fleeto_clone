@@ -70,7 +70,7 @@ def get_columns():
     ]
 
 def get_data(filters):
-    conditions = []
+    conditions = ["so.docstatus = 1"]
     values = {}
 
     if filters.get("project"):
