@@ -1,3 +1,32 @@
+/* =====================================================================
+ * Material Booking Summary - Report JS
+ * Includes:
+ *  - Master flags cache with custom_require_material_in_before_out
+ *  - Material In required before Material Out validation in modal
+ *  - In-memory TTL caches for fleet & Sales Order metadata
+ *  - Debounced + de-duplicated fleet change handlers
+ *  - Parallel fetching for waybills, pending data, and master flags
+ * ===================================================================== */
+
+const MBS_CACHE_TTL = 60 * 1000; // 60 seconds for fleet lookups
+const MBS_SO_TTL = 30 * 1000;    // 30 seconds for Sales Order metadata
+
+const _mbs_flags_cache = new Map();   // key -> Promise<flags>
+const _mbs_fleet_cache = new Map();   // key -> { ts, value }
+const _mbs_so_cache = new Map();      // so name -> { ts, value }
+
+function mbs_cache_get(map, key, ttl) {
+    const hit = map.get(key);
+    if (hit && Date.now() - hit.ts < ttl) return hit.value;
+    if (hit) map.delete(key);
+    return null;
+}
+
+function mbs_cache_set(map, key, value) {
+    map.set(key, { ts: Date.now(), value: value });
+    return value;
+}
+
 frappe.query_reports["Material Booking Summary"] = {
     filters: [
         {
@@ -113,6 +142,9 @@ frappe.query_reports["Material Booking Summary"] = {
             `);
         }
 
+        _mbs_fleet_cache.clear();
+        _mbs_so_cache.clear();
+
         // 1. Grid Row Click: Switches Dashboard to clicked Sales Order
         $(document).off("click.select_dashboard_row").on("click.select_dashboard_row", ".dt-row", function(e) {
             if ($(e.target).closest(".dispatch-booking-btn, .btn-view-dashboard-row, a").length) return;
@@ -138,7 +170,7 @@ frappe.query_reports["Material Booking Summary"] = {
             }
         });
 
-        // 2. View Button Click (Placed directly before Sales Order in table)
+        // 2. View Button Click
         $(document).off("click.view_dashboard_row").on("click.view_dashboard_row", ".btn-view-dashboard-row", function(e) {
             e.preventDefault();
             e.stopPropagation();
@@ -480,6 +512,22 @@ function render_global_summary_dashboard(report) {
 }
 
 /**
+ * Cached Sales Order fetch (avoids a get_doc on every datatable re-render)
+ */
+async function get_cached_sales_order(sales_order_id) {
+    const cached = mbs_cache_get(_mbs_so_cache, sales_order_id, MBS_SO_TTL);
+    if (cached) return cached;
+
+    try {
+        const full_so = await frappe.db.get_doc("Sales Order", sales_order_id);
+        return mbs_cache_set(_mbs_so_cache, sales_order_id, full_so || {});
+    } catch (e) {
+        console.warn("Could not retrieve sales order metadata:", e);
+        return {};
+    }
+}
+
+/**
  * SINGLE ORDER VIEW: Builds dashboard telemetry when a specific Sales Order is selected
  */
 async function load_and_render_booking_dashboard(sales_order_id, report) {
@@ -567,13 +615,9 @@ async function load_and_render_booking_dashboard(sales_order_id, report) {
         });
     });
 
-    let so_meta = {};
-    try {
-        const full_so = await frappe.db.get_doc("Sales Order", sales_order_id);
-        so_meta = full_so || {};
-    } catch(e) {
-        console.warn("Could not retrieve sales order metadata:", e);
-    }
+    const so_meta = await get_cached_sales_order(sales_order_id);
+
+    if (report._active_dashboard_so && report._active_dashboard_so !== sales_order_id) return;
 
     const final_weight = flt(so_meta.custom_weight || total_qty);
     const final_pallets = flt(so_meta.custom_pallet_qty || total_pallets);
@@ -934,20 +978,25 @@ function render_dashboard_panel(payload, report) {
 }
 
 /**
- * Dynamic Modal matching project_waybill.js logic, outsource transport, and fleet queries
+ * Fetch completed In/Out stages for a booking in parallel.
  */
-async function open_dynamic_waybill_modal(sales_order_id, target_movement, target_unique_name, fleet_context, report) {
-    frappe.dom.freeze(__("Verifying booking & loading pending details..."));
-
-    let completed_stages = new Map();
+async function fetch_completed_stages(sales_order_id) {
+    const completed_stages = new Map();
     try {
         const existing_wb_list = await frappe.db.get_list("Project Waybill", {
             filters: { booking_number: sales_order_id, docstatus: ["!=", 2] },
-            fields: ["name"]
+            fields: ["name"],
+            limit: 0
         });
 
-        for (let wb of existing_wb_list) {
-            const wb_doc = await frappe.db.get_doc("Project Waybill", wb.name);
+        const docs = await Promise.all(
+            (existing_wb_list || []).map(wb =>
+                frappe.db.get_doc("Project Waybill", wb.name).catch(() => null)
+            )
+        );
+
+        docs.forEach(wb_doc => {
+            if (!wb_doc) return;
             (wb_doc.material_details || []).forEach(m => {
                 const u_key = (m.unique_name || "").trim() || `${(m.material || "").trim().toUpperCase()}::${(m.customer_name || "").trim().toUpperCase()}`;
                 let stage = completed_stages.get(u_key) || { in: false, out: false };
@@ -955,890 +1004,963 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
                 if (cint(m.material_out) === 1) stage.out = true;
                 completed_stages.set(u_key, stage);
             });
-        }
+        });
     } catch (e) {
         console.warn("Error fetching existing waybills:", e);
     }
+    return completed_stages;
+}
 
-    frappe.call({
-        method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_pending_so_details",
-        args: {
-            sales_order: sales_order_id,
-            current_waybill: "new-project-waybill-1"
-        },
-        callback: async function(r) {
-            frappe.dom.unfreeze();
+/**
+ * Dynamic Modal matching project_waybill.js logic, outsource transport, and fleet queries
+ */
+async function open_dynamic_waybill_modal(sales_order_id, target_movement, target_unique_name, fleet_context, report) {
+    frappe.dom.freeze(__("Verifying booking & loading pending details..."));
 
-            if (!r || !r.message) {
-                frappe.msgprint(__("No pending items found for {0}", [sales_order_id]));
+    const filter_project = (frappe.query_report && frappe.query_report.get_filter_value("project")) || "";
+    if (filter_project) get_master_flags(filter_project, "");
+
+    let completed_stages, data;
+    try {
+        [completed_stages, data] = await Promise.all([
+            fetch_completed_stages(sales_order_id),
+            frappe.xcall("fleeto.fleeto.doctype.project_waybill.project_waybill.get_pending_so_details", {
+                sales_order: sales_order_id,
+                current_waybill: "new-project-waybill-1"
+            })
+        ]);
+    } catch (e) {
+        frappe.dom.unfreeze();
+        console.error(e);
+        return;
+    }
+
+    if (!data) {
+        frappe.dom.unfreeze();
+        frappe.msgprint(__("No pending items found for {0}", [sales_order_id]));
+        return;
+    }
+
+    const res_so = data.so || {};
+    const routes = data.pending_routes || [];
+    const materials = data.pending_materials || [];
+    const containers = data.pending_containers || [];
+
+    const is_inbound = target_movement.toLowerCase().includes("in");
+    const is_outbound = target_movement.toLowerCase().includes("out");
+
+    const so_project = res_so.project || res_so.custom_booking_project || "";
+    const so_customer = res_so.customer || "";
+    const company_val = res_so.company || "";
+
+    const master_flags = await get_master_flags(so_project, so_customer);
+
+    frappe.dom.unfreeze();
+
+    const standard_activities = ["Inbound", "Outbound", "Direct"];
+
+    // 1. Build Route Rows HTML
+    let route_rows_html = routes.map((rt, idx) => {
+        const rt_name = rt.project_route || rt.route_master || rt.route_name || "";
+        let activity_val = is_outbound ? "Outbound" : (rt.activity || "Inbound").trim();
+
+        const all_acts = Array.from(new Set([...standard_activities, activity_val].filter(Boolean)));
+        const activity_options = all_acts.map(act =>
+            `<option value="${act}" ${act.toLowerCase() === activity_val.toLowerCase() ? "selected" : ""}>${act}</option>`
+        ).join("");
+
+        return `
+            <tr class="modal-route-row" data-idx="${idx}">
+                <td style="text-align: center; vertical-align: middle;">
+                    <input type="checkbox" class="route-select-chk" data-idx="${idx}" ${idx === 0 ? "checked" : ""} style="cursor: pointer;">
+                </td>
+                <td style="text-align: center; vertical-align: middle;">${idx + 1}</td>
+                <td style="vertical-align: middle; width: 230px;" class="route-link-cell" data-idx="${idx}" data-initial-value="${frappe.utils.escape_html(rt_name)}"></td>
+                <td style="vertical-align: middle; width: 140px;">
+                    <select class="form-control form-control-xs route-activity-select" data-idx="${idx}" style="height: 28px; font-size: 12px; font-weight: 500;">
+                        <option value="">${__("-- Select --")}</option>
+                        ${activity_options}
+                    </select>
+                </td>
+                <td style="vertical-align: middle;" class="route-path-cell">${frappe.utils.escape_html(rt.loading || "-")} ➔ ${frappe.utils.escape_html(rt.off_loading || "-")}</td>
+                <td style="text-align: right; vertical-align: middle;" class="route-diesel-cell">${format_currency(flt(rt.diesel_amount))}</td>
+                <td style="text-align: right; vertical-align: middle;" class="route-trip-cell">${format_currency(flt(rt.trip_amount))}</td>
+            </tr>
+        `;
+    }).join("") || `<tr><td colspan="7" class="text-center text-muted py-2">${__("No pending routes")}</td></tr>`;
+
+    // 2. Build Material Rows HTML (With data-in-done and In-pending hint)
+    let material_rows_html = materials.map((m, idx) => {
+        const unique_id = (m.unique_name || "").trim();
+        const u_key = unique_id || `${(m.material || "").trim().toUpperCase()}::${(m.customer_name || "").trim().toUpperCase()}`;
+        const stage = completed_stages.get(u_key) || { in: false, out: false };
+
+        const is_done_in = stage.in;
+        const is_done_out = stage.out;
+
+        const is_target_item = target_unique_name ? (unique_id === target_unique_name) : (idx === 0);
+
+        let in_checkbox = is_done_in
+            ? `<input type="checkbox" disabled checked style="cursor: not-allowed;"><br><span class="badge badge-success" style="font-size: 8px;">Done</span>`
+            : `<input type="checkbox" class="material-in-chk" data-idx="${idx}" ${is_target_item && is_inbound ? "checked" : ""} style="cursor: pointer;">`;
+
+        const out_blocked_hint = (master_flags.require_in_before_out && !is_done_in && !is_done_out)
+            ? `<br><span class="badge badge-warning" style="font-size: 8px;" title="${__("Material In must be completed first")}">${__("In pending")}</span>`
+            : "";
+
+        const can_initial_check_out = is_target_item && is_outbound && (!master_flags.require_in_before_out || is_done_in);
+
+        let out_checkbox = is_done_out
+            ? `<input type="checkbox" disabled checked style="cursor: not-allowed;"><br><span class="badge badge-success" style="font-size: 8px;">Done</span>`
+            : `<input type="checkbox" class="material-out-chk" data-idx="${idx}" ${can_initial_check_out ? "checked" : ""} style="cursor: pointer;">${out_blocked_hint}`;
+
+        return `
+            <tr class="modal-material-row" data-idx="${idx}" data-in-done="${is_done_in ? 1 : 0}">
+                <td style="text-align: center; vertical-align: middle;">
+                    <input type="checkbox" class="material-select-chk" data-idx="${idx}" ${is_target_item ? "checked" : ""} style="cursor: pointer;">
+                </td>
+                <td style="text-align: center; vertical-align: middle;">${idx + 1}</td>
+                <td style="vertical-align: middle;">
+                    <strong>${frappe.utils.escape_html(m.material || "-")}</strong>
+                    ${unique_id ? `<br><small class="text-muted">(${frappe.utils.escape_html(unique_id)})</small>` : ""}
+                </td>
+                <td style="vertical-align: middle;">${frappe.utils.escape_html(m.customer_name || "-")}</td>
+                <td style="text-align: center; vertical-align: middle;" class="in-cell">${in_checkbox}</td>
+                <td style="text-align: center; vertical-align: middle;" class="out-cell">${out_checkbox}</td>
+                <td style="text-align: right; vertical-align: middle;">${flt(m.qty)}</td>
+                <td style="text-align: right; vertical-align: middle;">${flt(m.pallet_qty)}</td>
+            </tr>
+        `;
+    }).join("") || `<tr><td colspan="8" class="text-center text-muted py-2">${__("No materials available")}</td></tr>`;
+
+    let fleet_checkbox_html = "";
+    const has_prev_fleet = fleet_context.in_driver || fleet_context.in_vehicle;
+    if (has_prev_fleet) {
+        fleet_checkbox_html = `
+            <div class="custom-control custom-checkbox mb-2" style="font-size: 12px;">
+                <input type="checkbox" class="custom-control-input" id="chk_assign_common_fleet" checked>
+                <label class="custom-control-label font-weight-bold text-primary" for="chk_assign_common_fleet" style="cursor: pointer;">
+                    <i class="fa fa-truck mr-1"></i> ${__("Assign previous fleet from Material-In (Vehicle: {0}, Driver: {1})", [
+                        fleet_context.in_vehicle || "-",
+                        fleet_context.in_driver_name || fleet_context.in_driver || "-"
+                    ])}
+                </label>
+            </div>
+        `;
+    }
+
+    const combined_dialog_html = `
+        <style>
+            .table-visible { overflow: visible !important; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px; }
+            .table-visible .dropdown-menu { z-index: 1060 !important; }
+            .fleet-input-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; }
+            .fleet-busy { opacity: 0.6; pointer-events: none; }
+        </style>
+
+        <div class="alert alert-info py-2 px-3 mb-2 d-flex justify-content-between align-items-center" style="font-size: 12px;">
+            <div><strong>Booking:</strong> ${frappe.utils.escape_html(sales_order_id)}</div>
+            <div><strong>Customer:</strong> ${frappe.utils.escape_html(so_customer || "-")}</div>
+        </div>
+
+        ${fleet_checkbox_html}
+
+        <div class="fleet-input-card">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <strong style="font-size: 12.5px; color: #334155;">
+                    <i class="fa fa-id-card text-primary mr-1"></i> ${__("Fleet & Transporter Details")}
+                </strong>
+                <div class="custom-control custom-checkbox">
+                    <input type="checkbox" class="custom-control-input" id="chk_outsource_transport">
+                    <label class="custom-control-label font-weight-bold text-dark" for="chk_outsource_transport" style="cursor: pointer; font-size: 11.5px;">
+                        ${__("Outsource Transport")}
+                    </label>
+                </div>
+            </div>
+            <div class="row">
+                <div class="col-md-3">
+                    <label style="font-size: 11px; font-weight: 600; margin-bottom: 2px;">${__("Vehicle")}</label>
+                    <div id="fleet_vehicle_ctrl_wrapper"></div>
+                </div>
+                <div class="col-md-3">
+                    <label style="font-size: 11px; font-weight: 600; margin-bottom: 2px;">${__("Driver ID")}</label>
+                    <div id="fleet_driver_ctrl_wrapper"></div>
+                </div>
+                <div class="col-md-3">
+                    <label style="font-size: 11px; font-weight: 600; margin-bottom: 2px;">${__("Driver Name")}</label>
+                    <input type="text" id="modal_driver_name_display" class="form-control" readonly placeholder="${__("Driver Name")}" style="height: 28px; font-size: 12px; margin-top: 20px; background: #fff;">
+                </div>
+                <div class="col-md-3">
+                    <label style="font-size: 11px; font-weight: 600; margin-bottom: 2px;">${__("Transporter")}</label>
+                    <div id="fleet_transporter_ctrl_wrapper"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="mb-3">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+                <strong style="font-size: 13px;">${__("Routes")} (${routes.length})</strong>
+                <span class="text-muted small">${__("Check the route legs to include in this Waybill")}</span>
+            </div>
+            <div class="table-visible">
+                <table class="table table-bordered table-sm table-hover mb-0" style="font-size: 12px;">
+                    <thead style="background: var(--table-header-bg, #f8f9fa);">
+                        <tr>
+                            <th style="width: 35px; text-align: center;"><input type="checkbox" id="modal_select_all_routes"></th>
+                            <th style="width: 35px; text-align: center;">#</th>
+                            <th style="width: 230px;">${__("Project Route")}</th>
+                            <th style="width: 140px;">${__("Activity")}</th>
+                            <th>${__("Path (From ➔ To)")}</th>
+                            <th style="width: 95px; text-align: right;">${__("Diesel Amt")}</th>
+                            <th style="width: 95px; text-align: right;">${__("Trip Amt")}</th>
+                        </tr>
+                    </thead>
+                    <tbody>${route_rows_html}</tbody>
+                </table>
+            </div>
+        </div>
+
+        <div>
+            <div class="d-flex justify-content-between align-items-center mb-1">
+                <strong style="font-size: 13px;">${__("Materials")} (${materials.length})</strong>
+                <span class="text-muted small">${__("Check the material row to include in this Waybill")}</span>
+            </div>
+            <div style="max-height: 200px; overflow-y: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px;">
+                <table class="table table-bordered table-sm table-hover mb-0" style="font-size: 12px;">
+                    <thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
+                        <tr>
+                            <th style="width: 35px; text-align: center;"><input type="checkbox" id="modal_select_all_materials"></th>
+                            <th style="width: 35px; text-align: center;">#</th>
+                            <th>${__("Material")}</th>
+                            <th>${__("Customer Name")}</th>
+                            <th style="width: 65px; text-align: center;">${__("In")}</th>
+                            <th style="width: 65px; text-align: center;">${__("Out")}</th>
+                            <th style="width: 80px; text-align: right;">${__("Qty")}</th>
+                            <th style="width: 80px; text-align: right;">${__("Pallets")}</th>
+                        </tr>
+                    </thead>
+                    <tbody>${material_rows_html}</tbody>
+                </table>
+            </div>
+        </div>
+    `;
+
+    const d = new frappe.ui.Dialog({
+        title: __("Create Waybill - {0}", [sales_order_id]),
+        size: "large",
+        fields: [{ fieldtype: "HTML", fieldname: "selection_area", options: combined_dialog_html }],
+        primary_action_label: __("Create Waybill Now"),
+        primary_action: function() {
+            let selected_route_indices = [];
+            d.$wrapper.find(".route-select-chk:checked").each(function() {
+                selected_route_indices.push(parseInt($(this).data("idx")));
+            });
+
+            let selected_mat_indices = [];
+            d.$wrapper.find(".material-select-chk:checked").each(function() {
+                selected_mat_indices.push(parseInt($(this).data("idx")));
+            });
+
+            if (!selected_route_indices.length) {
+                frappe.msgprint(__("Please select at least one route."));
+                return;
+            }
+            if (materials.length && !selected_mat_indices.length) {
+                frappe.msgprint(__("Please select at least one material."));
                 return;
             }
 
-            const data = r.message;
-            const res_so = data.so || {};
-            const routes = data.pending_routes || [];
-            const materials = data.pending_materials || [];
-            const containers = data.pending_containers || [];
+            let selected_activity = "";
+            d.$wrapper.find(".modal-route-row").each(function() {
+                let idx = parseInt($(this).find(".route-select-chk").data("idx"));
+                if (selected_route_indices.includes(idx)) {
+                    selected_activity = ($(this).find(".route-activity-select").val() || "").trim().toLowerCase();
+                }
+            });
 
-            const is_inbound = target_movement.toLowerCase().includes("in");
-            const is_outbound = target_movement.toLowerCase().includes("out");
+            let validation_error = null;
+            d.$wrapper.find(".modal-material-row").each(function() {
+                let idx = parseInt($(this).find(".material-select-chk").data("idx"));
+                if (selected_mat_indices.includes(idx)) {
+                    let is_in = $(this).find(".material-in-chk").is(":checked") && !$(this).find(".material-in-chk").is(":disabled");
+                    let is_out = $(this).find(".material-out-chk").is(":checked") && !$(this).find(".material-out-chk").is(":disabled");
 
-            // Match Project Waybill's prioritized project/customer resolution
-            const so_project = res_so.project || res_so.custom_booking_project || "";
-            const so_customer = res_so.customer || "";
-            const company_val = res_so.company || "";
+                    // Material In before Material Out check
+                    if (master_flags.require_in_before_out && is_out && !is_in) {
+                        const in_done_before = parseInt($(this).attr("data-in-done")) === 1;
+                        if (!in_done_before) {
+                            const mat_label = $(this).find("strong").first().text();
+                            validation_error = __("Material Out is not allowed for <b>{0}</b> because Material In is not completed yet.", [mat_label]);
+                            return false;
+                        }
+                    }
 
-            const master_flags = await get_master_flags(so_project, so_customer);
+                    if (selected_activity === "inbound") {
+                        if (!is_in && !is_out) {
+                            validation_error = __("For <b>Inbound</b> activity, <b>Material In</b> must be selected.");
+                            return false;
+                        }
+                        if (is_out) {
+                            validation_error = __("For <b>Inbound</b> activity, <b>Material Out</b> cannot be selected.");
+                            return false;
+                        }
+                    } else if (selected_activity === "outbound") {
+                        if (!is_out && !is_in) {
+                            validation_error = __("For <b>Outbound</b> activity, <b>Material Out</b> must be selected.");
+                            return false;
+                        }
+                        if (is_in) {
+                            validation_error = __("For <b>Outbound</b> activity, <b>Material In</b> cannot be selected.");
+                            return false;
+                        }
+                    } else if (selected_activity === "direct") {
+                        if (!is_in || !is_out) {
+                            validation_error = __("For <b>Direct</b> activity, both <b>Material In</b> and <b>Material Out</b> must be selected.");
+                            return false;
+                        }
+                    }
+                }
+            });
 
-            const standard_activities = [
-                "Inbound", "Outbound", "Direct"
-            ];
-
-            // 1. Build Route Rows HTML
-            let route_rows_html = routes.map((rt, idx) => {
-                const rt_name = rt.project_route || rt.route_master || rt.route_name || "";
-                let activity_val = is_outbound ? "Outbound" : (rt.activity || "Inbound").trim();
-
-                const all_acts = Array.from(new Set([...standard_activities, activity_val].filter(Boolean)));
-                const activity_options = all_acts.map(act =>
-                    `<option value="${act}" ${act.toLowerCase() === activity_val.toLowerCase() ? "selected" : ""}>${act}</option>`
-                ).join("");
-
-                return `
-                    <tr class="modal-route-row" data-idx="${idx}">
-                        <td style="text-align: center; vertical-align: middle;">
-                            <input type="checkbox" class="route-select-chk" data-idx="${idx}" ${idx === 0 ? "checked" : ""} style="cursor: pointer;">
-                        </td>
-                        <td style="text-align: center; vertical-align: middle;">${idx + 1}</td>
-                        <td style="vertical-align: middle; width: 230px;" class="route-link-cell" data-idx="${idx}" data-initial-value="${frappe.utils.escape_html(rt_name)}"></td>
-                        <td style="vertical-align: middle; width: 140px;">
-                            <select class="form-control form-control-xs route-activity-select" data-idx="${idx}" style="height: 28px; font-size: 12px; font-weight: 500;">
-                                <option value="">${__("-- Select --")}</option>
-                                ${activity_options}
-                            </select>
-                        </td>
-                        <td style="vertical-align: middle;" class="route-path-cell">${frappe.utils.escape_html(rt.loading || "-")} ➔ ${frappe.utils.escape_html(rt.off_loading || "-")}</td>
-                        <td style="text-align: right; vertical-align: middle;" class="route-diesel-cell">${format_currency(flt(rt.diesel_amount))}</td>
-                        <td style="text-align: right; vertical-align: middle;" class="route-trip-cell">${format_currency(flt(rt.trip_amount))}</td>
-                    </tr>
-                `;
-            }).join("") || `<tr><td colspan="7" class="text-center text-muted py-2">${__("No pending routes")}</td></tr>`;
-
-            // 2. Build Material Rows HTML
-            let material_rows_html = materials.map((m, idx) => {
-                const unique_id = (m.unique_name || "").trim();
-                const u_key = unique_id || `${(m.material || "").trim().toUpperCase()}::${(m.customer_name || "").trim().toUpperCase()}`;
-                const stage = completed_stages.get(u_key) || { in: false, out: false };
-
-                const is_done_in = stage.in;
-                const is_done_out = stage.out;
-                
-                const is_target_item = target_unique_name ? (unique_id === target_unique_name) : (idx === 0);
-
-                let in_checkbox = is_done_in
-                    ? `<input type="checkbox" disabled checked style="cursor: not-allowed;"><br><span class="badge badge-success" style="font-size: 8px;">Done</span>`
-                    : `<input type="checkbox" class="material-in-chk" data-idx="${idx}" ${is_target_item && is_inbound ? "checked" : ""} style="cursor: pointer;">`;
-
-                let out_checkbox = is_done_out
-                    ? `<input type="checkbox" disabled checked style="cursor: not-allowed;"><br><span class="badge badge-success" style="font-size: 8px;">Done</span>`
-                    : `<input type="checkbox" class="material-out-chk" data-idx="${idx}" ${is_target_item && is_outbound ? "checked" : ""} style="cursor: pointer;">`;
-
-                return `
-                    <tr class="modal-material-row" data-idx="${idx}">
-                        <td style="text-align: center; vertical-align: middle;">
-                            <input type="checkbox" class="material-select-chk" data-idx="${idx}" ${is_target_item ? "checked" : ""} style="cursor: pointer;">
-                        </td>
-                        <td style="text-align: center; vertical-align: middle;">${idx + 1}</td>
-                        <td style="vertical-align: middle;">
-                            <strong>${frappe.utils.escape_html(m.material || "-")}</strong>
-                            ${unique_id ? `<br><small class="text-muted">(${frappe.utils.escape_html(unique_id)})</small>` : ""}
-                        </td>
-                        <td style="vertical-align: middle;">${frappe.utils.escape_html(m.customer_name || "-")}</td>
-                        <td style="text-align: center; vertical-align: middle;" class="in-cell">${in_checkbox}</td>
-                        <td style="text-align: center; vertical-align: middle;" class="out-cell">${out_checkbox}</td>
-                        <td style="text-align: right; vertical-align: middle;">${flt(m.qty)}</td>
-                        <td style="text-align: right; vertical-align: middle;">${flt(m.pallet_qty)}</td>
-                    </tr>
-                `;
-            }).join("") || `<tr><td colspan="8" class="text-center text-muted py-2">${__("No materials available")}</td></tr>`;
-
-            let fleet_checkbox_html = "";
-            const has_prev_fleet = fleet_context.in_driver || fleet_context.in_vehicle;
-            if (has_prev_fleet) {
-                fleet_checkbox_html = `
-                    <div class="custom-control custom-checkbox mb-2" style="font-size: 12px;">
-                        <input type="checkbox" class="custom-control-input" id="chk_assign_common_fleet" checked>
-                        <label class="custom-control-label font-weight-bold text-primary" for="chk_assign_common_fleet" style="cursor: pointer;">
-                            <i class="fa fa-truck mr-1"></i> ${__("Assign previous fleet from Material-In (Vehicle: {0}, Driver: {1})", [
-                                fleet_context.in_vehicle || "-",
-                                fleet_context.in_driver_name || fleet_context.in_driver || "-"
-                            ])}
-                        </label>
-                    </div>
-                `;
+            if (validation_error) {
+                frappe.msgprint({ title: __("Validation Error"), indicator: "red", message: validation_error });
+                return;
             }
 
-            const combined_dialog_html = `
-                <style>
-                    .table-visible { overflow: visible !important; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px; }
-                    .table-visible .dropdown-menu { z-index: 1060 !important; }
-                    .fleet-input-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; }
-                </style>
+            const final_vehicle = (d._vehicle_ctrl?.get_value() || "").trim();
+            const final_driver = (d._driver_ctrl?.get_value() || "").trim();
+            const final_driver_name = d.$wrapper.find("#modal_driver_name_display").val() || "";
+            const final_transporter = (d._transporter_ctrl?.get_value() || "").trim();
+            const is_outsource = d.$wrapper.find("#chk_outsource_transport").is(":checked") ? 1 : 0;
 
-                <div class="alert alert-info py-2 px-3 mb-2 d-flex justify-content-between align-items-center" style="font-size: 12px;">
-                    <div><strong>Booking:</strong> ${frappe.utils.escape_html(sales_order_id)}</div>
-                    <div><strong>Customer:</strong> ${frappe.utils.escape_html(so_customer || "-")}</div>
-                </div>
-
-                ${fleet_checkbox_html}
-
-                <div class="fleet-input-card">
-                    <div class="d-flex justify-content-between align-items-center mb-2">
-                        <strong style="font-size: 12.5px; color: #334155;">
-                            <i class="fa fa-id-card text-primary mr-1"></i> ${__("Fleet & Transporter Details")}
-                        </strong>
-                        <div class="custom-control custom-checkbox">
-                            <input type="checkbox" class="custom-control-input" id="chk_outsource_transport">
-                            <label class="custom-control-label font-weight-bold text-dark" for="chk_outsource_transport" style="cursor: pointer; font-size: 11.5px;">
-                                ${__("Outsource Transport")}
-                            </label>
-                        </div>
-                    </div>
-                    <div class="row">
-                        <div class="col-md-3">
-                            <label style="font-size: 11px; font-weight: 600; margin-bottom: 2px;">${__("Vehicle")}</label>
-                            <div id="fleet_vehicle_ctrl_wrapper"></div>
-                        </div>
-                        <div class="col-md-3">
-                            <label style="font-size: 11px; font-weight: 600; margin-bottom: 2px;">${__("Driver ID")}</label>
-                            <div id="fleet_driver_ctrl_wrapper"></div>
-                        </div>
-                        <div class="col-md-3">
-                            <label style="font-size: 11px; font-weight: 600; margin-bottom: 2px;">${__("Driver Name")}</label>
-                            <input type="text" id="modal_driver_name_display" class="form-control" readonly placeholder="${__("Driver Name")}" style="height: 28px; font-size: 12px; margin-top: 20px; background: #fff;">
-                        </div>
-                        <div class="col-md-3">
-                            <label style="font-size: 11px; font-weight: 600; margin-bottom: 2px;">${__("Transporter")}</label>
-                            <div id="fleet_transporter_ctrl_wrapper"></div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="mb-3">
-                    <div class="d-flex justify-content-between align-items-center mb-1">
-                        <strong style="font-size: 13px;">${__("Routes")} (${routes.length})</strong>
-                        <span class="text-muted small">${__("Check the route legs to include in this Waybill")}</span>
-                    </div>
-                    <div class="table-visible">
-                        <table class="table table-bordered table-sm table-hover mb-0" style="font-size: 12px;">
-                            <thead style="background: var(--table-header-bg, #f8f9fa);">
-                                <tr>
-                                    <th style="width: 35px; text-align: center;"><input type="checkbox" id="modal_select_all_routes"></th>
-                                    <th style="width: 35px; text-align: center;">#</th>
-                                    <th style="width: 230px;">${__("Project Route")}</th>
-                                    <th style="width: 140px;">${__("Activity")}</th>
-                                    <th>${__("Path (From ➔ To)")}</th>
-                                    <th style="width: 95px; text-align: right;">${__("Diesel Amt")}</th>
-                                    <th style="width: 95px; text-align: right;">${__("Trip Amt")}</th>
-                                </tr>
-                            </thead>
-                            <tbody>${route_rows_html}</tbody>
-                        </table>
-                    </div>
-                </div>
-
-                <div>
-                    <div class="d-flex justify-content-between align-items-center mb-1">
-                        <strong style="font-size: 13px;">${__("Materials")} (${materials.length})</strong>
-                        <span class="text-muted small">${__("Check the material row to include in this Waybill")}</span>
-                    </div>
-                    <div style="max-height: 200px; overflow-y: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px;">
-                        <table class="table table-bordered table-sm table-hover mb-0" style="font-size: 12px;">
-                            <thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
-                                <tr>
-                                    <th style="width: 35px; text-align: center;"><input type="checkbox" id="modal_select_all_materials"></th>
-                                    <th style="width: 35px; text-align: center;">#</th>
-                                    <th>${__("Material")}</th>
-                                    <th>${__("Customer Name")}</th>
-                                    <th style="width: 65px; text-align: center;">${__("In")}</th>
-                                    <th style="width: 65px; text-align: center;">${__("Out")}</th>
-                                    <th style="width: 80px; text-align: right;">${__("Qty")}</th>
-                                    <th style="width: 80px; text-align: right;">${__("Pallets")}</th>
-                                </tr>
-                            </thead>
-                            <tbody>${material_rows_html}</tbody>
-                        </table>
-                    </div>
-                </div>
-            `;
-
-            const d = new frappe.ui.Dialog({
-                title: __("Create Waybill - {0}", [sales_order_id]),
-                size: "large",
-                fields: [{ fieldtype: "HTML", fieldname: "selection_area", options: combined_dialog_html }],
-                primary_action_label: __("Create Waybill Now"),
-                primary_action: function() {
-                    let selected_route_indices = [];
-                    d.$wrapper.find(".route-select-chk:checked").each(function() {
-                        selected_route_indices.push(parseInt($(this).data("idx")));
-                    });
-
-                    let selected_mat_indices = [];
-                    d.$wrapper.find(".material-select-chk:checked").each(function() {
-                        selected_mat_indices.push(parseInt($(this).data("idx")));
-                    });
-
-                    if (!selected_route_indices.length) {
-                        frappe.msgprint(__("Please select at least one route."));
-                        return;
-                    }
-                    if (materials.length && !selected_mat_indices.length) {
-                        frappe.msgprint(__("Please select at least one material."));
-                        return;
-                    }
-
-                    let selected_activity = "";
-                    d.$wrapper.find(".modal-route-row").each(function() {
-                        let idx = parseInt($(this).find(".route-select-chk").data("idx"));
-                        if (selected_route_indices.includes(idx)) {
-                            selected_activity = ($(this).find(".route-activity-select").val() || "").trim().toLowerCase();
-                        }
-                    });
-
-                    let validation_error = null;
-                    d.$wrapper.find(".modal-material-row").each(function() {
-                        let idx = parseInt($(this).find(".material-select-chk").data("idx"));
-                        if (selected_mat_indices.includes(idx)) {
-                            let is_in = $(this).find(".material-in-chk").is(":checked") && !$(this).find(".material-in-chk").is(":disabled");
-                            let is_out = $(this).find(".material-out-chk").is(":checked") && !$(this).find(".material-out-chk").is(":disabled");
-
-                            if (selected_activity === "inbound") {
-                                if (!is_in && !is_out) {
-                                    validation_error = __("For <b>Inbound</b> activity, <b>Material In</b> must be selected.");
-                                    return false;
-                                }
-                                if (is_out) {
-                                    validation_error = __("For <b>Inbound</b> activity, <b>Material Out</b> cannot be selected.");
-                                    return false;
-                                }
-                            } else if (selected_activity === "outbound") {
-                                if (!is_out && !is_in) {
-                                    validation_error = __("For <b>Outbound</b> activity, <b>Material Out</b> must be selected.");
-                                    return false;
-                                }
-                                if (is_in) {
-                                    validation_error = __("For <b>Outbound</b> activity, <b>Material Out</b> cannot be selected.");
-                                    return false;
-                                }
-                            } else if (selected_activity === "direct") {
-                                if (!is_in || !is_out) {
-                                    validation_error = __("For <b>Direct</b> activity, both <b>Material In</b> and <b>Material Out</b> must be selected.");
-                                    return false;
-                                }
-                            }
-                        }
-                    });
-
-                    if (validation_error) {
-                        frappe.msgprint({ title: __("Validation Error"), indicator: "red", message: validation_error });
-                        return;
-                    }
-
-                    const final_vehicle = (d._vehicle_ctrl?.get_value() || "").trim();
-                    const final_driver = (d._driver_ctrl?.get_value() || "").trim();
-                    const final_driver_name = d.$wrapper.find("#modal_driver_name_display").val() || "";
-                    const final_transporter = (d._transporter_ctrl?.get_value() || "").trim();
-                    const is_outsource = d.$wrapper.find("#chk_outsource_transport").is(":checked") ? 1 : 0;
-
-                    let final_materials = [];
-                    d.$wrapper.find(".modal-material-row").each(function() {
-                        let idx = parseInt($(this).find(".material-select-chk").data("idx"));
-                        if (selected_mat_indices.includes(idx)) {
-                            let m = Object.assign({}, materials[idx]);
-                            m.material_in = $(this).find(".material-in-chk").is(":checked") ? 1 : 0;
-                            m.material_out = $(this).find(".material-out-chk").is(":checked") ? 1 : 0;
-                            final_materials.push(m);
-                        }
-                    });
-
-                    let final_routes = [];
-                    d.$wrapper.find(".modal-route-row").each(function() {
-                        let idx = parseInt($(this).find(".route-select-chk").data("idx"));
-                        if (selected_route_indices.includes(idx)) {
-                            let r = Object.assign({}, routes[idx]);
-                            r.activity = $(this).find(".route-activity-select").val() || r.activity;
-                            final_routes.push(r);
-                        }
-                    });
-
-                    d.hide();
-
-                    create_waybill_in_background(sales_order_id, selected_activity, {
-                        res_so: res_so,
-                        selected_routes: final_routes,
-                        selected_materials: final_materials,
-                        containers: containers,
-                        vehicle: final_vehicle,
-                        driver: final_driver,
-                        driver_name: final_driver_name,
-                        transporter: final_transporter,
-                        outsource_transport: is_outsource
-                    }, report);
+            let final_materials = [];
+            d.$wrapper.find(".modal-material-row").each(function() {
+                let idx = parseInt($(this).find(".material-select-chk").data("idx"));
+                if (selected_mat_indices.includes(idx)) {
+                    let m = Object.assign({}, materials[idx]);
+                    m.material_in = $(this).find(".material-in-chk").is(":checked") ? 1 : 0;
+                    m.material_out = $(this).find(".material-out-chk").is(":checked") ? 1 : 0;
+                    final_materials.push(m);
                 }
             });
 
-            // Replicate Project Waybill's apply_fleet_sync_result and show_dispatch_availability_warning
-            async function modal_apply_fleet_sync_result(sync_data, source_field) {
-                if (sync_data.belongs_to_scope === false) {
-                    d._fleeto_syncing_fleet = true;
-                    if (source_field === "driver" || sync_data.rejected_driver) {
-                        if (d._driver_ctrl) await d._driver_ctrl.set_value("");
-                        d.$wrapper.find("#modal_driver_name_display").val("");
-                    }
-                    if (source_field === "vehicle" || sync_data.rejected_vehicle) {
-                        if (d._vehicle_ctrl) await d._vehicle_ctrl.set_value("");
-                    }
-                    d._fleeto_syncing_fleet = false;
-
-                    frappe.msgprint({
-                        title: __("Not Assigned"),
-                        message: sync_data.scope_message || __("The selected driver or vehicle is not assigned to this project and customer."),
-                        indicator: "orange"
-                    });
-                    return;
-                }
-
-                d._fleeto_syncing_fleet = true;
-                try {
-                    if (source_field === "vehicle") {
-                        if (sync_data.driver) {
-                            if (d._driver_ctrl) {
-                                await d._driver_ctrl.set_value(sync_data.driver);
-                                d.$wrapper.find("#modal_driver_name_display").val(sync_data.driver_name || "");
-                            }
-                        } else if (!master_flags.allow_all_driver_vehicle) {
-                            if (d._driver_ctrl) await d._driver_ctrl.set_value("");
-                            d.$wrapper.find("#modal_driver_name_display").val("");
-                        }
-
-                        if (sync_data.transporter && d._transporter_ctrl && !d._transporter_ctrl.get_value()) {
-                            await d._transporter_ctrl.set_value(sync_data.transporter);
-                        }
-                    } else if (source_field === "driver") {
-                        if (sync_data.vehicle) {
-                            if (d._vehicle_ctrl) await d._vehicle_ctrl.set_value(sync_data.vehicle);
-                        } else if (!master_flags.allow_all_driver_vehicle) {
-                            if (d._vehicle_ctrl) await d._vehicle_ctrl.set_value("");
-                        }
-                    }
-                } finally {
-                    d._fleeto_syncing_fleet = false;
-                }
-
-                if (sync_data.available_for_dispatch === false) {
-                    frappe.msgprint({
-                        title: __("Not Available for Dispatch"),
-                        message: sync_data.dispatch_message || __("Selected fleet is not available for dispatch."),
-                        indicator: "orange"
-                    });
-                }
-            }
-
-            // 1. Vehicle Link Control
-            d.$wrapper.find("#fleet_vehicle_ctrl_wrapper").each(function() {
-                d._vehicle_ctrl = frappe.ui.form.make_control({
-                    parent: this,
-                    df: {
-                        fieldtype: "Link",
-                        options: "Vehicle",
-                        fieldname: "modal_vehicle",
-                        placeholder: __("Select Vehicle..."),
-                        only_input: true,
-                        get_query: () => {
-                            const is_outsource = d.$wrapper.find("#chk_outsource_transport").is(":checked");
-                            if (is_outsource) {
-                                return {
-                                    query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
-                                    filters: { outsource_transport: 1 }
-                                };
-                            }
-
-                            if (master_flags.allow_all_driver_vehicle) {
-                                return {
-                                    filters: {
-                                        custom_allocation_status: ["in", ["Available", ""]]
-                                    }
-                                };
-                            }
-
-                            return {
-                                query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
-                                filters: {
-                                    project: so_project || "",
-                                    customer: so_project ? "" : (so_customer || ""),
-                                    company: company_val || "",
-                                    current_vehicle: d._vehicle_ctrl ? (d._vehicle_ctrl.get_value() || "") : ""
-                                }
-                            };
-                        }
-                    },
-                    render_input: true
-                });
-                if (d._vehicle_ctrl.$input) d._vehicle_ctrl.$input.css({ height: "28px", "font-size": "12px" });
-
-                d._vehicle_ctrl.change = async function() {
-                    if (d._fleeto_syncing_fleet) return;
-                    const veh = this.get_value();
-
-                    if (!veh) {
-                        d._fleeto_syncing_fleet = true;
-                        if (d._driver_ctrl && !master_flags.allow_all_driver_vehicle) {
-                            await d._driver_ctrl.set_value("");
-                            d.$wrapper.find("#modal_driver_name_display").val("");
-                        }
-                        if (d._transporter_ctrl) await d._transporter_ctrl.set_value("");
-                        d._fleeto_syncing_fleet = false;
-                        return;
-                    }
-
-                    const is_outsource = d.$wrapper.find("#chk_outsource_transport").is(":checked");
-                    if (is_outsource) {
-                        sync_outsource_fleet_reference(veh, null, d);
-                        return;
-                    }
-
-                    if (!so_project && !so_customer) return;
-
-                    frappe.call({
-                        method: "fleeto.api.truck_driver_assign.get_fleet_details_for_vehicle",
-                        args: {
-                            vehicle: veh,
-                            project: so_project || "",
-                            customer: so_customer || "",
-                            company: company_val || "",
-                            way_bill_name: "",
-                            outsource_transport: 0
-                        },
-                        callback: function(res) {
-                            modal_apply_fleet_sync_result(res.message || {}, "vehicle");
-                        }
-                    });
-
-                    frappe.db.get_value("Vehicle", veh, "custom_transporter", async (val) => {
-                        if (val && val.custom_transporter && d._transporter_ctrl && !d._transporter_ctrl.get_value()) {
-                            d._fleeto_syncing_fleet = true;
-                            await d._transporter_ctrl.set_value(val.custom_transporter);
-                            d._fleeto_syncing_fleet = false;
-                        }
-                    });
-                };
-            });
-
-            // 2. Driver Link Control
-            d.$wrapper.find("#fleet_driver_ctrl_wrapper").each(function() {
-                d._driver_ctrl = frappe.ui.form.make_control({
-                    parent: this,
-                    df: {
-                        fieldtype: "Link",
-                        options: "Driver",
-                        fieldname: "modal_driver",
-                        placeholder: __("Select Driver..."),
-                        only_input: true,
-                        get_query: () => {
-                            const is_outsource = d.$wrapper.find("#chk_outsource_transport").is(":checked");
-                            if (is_outsource) {
-                                return { filters: { custom_driver_type: "Hired Employee" } };
-                            }
-
-                            if (master_flags.allow_all_driver_vehicle) {
-                                return {
-                                    filters: {
-                                        custom_allocation_status: ["in", ["Available", ""]]
-                                    }
-                                };
-                            }
-
-                            return {
-                                query: "fleeto.api.truck_driver_assign.driver_query_for_way_bill",
-                                filters: {
-                                    project: so_project || "",
-                                    customer: so_project ? "" : (so_customer || ""),
-                                    company: company_val || "",
-                                    current_driver: d._driver_ctrl ? (d._driver_ctrl.get_value() || "") : ""
-                                }
-                            };
-                        }
-                    },
-                    render_input: true
-                });
-                if (d._driver_ctrl.$input) d._driver_ctrl.$input.css({ height: "28px", "font-size": "12px" });
-
-                d._driver_ctrl.change = async function() {
-                    if (d._fleeto_syncing_fleet) return;
-                    const drv = this.get_value();
-
-                    if (!drv) {
-                        d._fleeto_syncing_fleet = true;
-                        if (d._vehicle_ctrl && !master_flags.allow_all_driver_vehicle) {
-                            await d._vehicle_ctrl.set_value("");
-                        }
-                        d.$wrapper.find("#modal_driver_name_display").val("");
-                        d._fleeto_syncing_fleet = false;
-                        return;
-                    }
-
-                    frappe.db.get_value("Driver", drv, ["driver_name", "full_name"], (res_drv) => {
-                        if (res_drv) {
-                            d.$wrapper.find("#modal_driver_name_display").val(res_drv.driver_name || res_drv.full_name || "");
-                        }
-                    });
-
-                    const is_outsource = d.$wrapper.find("#chk_outsource_transport").is(":checked");
-                    if (is_outsource) {
-                        sync_outsource_fleet_reference(null, drv, d);
-                        return;
-                    }
-
-                    if (!so_project && !so_customer) return;
-
-                    frappe.call({
-                        method: "fleeto.api.truck_driver_assign.get_fleet_details_for_driver",
-                        args: {
-                            driver: drv,
-                            project: so_project || "",
-                            customer: so_customer || "",
-                            company: company_val || "",
-                            way_bill_name: "",
-                            outsource_transport: 0
-                        },
-                        callback: function(res) {
-                            modal_apply_fleet_sync_result(res.message || {}, "driver");
-                        }
-                    });
-                };
-            });
-
-            // 3. Transporter Link Control
-            d.$wrapper.find("#fleet_transporter_ctrl_wrapper").each(function() {
-                d._transporter_ctrl = frappe.ui.form.make_control({
-                    parent: this,
-                    df: {
-                        fieldtype: "Link",
-                        options: "Supplier",
-                        fieldname: "modal_transporter",
-                        placeholder: __("Select Transporter..."),
-                        only_input: true,
-                        get_query: () => {
-                            const is_outsource = d.$wrapper.find("#chk_outsource_transport").is(":checked");
-                            if (is_outsource) {
-                                return {
-                                    filters: { is_transporter: 1 }
-                                };
-                            }
-                            return {
-                                filters: {
-                                    is_transporter: 1,
-                                    supplier_group: "Subcontractors & Transport"
-                                }
-                            };
-                        }
-                    },
-                    render_input: true
-                });
-                if (d._transporter_ctrl.$input) d._transporter_ctrl.$input.css({ height: "28px", "font-size": "12px" });
-            });
-
-            // 4. Outsource Checkbox Toggle
-            d.$wrapper.on("change", "#chk_outsource_transport", async function() {
-                d._fleeto_syncing_fleet = true;
-                if (d._vehicle_ctrl) await d._vehicle_ctrl.set_value("");
-                if (d._driver_ctrl) await d._driver_ctrl.set_value("");
-                if (d._transporter_ctrl) await d._transporter_ctrl.set_value("");
-                d.$wrapper.find("#modal_driver_name_display").val("");
-                d._fleeto_syncing_fleet = false;
-            });
-
-            // 5. Common Fleet Checkbox Toggle
-            d.$wrapper.on("change", "#chk_assign_common_fleet", async function() {
-                d._fleeto_syncing_fleet = true;
-                if ($(this).is(":checked")) {
-                    if (d._vehicle_ctrl && fleet_context.in_vehicle) await d._vehicle_ctrl.set_value(fleet_context.in_vehicle);
-                    if (d._driver_ctrl && fleet_context.in_driver) await d._driver_ctrl.set_value(fleet_context.in_driver);
-                    d.$wrapper.find("#modal_driver_name_display").val(fleet_context.in_driver_name || "");
-                    if (d._transporter_ctrl && fleet_context.in_transporter) await d._transporter_ctrl.set_value(fleet_context.in_transporter);
-                } else {
-                    if (d._vehicle_ctrl) await d._vehicle_ctrl.set_value("");
-                    if (d._driver_ctrl) await d._driver_ctrl.set_value("");
-                    d.$wrapper.find("#modal_driver_name_display").val("");
-                    if (d._transporter_ctrl) await d._transporter_ctrl.set_value("");
-                }
-                d._fleeto_syncing_fleet = false;
-            });
-
-            if (has_prev_fleet && d.$wrapper.find("#chk_assign_common_fleet").is(":checked")) {
-                setTimeout(async () => {
-                    d._fleeto_syncing_fleet = true;
-                    if (d._vehicle_ctrl && fleet_context.in_vehicle) await d._vehicle_ctrl.set_value(fleet_context.in_vehicle);
-                    if (d._driver_ctrl && fleet_context.in_driver) await d._driver_ctrl.set_value(fleet_context.in_driver);
-                    d.$wrapper.find("#modal_driver_name_display").val(fleet_context.in_driver_name || "");
-                    if (d._transporter_ctrl && fleet_context.in_transporter) await d._transporter_ctrl.set_value(fleet_context.in_transporter);
-                    d._fleeto_syncing_fleet = false;
-                }, 200);
-            }
-
-            // 6. Route Master Link Control
-            d.$wrapper.find(".route-link-cell").each(function() {
-                const $cell = $(this);
-                const idx = parseInt($cell.data("idx"));
-                const initial_val = $cell.data("initial-value") || "";
-
-                const route_ctrl = frappe.ui.form.make_control({
-                    parent: $cell[0],
-                    df: {
-                        fieldtype: "Link",
-                        options: "Transport Route",
-                        fieldname: "route_master",
-                        placeholder: __("Select Route..."),
-                        only_input: true,
-                        get_query: () => {
-                            if (master_flags.allow_all_routes) return {};
-                            if (!so_project && !so_customer) return { filters: { name: ["in", []] } };
-                            return {
-                                query: "fleeto.api.project_route.waybill_route_query",
-                                filters: {
-                                    project: so_project || "",
-                                    customer: so_project ? "" : (so_customer || "")
-                                }
-                            };
-                        }
-                    },
-                    render_input: true
-                });
-
-                route_ctrl.set_value(initial_val);
-                if (route_ctrl.$input) {
-                    route_ctrl.$input.css({ height: "28px", "font-size": "12px", "font-weight": "500" });
-                }
-
-                route_ctrl.change = function() {
-                    const chosen_route = (this.get_value() || "").trim();
-                    const $row = $cell.closest(".modal-route-row");
-                    let target_r = routes[idx];
-
-                    if (target_r) {
-                        target_r.project_route = chosen_route;
-                        target_r.route_master = chosen_route;
-                        target_r.route_name = chosen_route;
-                    }
-
-                    if (!chosen_route) return;
-
-                    if (so_project) {
-                        frappe.call({
-                            method: "fleeto.api.project_route.get_project_route_rates",
-                            args: {
-                                project: so_project,
-                                transport_route: chosen_route,
-                            },
-                            callback: function(r_rates) {
-                                apply_rates(r_rates.message || {});
-                            }
-                        });
-                    } else {
-                        frappe.db.get_value(
-                            "Transport Route",
-                            chosen_route,
-                            ["route_name", "activity", "loading", "off_loading", "route_type"],
-                            (rates) => {
-                                apply_rates(rates || {});
-                            }
-                        );
-                    }
-
-                    function apply_rates(rates) {
-                        $row.find(".route-path-cell").text(`${rates.loading || "-"} ➔ ${rates.off_loading || "-"}`);
-                        $row.find(".route-diesel-cell").text(format_currency(flt(rates.diesel_amount || 0)));
-                        $row.find(".route-trip-cell").text(format_currency(flt(rates.trip_amount || 0)));
-
-                        if (target_r) {
-                            target_r.loading = rates.loading || "";
-                            target_r.off_loading = rates.off_loading || "";
-                            target_r.diesel_amount = flt(rates.diesel_amount || 0);
-                            target_r.trip_amount = flt(rates.trip_amount || 0);
-                            target_r.km = flt(rates.km || 0);
-                            target_r.diesel_liters = flt(rates.diesel_liters || 0);
-                            target_r.diesel_price = flt(rates.diesel_price || 0);
-                            target_r.fuel_average = flt(rates.fuel_average || 0);
-                        }
-
-                        if (rates.activity && !is_outbound) {
-                            $row.find(".route-activity-select").val(rates.activity);
-                            if (target_r) target_r.activity = rates.activity;
-                            sync_materials_with_route_activity(rates.activity);
-                        }
-                    }
-                };
-            });
-
-            d.$wrapper.on("change", ".route-activity-select", function() {
-                sync_materials_with_route_activity($(this).val());
-            });
-
-            d.$wrapper.on("change", ".material-in-chk", function() {
-                let current_act = (d.$wrapper.find(".route-activity-select").val() || "").trim().toLowerCase();
-                if (current_act !== "direct" && $(this).is(":checked")) {
-                    let $out = $(this).closest("tr").find(".material-out-chk");
-                    if (!$out.is(":disabled")) $out.prop("checked", false);
+            let final_routes = [];
+            d.$wrapper.find(".modal-route-row").each(function() {
+                let idx = parseInt($(this).find(".route-select-chk").data("idx"));
+                if (selected_route_indices.includes(idx)) {
+                    let r = Object.assign({}, routes[idx]);
+                    r.activity = $(this).find(".route-activity-select").val() || r.activity;
+                    final_routes.push(r);
                 }
             });
 
-            d.$wrapper.on("change", ".material-out-chk", function() {
-                let current_act = (d.$wrapper.find(".route-activity-select").val() || "").trim().toLowerCase();
-                if (current_act !== "direct" && $(this).is(":checked")) {
-                    let $in = $(this).closest("tr").find(".material-in-chk");
-                    if (!$in.is(":disabled")) $in.prop("checked", false);
-                }
-            });
+            d.hide();
 
-            d.$wrapper.on("change", ".material-select-chk", function() {
-                let $row = $(this).closest(".modal-material-row");
-                let is_checked = $(this).is(":checked");
-                let current_act = (d.$wrapper.find(".route-activity-select").val() || target_movement).trim().toLowerCase();
-
-                let $in = $row.find(".material-in-chk");
-                let $out = $row.find(".material-out-chk");
-
-                if (is_checked) {
-                    if (current_act === "inbound") {
-                        if (!$in.is(":disabled")) $in.prop("checked", true);
-                        if (!$out.is(":disabled")) $out.prop("checked", false);
-                    } else if (current_act === "outbound") {
-                        if (!$out.is(":disabled")) $out.prop("checked", true);
-                        if (!$in.is(":disabled")) $in.prop("checked", false);
-                    } else if (current_act === "direct") {
-                        if (!$in.is(":disabled")) $in.prop("checked", true);
-                        if (!$out.is(":disabled")) $out.prop("checked", true);
-                    }
-                } else {
-                    if (!$in.is(":disabled")) $in.prop("checked", false);
-                    if (!$out.is(":disabled")) $out.prop("checked", false);
-                }
-            });
-
-            d.$wrapper.on("change", "#modal_select_all_routes", function() {
-                d.$wrapper.find(".route-select-chk").prop("checked", $(this).is(":checked"));
-            });
-
-            d.$wrapper.on("change", "#modal_select_all_materials", function() {
-                const checked = $(this).is(":checked");
-                d.$wrapper.find(".material-select-chk").prop("checked", checked).trigger("change");
-            });
-
-            d.show();
-
-            if (is_outbound) {
-                sync_materials_with_route_activity("outbound");
-            }
-
-            function sync_materials_with_route_activity(activity) {
-                activity = (activity || "").trim().toLowerCase();
-                d.$wrapper.find(".modal-material-row").each(function() {
-                    let is_selected = $(this).find(".material-select-chk").is(":checked");
-                    if (!is_selected) return;
-
-                    let $in = $(this).find(".material-in-chk");
-                    let $out = $(this).find(".material-out-chk");
-
-                    if (activity === "inbound") {
-                        if (!$in.is(":disabled")) $in.prop("checked", true);
-                        if (!$out.is(":disabled")) $out.prop("checked", false);
-                    } else if (activity === "outbound") {
-                        if (!$out.is(":disabled")) $out.prop("checked", true);
-                        if (!$in.is(":disabled")) $in.prop("checked", false);
-                    } else if (activity === "direct") {
-                        if (!$in.is(":disabled")) $in.prop("checked", true);
-                        if (!$out.is(":disabled")) $out.prop("checked", true);
-                    }
-                });
-            }
+            create_waybill_in_background(sales_order_id, selected_activity, {
+                res_so: res_so,
+                selected_routes: final_routes,
+                selected_materials: final_materials,
+                containers: containers,
+                vehicle: final_vehicle,
+                driver: final_driver,
+                driver_name: final_driver_name,
+                transporter: final_transporter,
+                outsource_transport: is_outsource
+            }, report);
         }
     });
+
+    d._fleeto_syncing_fleet = false;
+    d._fleet_state = { vehicle: "", driver: "", veh_req: 0, drv_req: 0 };
+
+    const $veh_wrap = d.$wrapper.find("#fleet_vehicle_ctrl_wrapper");
+    const $drv_wrap = d.$wrapper.find("#fleet_driver_ctrl_wrapper");
+    const $drv_name = d.$wrapper.find("#modal_driver_name_display");
+
+    function set_busy($el, busy) {
+        $el.toggleClass("fleet-busy", !!busy);
+    }
+
+    function set_fleet_values(vals) {
+        d._fleeto_syncing_fleet = true;
+        try {
+            if (vals.vehicle !== undefined && d._vehicle_ctrl) {
+                d._vehicle_ctrl.set_input(vals.vehicle || "");
+                d._fleet_state.vehicle = vals.vehicle || "";
+            }
+            if (vals.driver !== undefined && d._driver_ctrl) {
+                d._driver_ctrl.set_input(vals.driver || "");
+                d._fleet_state.driver = vals.driver || "";
+            }
+            if (vals.driver_name !== undefined) {
+                $drv_name.val(vals.driver_name || "");
+            }
+            if (vals.transporter !== undefined && d._transporter_ctrl) {
+                d._transporter_ctrl.set_input(vals.transporter || "");
+            }
+        } finally {
+            d._fleeto_syncing_fleet = false;
+        }
+    }
+
+    function is_outsource_checked() {
+        return d.$wrapper.find("#chk_outsource_transport").is(":checked");
+    }
+
+    async function modal_apply_fleet_sync_result(sync_data, source_field) {
+        sync_data = sync_data || {};
+
+        if (sync_data.belongs_to_scope === false) {
+            const clear = {};
+            if (source_field === "driver" || sync_data.rejected_driver) {
+                clear.driver = "";
+                clear.driver_name = "";
+            }
+            if (source_field === "vehicle" || sync_data.rejected_vehicle) {
+                clear.vehicle = "";
+            }
+            set_fleet_values(clear);
+
+            frappe.msgprint({
+                title: __("Not Assigned"),
+                message: sync_data.scope_message || __("The selected driver or vehicle is not assigned to this project and customer."),
+                indicator: "orange"
+            });
+            return;
+        }
+
+        if (source_field === "vehicle") {
+            if (sync_data.driver) {
+                set_fleet_values({ driver: sync_data.driver, driver_name: sync_data.driver_name || "" });
+            } else if (!master_flags.allow_all_driver_vehicle) {
+                set_fleet_values({ driver: "", driver_name: "" });
+            }
+
+            if (sync_data.transporter && d._transporter_ctrl && !d._transporter_ctrl.get_value()) {
+                set_fleet_values({ transporter: sync_data.transporter });
+            }
+        } else if (source_field === "driver") {
+            if (sync_data.vehicle) {
+                set_fleet_values({ vehicle: sync_data.vehicle });
+            } else if (!master_flags.allow_all_driver_vehicle) {
+                set_fleet_values({ vehicle: "" });
+            }
+        }
+
+        if (sync_data.available_for_dispatch === false) {
+            frappe.msgprint({
+                title: __("Not Available for Dispatch"),
+                message: sync_data.dispatch_message || __("Selected fleet is not available for dispatch."),
+                indicator: "orange"
+            });
+        }
+    }
+
+    // Vehicle Link Control
+    d._vehicle_ctrl = frappe.ui.form.make_control({
+        parent: $veh_wrap[0],
+        df: {
+            fieldtype: "Link",
+            options: "Vehicle",
+            fieldname: "modal_vehicle",
+            placeholder: __("Select Vehicle..."),
+            only_input: true,
+            get_query: () => {
+                if (is_outsource_checked()) {
+                    return {
+                        query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
+                        filters: { outsource_transport: 1 }
+                    };
+                }
+
+                if (master_flags.allow_all_driver_vehicle) {
+                    return {
+                        filters: {
+                            custom_allocation_status: ["in", ["Available", ""]]
+                        }
+                    };
+                }
+
+                return {
+                    query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
+                    filters: {
+                        project: so_project || "",
+                        customer: so_project ? "" : (so_customer || ""),
+                        company: company_val || "",
+                        current_vehicle: d._vehicle_ctrl ? (d._vehicle_ctrl.get_value() || "") : ""
+                    }
+                };
+            }
+        },
+        render_input: true
+    });
+    if (d._vehicle_ctrl.$input) d._vehicle_ctrl.$input.css({ height: "28px", "font-size": "12px" });
+
+    const on_vehicle_change = frappe.utils.debounce(async () => {
+        if (d._fleeto_syncing_fleet) return;
+
+        const veh = (d._vehicle_ctrl.get_value() || "").trim();
+        if (veh === d._fleet_state.vehicle) return;
+        d._fleet_state.vehicle = veh;
+
+        if (!veh) {
+            if (!master_flags.allow_all_driver_vehicle) {
+                set_fleet_values({ driver: "", driver_name: "" });
+            }
+            set_fleet_values({ transporter: "" });
+            return;
+        }
+
+        if (is_outsource_checked()) {
+            sync_outsource_fleet_reference(veh, null, d, set_fleet_values);
+            return;
+        }
+
+        if (!so_project && !so_customer) return;
+
+        const req_id = ++d._fleet_state.veh_req;
+        const key = ["veh", veh, so_project, so_customer, company_val].join("|");
+
+        set_busy($veh_wrap, true);
+        try {
+            let res = mbs_cache_get(_mbs_fleet_cache, key, MBS_CACHE_TTL);
+            if (!res) {
+                const [fleet, veh_row] = await Promise.all([
+                    frappe.xcall("fleeto.api.truck_driver_assign.get_fleet_details_for_vehicle", {
+                        vehicle: veh,
+                        project: so_project || "",
+                        customer: so_customer || "",
+                        company: company_val || "",
+                        way_bill_name: "",
+                        outsource_transport: 0
+                    }),
+                    frappe.db.get_value("Vehicle", veh, "custom_transporter")
+                ]);
+                res = {
+                    fleet: fleet || {},
+                    transporter: veh_row && veh_row.message && veh_row.message.custom_transporter
+                };
+                mbs_cache_set(_mbs_fleet_cache, key, res);
+            }
+
+            if (req_id !== d._fleet_state.veh_req) return;
+
+            const fleet = Object.assign({}, res.fleet);
+            if (res.transporter && !fleet.transporter) fleet.transporter = res.transporter;
+
+            await modal_apply_fleet_sync_result(fleet, "vehicle");
+        } catch (e) {
+            console.error(e);
+        } finally {
+            if (req_id === d._fleet_state.veh_req) set_busy($veh_wrap, false);
+        }
+    }, 250);
+
+    d._vehicle_ctrl.change = on_vehicle_change;
+
+    // Driver Link Control
+    d._driver_ctrl = frappe.ui.form.make_control({
+        parent: $drv_wrap[0],
+        df: {
+            fieldtype: "Link",
+            options: "Driver",
+            fieldname: "modal_driver",
+            placeholder: __("Select Driver..."),
+            only_input: true,
+            get_query: () => {
+                if (is_outsource_checked()) {
+                    return { filters: { custom_driver_type: "Hired Employee" } };
+                }
+
+                if (master_flags.allow_all_driver_vehicle) {
+                    return {
+                        filters: {
+                            custom_allocation_status: ["in", ["Available", ""]]
+                        }
+                    };
+                }
+
+                return {
+                    query: "fleeto.api.truck_driver_assign.driver_query_for_way_bill",
+                    filters: {
+                        project: so_project || "",
+                        customer: so_project ? "" : (so_customer || ""),
+                        company: company_val || "",
+                        current_driver: d._driver_ctrl ? (d._driver_ctrl.get_value() || "") : ""
+                    }
+                };
+            }
+        },
+        render_input: true
+    });
+    if (d._driver_ctrl.$input) d._driver_ctrl.$input.css({ height: "28px", "font-size": "12px" });
+
+    const on_driver_change = frappe.utils.debounce(async () => {
+        if (d._fleeto_syncing_fleet) return;
+
+        const drv = (d._driver_ctrl.get_value() || "").trim();
+        if (drv === d._fleet_state.driver) return;
+        d._fleet_state.driver = drv;
+
+        if (!drv) {
+            if (!master_flags.allow_all_driver_vehicle) {
+                set_fleet_values({ vehicle: "" });
+            }
+            set_fleet_values({ driver_name: "" });
+            return;
+        }
+
+        if (is_outsource_checked()) {
+            frappe.db.get_value("Driver", drv, ["driver_name", "full_name"]).then((r) => {
+                const row = r && r.message;
+                if (row && (d._driver_ctrl.get_value() || "").trim() === drv) {
+                    $drv_name.val(row.driver_name || row.full_name || "");
+                }
+            });
+            sync_outsource_fleet_reference(null, drv, d, set_fleet_values);
+            return;
+        }
+
+        const req_id = ++d._fleet_state.drv_req;
+        const key = ["drv", drv, so_project, so_customer, company_val].join("|");
+
+        set_busy($drv_wrap, true);
+        try {
+            let res = mbs_cache_get(_mbs_fleet_cache, key, MBS_CACHE_TTL);
+            if (!res) {
+                const fleet_promise = (so_project || so_customer)
+                    ? frappe.xcall("fleeto.api.truck_driver_assign.get_fleet_details_for_driver", {
+                        driver: drv,
+                        project: so_project || "",
+                        customer: so_customer || "",
+                        company: company_val || "",
+                        way_bill_name: "",
+                        outsource_transport: 0
+                    })
+                    : Promise.resolve({});
+
+                const [fleet, drv_row] = await Promise.all([
+                    fleet_promise,
+                    frappe.db.get_value("Driver", drv, ["driver_name", "full_name"])
+                ]);
+
+                const row = (drv_row && drv_row.message) || {};
+                res = {
+                    fleet: fleet || {},
+                    driver_name: row.driver_name || row.full_name || ""
+                };
+                mbs_cache_set(_mbs_fleet_cache, key, res);
+            }
+
+            if (req_id !== d._fleet_state.drv_req) return;
+
+            $drv_name.val(res.driver_name || "");
+
+            if (so_project || so_customer) {
+                await modal_apply_fleet_sync_result(res.fleet, "driver");
+            }
+        } catch (e) {
+            console.error(e);
+        } finally {
+            if (req_id === d._fleet_state.drv_req) set_busy($drv_wrap, false);
+        }
+    }, 250);
+
+    d._driver_ctrl.change = on_driver_change;
+
+    // Transporter Link Control
+    d._transporter_ctrl = frappe.ui.form.make_control({
+        parent: d.$wrapper.find("#fleet_transporter_ctrl_wrapper")[0],
+        df: {
+            fieldtype: "Link",
+            options: "Supplier",
+            fieldname: "modal_transporter",
+            placeholder: __("Select Transporter..."),
+            only_input: true,
+            get_query: () => {
+                if (is_outsource_checked()) {
+                    return {
+                        filters: { is_transporter: 1 }
+                    };
+                }
+                return {
+                    filters: {
+                        is_transporter: 1,
+                        supplier_group: "Subcontractors & Transport"
+                    }
+                };
+            }
+        },
+        render_input: true
+    });
+    if (d._transporter_ctrl.$input) d._transporter_ctrl.$input.css({ height: "28px", "font-size": "12px" });
+
+    d.$wrapper.on("change", "#chk_outsource_transport", function() {
+        set_fleet_values({ vehicle: "", driver: "", driver_name: "", transporter: "" });
+    });
+
+    function apply_common_fleet(on) {
+        if (on) {
+            set_fleet_values({
+                vehicle: fleet_context.in_vehicle || "",
+                driver: fleet_context.in_driver || "",
+                driver_name: fleet_context.in_driver_name || "",
+                transporter: fleet_context.in_transporter || ""
+            });
+        } else {
+            set_fleet_values({ vehicle: "", driver: "", driver_name: "", transporter: "" });
+        }
+    }
+
+    d.$wrapper.on("change", "#chk_assign_common_fleet", function() {
+        apply_common_fleet($(this).is(":checked"));
+    });
+
+    // Route Master Link Controls
+    d.$wrapper.find(".route-link-cell").each(function() {
+        const $cell = $(this);
+        const idx = parseInt($cell.data("idx"));
+        const initial_val = $cell.data("initial-value") || "";
+
+        const route_ctrl = frappe.ui.form.make_control({
+            parent: $cell[0],
+            df: {
+                fieldtype: "Link",
+                options: "Transport Route",
+                fieldname: "route_master",
+                placeholder: __("Select Route..."),
+                only_input: true,
+                get_query: () => {
+                    if (master_flags.allow_all_routes) return {};
+                    if (!so_project && !so_customer) return { filters: { name: ["in", []] } };
+                    return {
+                        query: "fleeto.api.project_route.waybill_route_query",
+                        filters: {
+                            project: so_project || "",
+                            customer: so_project ? "" : (so_customer || "")
+                        }
+                    };
+                }
+            },
+            render_input: true
+        });
+
+        route_ctrl.set_input(initial_val);
+        if (route_ctrl.$input) {
+            route_ctrl.$input.css({ height: "28px", "font-size": "12px", "font-weight": "500" });
+        }
+
+        route_ctrl.change = function() {
+            const chosen_route = (this.get_value() || "").trim();
+            const $row = $cell.closest(".modal-route-row");
+            let target_r = routes[idx];
+
+            if (target_r) {
+                target_r.project_route = chosen_route;
+                target_r.route_master = chosen_route;
+                target_r.route_name = chosen_route;
+            }
+
+            if (!chosen_route) return;
+
+            function apply_rates(rates) {
+                $row.find(".route-path-cell").text(`${rates.loading || "-"} ➔ ${rates.off_loading || "-"}`);
+                $row.find(".route-diesel-cell").text(format_currency(flt(rates.diesel_amount || 0)));
+                $row.find(".route-trip-cell").text(format_currency(flt(rates.trip_amount || 0)));
+
+                if (target_r) {
+                    target_r.loading = rates.loading || "";
+                    target_r.off_loading = rates.off_loading || "";
+                    target_r.diesel_amount = flt(rates.diesel_amount || 0);
+                    target_r.trip_amount = flt(rates.trip_amount || 0);
+                    target_r.km = flt(rates.km || 0);
+                    target_r.diesel_liters = flt(rates.diesel_liters || 0);
+                    target_r.diesel_price = flt(rates.diesel_price || 0);
+                    target_r.fuel_average = flt(rates.fuel_average || 0);
+                }
+
+                if (rates.activity && !is_outbound) {
+                    $row.find(".route-activity-select").val(rates.activity);
+                    if (target_r) target_r.activity = rates.activity;
+                    sync_materials_with_route_activity(rates.activity);
+                }
+            }
+
+            if (so_project) {
+                frappe.xcall("fleeto.api.project_route.get_project_route_rates", {
+                    project: so_project,
+                    transport_route: chosen_route
+                }).then((rates) => apply_rates(rates || {}));
+            } else {
+                frappe.db.get_value(
+                    "Transport Route",
+                    chosen_route,
+                    ["route_name", "activity", "loading", "off_loading", "route_type"]
+                ).then((r) => apply_rates((r && r.message) || {}));
+            }
+        };
+    });
+
+    // Material sync logic respecting master_flags.require_in_before_out
+    function sync_materials_with_route_activity(activity) {
+        activity = (activity || "").trim().toLowerCase();
+        d.$wrapper.find(".modal-material-row").each(function() {
+            let is_selected = $(this).find(".material-select-chk").is(":checked");
+            if (!is_selected) return;
+
+            let $in =$(this).find(".material-in-chk");
+            let $out =$(this).find(".material-out-chk");
+
+            if (activity === "inbound") {
+                if (!$in.is(":disabled")) $in.prop("checked", true);
+                if (!$out.is(":disabled")) $out.prop("checked", false);
+            } else if (activity === "outbound") {
+                const in_done = parseInt($(this).attr("data-in-done")) === 1;
+                const can_out = !master_flags.require_in_before_out || in_done;
+                if (!$out.is(":disabled")) $out.prop("checked", can_out);
+                if (!$in.is(":disabled")) $in.prop("checked", false);
+            } else if (activity === "direct") {
+                if (!$in.is(":disabled")) $in.prop("checked", true);
+                if (!$out.is(":disabled")) $out.prop("checked", true);
+            }
+        });
+    }
+
+    d.$wrapper.on("change", ".route-activity-select", function() {
+        sync_materials_with_route_activity($(this).val());
+    });
+
+    d.$wrapper.on("change", ".material-in-chk", function() {
+        let current_act = (d.$wrapper.find(".route-activity-select").val() || "").trim().toLowerCase();
+        if (current_act !== "direct" && $(this).is(":checked")) {
+            let $out =$(this).closest("tr").find(".material-out-chk");
+            if (!$out.is(":disabled")) $out.prop("checked", false);
+        }
+    });
+
+    d.$wrapper.on("change", ".material-out-chk", function() {
+        let current_act = (d.$wrapper.find(".route-activity-select").val() || "").trim().toLowerCase();
+        if (current_act !== "direct" && $(this).is(":checked")) {
+            let $in =$(this).closest("tr").find(".material-in-chk");
+            if (!$in.is(":disabled")) $in.prop("checked", false);
+        }
+    });
+
+    d.$wrapper.on("change", ".material-select-chk", function() {
+        let $row =$(this).closest(".modal-material-row");
+        let is_checked = $(this).is(":checked");
+        let current_act = (d.$wrapper.find(".route-activity-select").val() || target_movement).trim().toLowerCase();
+
+        let $in =$row.find(".material-in-chk");
+        let $out =$row.find(".material-out-chk");
+
+        if (is_checked) {
+            if (current_act === "inbound") {
+                if (!$in.is(":disabled")) $in.prop("checked", true);
+                if (!$out.is(":disabled")) $out.prop("checked", false);
+            } else if (current_act === "outbound") {
+                const in_done = parseInt($row.attr("data-in-done")) === 1;
+                const can_out = !master_flags.require_in_before_out || in_done;
+                if (!$out.is(":disabled")) $out.prop("checked", can_out);
+                if (!$in.is(":disabled")) $in.prop("checked", false);
+            } else if (current_act === "direct") {
+                if (!$in.is(":disabled")) $in.prop("checked", true);
+                if (!$out.is(":disabled")) $out.prop("checked", true);
+            }
+        } else {
+            if (!$in.is(":disabled")) $in.prop("checked", false);
+            if (!$out.is(":disabled")) $out.prop("checked", false);
+        }
+    });
+
+    d.$wrapper.on("change", "#modal_select_all_routes", function() {
+        d.$wrapper.find(".route-select-chk").prop("checked", $(this).is(":checked"));
+    });
+
+    d.$wrapper.on("change", "#modal_select_all_materials", function() {
+        const checked = $(this).is(":checked");
+        d.$wrapper.find(".material-select-chk").prop("checked", checked).trigger("change");
+    });
+
+    d.show();
+
+    if (has_prev_fleet && d.$wrapper.find("#chk_assign_common_fleet").is(":checked")) {
+        apply_common_fleet(true);
+    }
+
+    if (is_outbound) {
+        sync_materials_with_route_activity("outbound");
+    }
 }
 
 /**
  * Checks master flags prioritizing Project over Customer
  */
 function get_master_flags(project, customer) {
-    return new Promise((resolve) => {
-        let allow_all_routes = false;
-        let allow_all_driver_vehicle = false;
+    const default_flags = {
+        allow_all_routes: false,
+        allow_all_driver_vehicle: false,
+        require_in_before_out: false
+    };
 
-        if (project) {
-            frappe.call({
-                method: "frappe.client.get_value",
-                args: {
-                    doctype: "Project",
-                    filters: { name: project },
-                    fieldname: ["custom_allow_all_routes", "custom_allow_all_driver_and_vehicle"],
-                },
-                callback: function (r) {
-                    if (r && r.message) {
-                        allow_all_routes = Boolean(r.message.custom_allow_all_routes);
-                        allow_all_driver_vehicle = Boolean(r.message.custom_allow_all_driver_and_vehicle);
-                    }
-                    resolve({ allow_all_routes, allow_all_driver_vehicle });
-                }
-            });
-        } else if (customer) {
-            frappe.call({
-                method: "frappe.client.get_value",
-                args: {
-                    doctype: "Customer",
-                    filters: { name: customer },
-                    fieldname: ["custom_allow_all_routes", "custom_allow_all_driver_and_vehicle"],
-                },
-                callback: function (r) {
-                    if (r && r.message) {
-                        allow_all_routes = Boolean(r.message.custom_allow_all_routes);
-                        allow_all_driver_vehicle = Boolean(r.message.custom_allow_all_driver_and_vehicle);
-                    }
-                    resolve({ allow_all_routes, allow_all_driver_vehicle });
-                }
-            });
-        } else {
-            resolve({ allow_all_routes, allow_all_driver_vehicle });
-        }
+    let doctype = "";
+    let name = "";
+    if (project) {
+        doctype = "Project";
+        name = project;
+    } else if (customer) {
+        doctype = "Customer";
+        name = customer;
+    } else {
+        return Promise.resolve(default_flags);
+    }
+
+    const key = `${doctype}::${name}`;
+    if (_mbs_flags_cache.has(key)) return _mbs_flags_cache.get(key);
+
+    const fields = ["custom_allow_all_routes", "custom_allow_all_driver_and_vehicle"];
+    if (doctype === "Project") fields.push("custom_require_material_in_before_out");
+
+    const promise = frappe.db.get_value(doctype, name, fields).then((r) => {
+        const m = (r && r.message) || {};
+        return {
+            allow_all_routes: Boolean(cint(m.custom_allow_all_routes)),
+            allow_all_driver_vehicle: Boolean(cint(m.custom_allow_all_driver_and_vehicle)),
+            require_in_before_out: Boolean(cint(m.custom_require_material_in_before_out))
+        };
+    }).catch((e) => {
+        console.warn("Could not load master flags", e);
+        _mbs_flags_cache.delete(key);
+        return default_flags;
     });
+
+    _mbs_flags_cache.set(key, promise);
+    return promise;
 }
 
-function sync_outsource_fleet_reference(vehicle, driver, d) {
-    frappe.call({
-        method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_previous_outsource_fleet_by_reference",
-        args: {
-            vehicle: vehicle,
-            driver: driver,
-            current_waybill: ""
-        },
-        callback: async function (r) {
-            if (r && r.message) {
-                d._fleeto_syncing_fleet = true;
-                try {
-                    if (vehicle && r.message.driver && d._driver_ctrl) {
-                        await d._driver_ctrl.set_value(r.message.driver);
-                        d.$wrapper.find("#modal_driver_name_display").val(r.message.driver_name || "");
-                    }
-                    if (driver && r.message.vehicle && d._vehicle_ctrl) {
-                        await d._vehicle_ctrl.set_value(r.message.vehicle);
-                    }
-                    if (r.message.transporter && d._transporter_ctrl) {
-                        await d._transporter_ctrl.set_value(r.message.transporter);
-                    }
-                } finally {
-                    d._fleeto_syncing_fleet = false;
-                }
-            }
+/**
+ * Outsource reference sync (vehicle <-> driver <-> transporter)
+ */
+function sync_outsource_fleet_reference(vehicle, driver, d, set_fleet_values) {
+    frappe.xcall("fleeto.fleeto.doctype.project_waybill.project_waybill.get_previous_outsource_fleet_by_reference", {
+        vehicle: vehicle,
+        driver: driver,
+        current_waybill: ""
+    }).then((msg) => {
+        if (!msg) return;
+
+        const vals = {};
+        if (vehicle && msg.driver) {
+            vals.driver = msg.driver;
+            vals.driver_name = msg.driver_name || "";
         }
-    });
+        if (driver && msg.vehicle) {
+            vals.vehicle = msg.vehicle;
+        }
+        if (msg.transporter) {
+            vals.transporter = msg.transporter;
+        }
+        set_fleet_values(vals);
+    }).catch((e) => console.error(e));
 }
 
 function create_waybill_in_background(sales_order_id, selected_activity, context, report) {
@@ -1948,6 +2070,9 @@ function create_waybill_in_background(sales_order_id, selected_activity, context
                     indicator: "green"
                 }, 7);
 
+                _mbs_fleet_cache.clear();
+                _mbs_so_cache.clear();
+
                 if (report) {
                     report.refresh();
                 }
@@ -1958,7 +2083,7 @@ function create_waybill_in_background(sales_order_id, selected_activity, context
             frappe.msgprint({
                 title: __("Failed to Create Waybill"),
                 indicator: "red",
-                message: err.message || __("An error occurred while saving the Project Waybill.")
+                message: (err && err.message) || __("An error occurred while saving the Project Waybill.")
             });
         }
     });

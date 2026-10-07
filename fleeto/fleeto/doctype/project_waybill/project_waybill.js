@@ -140,54 +140,40 @@ frappe.ui.form.on("Project Waybill", {
 			lock_submitted_child_rows(frm, "route_details"); // replace with your actual fieldname
 		}
 	},
+
 	validate(frm) {
-		// Stop if doc is submitted/cancelled, already in submit process,
-		// or if the dialog selection has already been completed!
-		if (
-			frm.doc.docstatus > 0 ||
-			frm.is_submitting ||
-			frm.flags.route_validation_done ||
-			frm.flags.modal_selection_completed
-		) {
-			return;
-		}
+	if (
+		frm.doc.docstatus > 0 ||
+		frm.is_submitting ||
+		frm.flags.route_validation_done ||
+		frm.flags.modal_selection_completed
+	) {
+		return;
+	}
 
-		return new Promise(async (resolve, reject) => {
-			try {
-				let is_enabled = await frappe.db.get_single_value(
-					"Fleeto Settings",
-					"waybill_route_container_filter"
-				);
-				if (!cint(is_enabled)) {
-					frm.flags.route_validation_done = true;
-					return resolve();
-				}
+	return new Promise(async (resolve, reject) => {
+		try {
+			const outcome = await handle_route_and_container_filtering(
+				frm,
+				frm.doc.route_details || [],
+				frm.doc.containers || [],
+				frm.doc.material_details || []
+			);
 
-				let routes = frm.doc.route_details || [];
-				let containers = frm.doc.containers || [];
-				let materials = frm.doc.material_details || [];
-
-				const outcome = await handle_route_and_container_filtering(
-					frm,
-					routes,
-					containers,
-					materials
-				);
-
-				if (outcome === "blocked") {
-					frappe.validated = false;
-					return reject();
-				}
-
-				frm.flags.route_validation_done = true;
-				resolve();
-			} catch (err) {
-				console.error("Error in route/container validation:", err);
-				frm.flags.route_validation_done = true;
-				resolve();
+			if (outcome === "blocked") {
+				frappe.validated = false;
+				return reject();
 			}
-		});
-	},
+
+			frm.flags.route_validation_done = true;
+			resolve();
+		} catch (err) {
+			console.error("Error in route/container validation:", err);
+			frm.flags.route_validation_done = true;
+			resolve();
+		}
+	});
+},
 
 	before_submit(frm) {
 		frm.flags = frm.flags || {};
@@ -2384,17 +2370,30 @@ function setup_sales_order_search(frm) {
 				if (pending_routes.length === 0) {
 					frappe.msgprint({
 						title: __("All Routes Completed"),
-						message: __("All routes for Sales Order <b>{0}</b> have been completed.", [selected_so]),
+						message: __("All routes for Project Booking <b>{0}</b> have been completed.", [selected_so]),
 						indicator: "orange",
 					});
-				} else {
-					// Single trigger of dialog without secondary double execution
-					handle_route_and_container_filtering(
-						frm,
-						pending_routes,
-						pending_containers,
-						pending_materials
-					);
+					return;
+				}
+
+				const outcome = await handle_route_and_container_filtering(
+					frm,
+					pending_routes,
+					pending_containers,
+					pending_materials
+				);
+
+				if (outcome === "skipped") {
+					// Dialog disabled: all pending rows are already on the form, so just recalc totals
+					calculate_trip_totals_silent(frm, true);
+					frappe.show_alert({
+						message: __("Loaded {0} route(s), {1} container(s), {2} material line(s)", [
+							pending_routes.length,
+							pending_containers.length,
+							pending_materials.length,
+						]),
+						indicator: "green",
+					});
 				}
 			},
 		});
@@ -3696,6 +3695,11 @@ async function handle_route_and_container_filtering(
 		return "already_open";
 	}
 
+	if (!(await is_selection_dialog_enabled(frm))) {
+		frm.flags.modal_selection_completed = true;
+		return "skipped";
+	}
+
 	routes = get_form_grid_records(frm, "route_details", routes);
 	containers = get_form_grid_records(frm, "containers", containers);
 	materials = get_form_grid_records(frm, "material_details", materials);
@@ -3711,12 +3715,66 @@ async function handle_route_and_container_filtering(
 	let { container_pairs, material_pairs, material_stages } =
 		await get_completed_pairs_for_booking(frm.doc.booking_number, frm.doc.name);
 
+	// ------------------------------------------------------------------
+	// AUTO-FILTER SHORTCUTS (container / route-only modes only)
+	// Material mode always needs the dialog for In/Out + activity + fleet.
+	// ------------------------------------------------------------------
+	if (mode !== "material") {
+		const is_pair_billed = (r, item) => {
+			if (mode === "container") {
+				const c_key = item ? get_container_key(item) : "__NO_CONTAINER__";
+				return container_pairs.has(`${get_route_key(r)}||${c_key}`);
+			}
+			return false;
+		};
+
+		// Case A: single route, multiple containers -> drop containers already billed for that route
+		if (mode === "container" && routes.length === 1 && containers.length > 1) {
+			const single_route = routes[0];
+			const remaining = containers.filter((c) => !is_pair_billed(single_route, c));
+
+			if (!remaining.length) {
+				frappe.msgprint({
+					title: __("Cannot Save"),
+					message: __("All containers have already been waybilled for this route."),
+					indicator: "red",
+				});
+				return "blocked";
+			}
+			containers = remaining;
+		}
+
+		// Case B: single container, multiple routes -> drop routes already billed for that container
+		if (mode === "container" && containers.length === 1 && routes.length > 1) {
+			const single_item = containers[0];
+			const remaining_routes = routes.filter((r) => !is_pair_billed(r, single_item));
+
+			if (!remaining_routes.length) {
+				frappe.msgprint({
+					title: __("Cannot Save"),
+					message: __("All routes have already been waybilled for this container."),
+					indicator: "red",
+				});
+				return "blocked";
+			}
+			routes = remaining_routes;
+		}
+
+		// Case C: nothing ambiguous left (<=1 route and <=1 container) -> apply directly, no dialog
+		if (routes.length <= 1 && containers.length <= 1) {
+			apply_records_to_form(frm, routes, containers, [], "", null);
+			frm.flags.modal_selection_completed = true;
+			return "applied";
+		}
+	}
+	// ------------------------------------------------------------------
+
 	// 2. Fetch previous fleet info from the earlier Waybill (Material-In)
 	let fleet_context = {
 		in_vehicle: "",
 		in_driver: "",
 		in_driver_name: "",
-		in_transporter: ""
+		in_transporter: "",
 	};
 
 	if (frm.doc.booking_number) {
@@ -3729,7 +3787,7 @@ async function handle_route_and_container_filtering(
 				},
 				fields: ["name", "vehicle", "driver", "driver_name", "transporter"],
 				order_by: "creation asc",
-				limit: 1
+				limit: 1,
 			});
 
 			if (prev_wb_list && prev_wb_list.length > 0) {
@@ -3757,6 +3815,33 @@ async function handle_route_and_container_filtering(
 		material_stages,
 		fleet_context
 	);
+}
+
+// Master switch (Fleeto Settings) + per-project checkbox
+async function is_selection_dialog_enabled(frm) {
+	const master = await frappe.db.get_single_value(
+		"Fleeto Settings",
+		"waybill_route_container_filter"
+	);
+	if (!cint(master)) return false;
+
+	// No project (customer-only waybill): master switch decides
+	if (!frm.doc.project) return true;
+
+	// Cache per project to avoid a DB call on every save
+	frm._selection_dialog_cache = frm._selection_dialog_cache || {};
+	if (frm._selection_dialog_cache[frm.doc.project] !== undefined) {
+		return frm._selection_dialog_cache[frm.doc.project];
+	}
+
+	const r = await frappe.db.get_value(
+		"Project",
+		frm.doc.project,
+		"custom_enable_waybill_selection_dialog"
+	);
+	const enabled = cint(r?.message?.custom_enable_waybill_selection_dialog);
+	frm._selection_dialog_cache[frm.doc.project] = enabled;
+	return enabled;
 }
 
 function update_container_qty(frm) {
