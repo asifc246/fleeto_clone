@@ -8,10 +8,10 @@
  "field_order": [
   "section_break_4vdc",
   "amended_from",
-  "customer",
-  "gate_pass_type",
   "container_number",
   "container_type",
+  "gate_pass_type",
+  "customer",
   "transporter",
   "vehicle",
   "driver",
@@ -60,11 +60,14 @@
   },
   {
    "fieldname": "container_number",
-   "fieldtype": "Data",
+   "fieldtype": "Link",
+   "in_global_search": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Container Number",
-   "reqd": 1
+   "options": "Serial No",
+   "reqd": 1,
+   "search_index": 1
   },
   {
    "fieldname": "container_type",
