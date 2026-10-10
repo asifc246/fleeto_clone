@@ -4,14 +4,12 @@ from frappe.utils import cint, cstr, date_diff, get_datetime, getdate
 
 STATUS_IN_YARD = "In Yard"
 STATUS_IN_TRANSIT = "In Transit"
-STATUS_PARTIAL = "Partial"
 
-STATUS_ORDER = (STATUS_IN_YARD, STATUS_IN_TRANSIT, STATUS_PARTIAL)
+STATUS_ORDER = (STATUS_IN_YARD, STATUS_IN_TRANSIT)
 
 STATUS_CHART_COLORS = {
-	STATUS_IN_YARD: "#15803d",
-	STATUS_IN_TRANSIT: "#2563eb",
-	STATUS_PARTIAL: "#6b7280",
+	STATUS_IN_YARD: "#0f766e",
+	STATUS_IN_TRANSIT: "#c2410c",
 }
 
 
@@ -135,16 +133,10 @@ def get_columns():
 			"width": 180,
 		},
 		{
-			"label": _("Status"),
-			"fieldname": "movement_status",
+			"label": _("Current Status"),
+			"fieldname": "current_status",
 			"fieldtype": "Data",
-			"width": 110,
-		},
-		{
-			"label": _("Movement"),
-			"fieldname": "movement_path",
-			"fieldtype": "Data",
-			"width": 220,
+			"width": 120,
 		},
 		{
 			"label": _("Current Yard"),
@@ -152,6 +144,12 @@ def get_columns():
 			"fieldtype": "Link",
 			"options": "Warehouse",
 			"width": 140,
+		},
+		{
+			"label": _("Movement"),
+			"fieldname": "movement_path",
+			"fieldtype": "Data",
+			"width": 220,
 		},
 		{
 			"label": _("OUT Yard"),
@@ -429,17 +427,54 @@ def get_data(filters):
 	data = []
 	for row in pairs.values():
 		_apply_status(row, serial_warehouses)
-		if filters.get("movement_status") and row["movement_status"] != filters.movement_status:
+		if filters.get("current_status") and row.get("current_status") != filters.current_status:
 			continue
 		if not _matches_dwell_filter(row, filters):
 			continue
 		data.append(row)
+
+	if cint(filters.get("current_only")):
+		data = _latest_row_per_container(data)
+
+	_mark_latest_legs(data)
 
 	data.sort(
 		key=lambda r: (r.get("in_time") or r.get("out_time") or get_datetime("1900-01-01"),),
 		reverse=True,
 	)
 	return data
+
+
+def _row_activity(row):
+	return row.get("in_time") or row.get("out_time") or get_datetime("1900-01-01")
+
+
+def _latest_row_per_container(rows):
+	latest = {}
+	for row in rows:
+		container = cstr(row.get("container_number")).strip().upper()
+		if not container:
+			continue
+		existing = latest.get(container)
+		if not existing or _row_activity(row) >= _row_activity(existing):
+			latest[container] = row
+	return list(latest.values())
+
+
+def _mark_latest_legs(rows):
+	latest_keys = {}
+	for row in rows:
+		container = cstr(row.get("container_number")).strip().upper()
+		if not container:
+			row["is_latest"] = 0
+			continue
+		existing = latest_keys.get(container)
+		if not existing or _row_activity(row) >= _row_activity(existing):
+			latest_keys[container] = row
+
+	latest_ids = {id(r) for r in latest_keys.values()}
+	for row in rows:
+		row["is_latest"] = 1 if id(row) in latest_ids else 0
 
 
 def _matches_dwell_filter(row, filters):
@@ -533,30 +568,32 @@ def _get_serial_warehouses(container_numbers):
 		filters={"name": ["in", names]},
 		fields=["name", "warehouse"],
 	)
-	return {cstr(r.name).strip(): r.warehouse for r in rows}
+	return {cstr(r.name).strip().upper(): r.warehouse for r in rows}
 
 
 def _apply_status(row, serial_warehouses):
 	has_out = bool(row.get("out_eir"))
 	has_in = bool(row.get("in_eir"))
-	serial_wh = serial_warehouses.get(cstr(row.get("container_number")).strip())
+	container = cstr(row.get("container_number")).strip()
+	serial_wh = serial_warehouses.get(container.upper())
 	out_time = row.get("out_time")
 	in_time = row.get("in_time")
 
+	if serial_wh:
+		row["current_status"] = STATUS_IN_YARD
+		row["current_yard"] = serial_wh
+	else:
+		row["current_status"] = STATUS_IN_TRANSIT
+		row["current_yard"] = None
+
 	if has_in and (not has_out or not out_time or not in_time or in_time >= out_time):
-		row["movement_status"] = STATUS_IN_YARD
-		row["current_yard"] = row.get("in_yard") or serial_wh
 		if has_out:
 			row["movement_path"] = f"{row.get('out_yard') or '—'} → {row.get('in_yard') or 'Yard'}"
 		else:
 			row["movement_path"] = f"→ {row.get('in_yard') or 'Yard'}"
 	elif has_out:
-		row["movement_status"] = STATUS_IN_TRANSIT
-		row["current_yard"] = None
 		row["movement_path"] = f"{row.get('out_yard') or 'Yard'} → Transit"
 	else:
-		row["movement_status"] = STATUS_PARTIAL
-		row["current_yard"] = serial_wh
 		row["movement_path"] = "—"
 
 	if out_time and in_time and out_time >= in_time:
@@ -569,12 +606,22 @@ def _apply_status(row, serial_warehouses):
 		row["dwell_days"] = 0
 
 
-def get_chart_data(data):
+def _unique_container_status_counts(data, status_field="current_status"):
 	counts = {status: 0 for status in STATUS_ORDER}
+	seen = set()
 	for row in data:
-		status = row.get("movement_status")
+		container = cstr(row.get("container_number")).strip().upper()
+		if not container or container in seen:
+			continue
+		seen.add(container)
+		status = row.get(status_field)
 		if status in counts:
 			counts[status] += 1
+	return counts
+
+
+def get_chart_data(data):
+	counts = _unique_container_status_counts(data, "current_status")
 
 	labels = [s for s in STATUS_ORDER if counts[s]]
 	values = [counts[s] for s in labels]
@@ -595,35 +642,38 @@ def get_chart_data(data):
 
 
 def get_report_summary(data):
-	counts = {status: 0 for status in STATUS_ORDER}
-	for row in data:
-		status = row.get("movement_status")
-		if status in counts:
-			counts[status] += 1
+	counts = _unique_container_status_counts(data, "current_status")
 
+	unique_containers = len(
+		{
+			cstr(r.get("container_number")).strip().upper()
+			for r in data
+			if cstr(r.get("container_number")).strip()
+		}
+	)
 	return [
 		{
-			"value": len(data),
+			"value": unique_containers,
 			"indicator": "Blue",
-			"label": _("Total Movements"),
+			"label": _("Containers"),
+			"datatype": "Int",
+		},
+		{
+			"value": len(data),
+			"indicator": "Grey",
+			"label": _("Movement Rows"),
 			"datatype": "Int",
 		},
 		{
 			"value": counts[STATUS_IN_YARD],
 			"indicator": "Green",
-			"label": _(STATUS_IN_YARD),
+			"label": _("Currently In Yard"),
 			"datatype": "Int",
 		},
 		{
 			"value": counts[STATUS_IN_TRANSIT],
-			"indicator": "Blue",
-			"label": _(STATUS_IN_TRANSIT),
-			"datatype": "Int",
-		},
-		{
-			"value": counts[STATUS_PARTIAL],
-			"indicator": "Grey",
-			"label": _(STATUS_PARTIAL),
+			"indicator": "Orange",
+			"label": _("Currently In Transit"),
 			"datatype": "Int",
 		},
 	]

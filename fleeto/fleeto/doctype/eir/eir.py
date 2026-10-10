@@ -1,16 +1,29 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import date_diff, get_datetime, getdate, now_datetime
+from frappe.utils import cint, date_diff, get_datetime, getdate, now_datetime
 
 
 class EIR(Document):
+	def before_validate(self):
+		self.container_number = (self.container_number or "").strip()
+		self._ensure_serial_for_new_container()
+
 	def validate(self):
 		self._normalize_times_and_days()
 
 	def before_submit(self):
 		self._normalize_times_and_days()
 		self.validate_and_prepare_container()
+
+	def _ensure_serial_for_new_container(self):
+		container = (self.container_number or "").strip()
+		if not container:
+			return
+		if frappe.db.exists("Serial No", container):
+			return
+		if self.container_type:
+			self.create_new_serial_number()
 
 	def on_submit(self):
 		self.create_stock_entry()
@@ -273,9 +286,17 @@ class EIR(Document):
 
 	def create_stock_entry(self):
 		if self.stock_entry_ref:
-			frappe.throw(
-				_("Stock Entry already exists for this gate pass: <b>{0}</b>").format(self.stock_entry_ref)
-			)
+			se_status = frappe.db.get_value("Stock Entry", self.stock_entry_ref, "docstatus")
+			if se_status == 1:
+				return
+			if se_status == 0:
+				frappe.throw(
+					_("Stock Entry already exists for this gate pass: <b>{0}</b>").format(
+						self.stock_entry_ref
+					)
+				)
+			self.db_set("stock_entry_ref", None, update_modified=False)
+			self.stock_entry_ref = None
 
 		if self.gate_pass_type not in ("IN", "OUT"):
 			frappe.throw(_("EIR Type must be either IN or OUT."))
@@ -438,6 +459,389 @@ def _exception_message(exc):
 			return frappe.as_unicode(last.get("message") or last)
 		return frappe.as_unicode(last)
 	return _("Unknown error — check Error Log")
+
+
+@frappe.whitelist()
+def get_recent_containers(yard: str | None = None, limit: int = 10):
+	yard = (yard or "").strip()
+	limit = max(1, min(cint(limit) or 10, 20))
+	filters = {
+		"docstatus": 1,
+		"container_number": ["is", "set"],
+	}
+	if yard:
+		filters["yard"] = yard
+
+	history = frappe.get_all(
+		"EIR",
+		filters=filters,
+		fields=["container_number", "gate_pass_type", "container_type", "yard", "creation"],
+		order_by="creation desc",
+		limit_page_length=limit * 5,
+	)
+
+	seen = set()
+	picked = []
+	for row in history:
+		container = (row.container_number or "").strip()
+		if not container or container in seen:
+			continue
+		seen.add(container)
+		picked.append(row)
+		if len(picked) >= limit:
+			break
+
+	warehouses = {}
+	if picked:
+		for sn in frappe.get_all(
+			"Serial No",
+			filters={"name": ["in", [row.container_number for row in picked]]},
+			fields=["name", "warehouse"],
+		):
+			warehouses[sn.name] = sn.warehouse
+
+	results = []
+	for row in picked:
+		in_yard = bool(warehouses.get(row.container_number))
+		results.append(
+			{
+				"container_number": row.container_number,
+				"gate_pass_type": row.gate_pass_type,
+				"container_type": row.container_type,
+				"yard": row.yard,
+				"suggested_type": "OUT" if in_yard else "IN",
+				"label": "{} · {}".format(
+					row.container_number,
+					_("In yard") if in_yard else _("Not in yard"),
+				),
+			}
+		)
+	return results
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def container_number_query(doctype, txt, searchfield, start, page_len, filters):
+	txt = (txt or "").strip()
+	rows = frappe.db.sql(
+		"""
+		select
+			sn.name,
+			sn.item_code,
+			ifnull(sn.warehouse, '') as warehouse,
+			ifnull(sn.status, '') as status,
+			(
+				select pw.name
+				from `tabWaybill Container` wc
+				inner join `tabProject Waybill` pw on pw.name = wc.parent
+				where wc.parenttype = 'Project Waybill'
+					and wc.container_number = sn.name
+					and pw.docstatus < 2
+				order by
+					case
+						when ifnull(pw.status, '') not in ('Delivered', 'Canceled') then 0
+						else 1
+					end,
+					pw.modified desc
+				limit 1
+			) as waybill
+		from `tabSerial No` sn
+		where sn.name like %(txt)s
+			or sn.serial_no like %(txt)s
+			or ifnull(sn.warehouse, '') like %(txt)s
+			or sn.item_code like %(txt)s
+		order by
+			case when ifnull(sn.warehouse, '') != '' then 0 else 1 end,
+			sn.modified desc
+		limit %(start)s, %(page_len)s
+		""",
+		{
+			"txt": f"%{txt}%",
+			"start": cint(start),
+			"page_len": cint(page_len) or 20,
+		},
+		as_dict=True,
+	)
+
+	results = []
+	for row in rows:
+		in_yard = bool(row.warehouse)
+		parts = []
+		if row.item_code:
+			parts.append(row.item_code)
+		if in_yard:
+			parts.append(row.warehouse)
+			parts.append(_("In yard"))
+		else:
+			parts.append(_("Not in yard"))
+		if row.waybill:
+			parts.append(row.waybill)
+		results.append([row.name, " · ".join(parts)])
+	return results
+
+
+@frappe.whitelist()
+def get_container_defaults(container_number: str | None = None):
+	container = (container_number or "").strip()
+	if not container:
+		return {}
+
+	result = frappe._dict(
+		{
+			"container_number": container,
+			"container_type": None,
+			"yard": None,
+			"gate_pass_type": "IN",
+			"customer": None,
+			"transporter": None,
+			"vehicle": None,
+			"driver": None,
+			"driver_name": None,
+			"project_waybill": None,
+			"destination": None,
+		}
+	)
+
+	serial_doc = frappe.db.get_value(
+		"Serial No",
+		container,
+		["name", "item_code", "warehouse", "status"],
+		as_dict=True,
+	)
+	if serial_doc:
+		if serial_doc.item_code in ("20DC", "40DC", "20HC", "40HC"):
+			result.container_type = serial_doc.item_code
+		if serial_doc.warehouse:
+			result.yard = serial_doc.warehouse
+			result.gate_pass_type = "OUT"
+		else:
+			result.gate_pass_type = "IN"
+
+	waybill = _latest_waybill_for_container(container)
+	if waybill:
+		result.project_waybill = waybill.name
+		result.customer = waybill.customer
+		result.transporter = waybill.transporter
+		result.vehicle = waybill.vehicle
+		result.driver = waybill.driver
+		result.driver_name = waybill.driver_name
+		result.destination = waybill.delivery_location or waybill.offloading_point or None
+		if not result.container_type:
+			ctype = frappe.db.get_value(
+				"Waybill Container",
+				{
+					"parent": waybill.name,
+					"parenttype": "Project Waybill",
+					"container_number": container,
+				},
+				"container_type",
+			)
+			if ctype:
+				result.container_type = ctype
+
+	if not result.vehicle or not result.driver:
+		last_eir = frappe.db.get_value(
+			"EIR",
+			{"container_number": container, "docstatus": 1},
+			["vehicle", "driver", "driver_name", "transporter", "customer", "yard"],
+			order_by="creation desc",
+			as_dict=True,
+		)
+		if last_eir:
+			result.vehicle = result.vehicle or last_eir.vehicle
+			result.driver = result.driver or last_eir.driver
+			result.driver_name = result.driver_name or last_eir.driver_name
+			result.transporter = result.transporter or last_eir.transporter
+			result.customer = result.customer or last_eir.customer
+			if not result.yard and last_eir.yard and result.gate_pass_type == "OUT":
+				result.yard = last_eir.yard
+
+	if result.driver and not result.driver_name:
+		result.driver_name = frappe.db.get_value("Driver", result.driver, "full_name")
+
+	return result
+
+
+def _latest_waybill_for_container(container: str):
+	select_fields = [
+		"pw.name",
+		"pw.customer",
+		"pw.transporter",
+		"pw.vehicle",
+		"pw.driver",
+		"pw.driver_name",
+		"pw.status",
+		"pw.docstatus",
+	]
+	for optional in ("delivery_location", "offloading_point"):
+		if frappe.db.has_column("Project Waybill", optional):
+			select_fields.append(f"pw.{optional}")
+
+	rows = frappe.db.sql(
+		f"""
+		select {", ".join(select_fields)}
+		from `tabWaybill Container` wc
+		inner join `tabProject Waybill` pw on pw.name = wc.parent
+		where wc.parenttype = 'Project Waybill'
+			and wc.container_number = %(container)s
+			and pw.docstatus < 2
+		order by
+			case
+				when ifnull(pw.status, '') not in ('Delivered', 'Canceled') then 0
+				else 1
+			end,
+			pw.modified desc
+		limit 1
+		""",
+		{"container": container},
+		as_dict=True,
+	)
+	if not rows:
+		return None
+	row = rows[0]
+	row.delivery_location = row.get("delivery_location")
+	row.offloading_point = row.get("offloading_point")
+	return row
+
+
+def _following_in_remark(out_name: str) -> str:
+	return _("Following OUT {0}").format(out_name)
+
+
+def find_following_in(out_eir: str | None = None):
+	out_eir = (out_eir or "").strip()
+	if not out_eir:
+		return None
+	return frappe.db.exists(
+		"EIR",
+		{
+			"gate_pass_type": "IN",
+			"docstatus": ["<", 2],
+			"remarks": ["like", f"%Following OUT {out_eir}%"],
+		},
+	)
+
+
+@frappe.whitelist()
+def get_following_in(out_eir: str | None = None):
+	return find_following_in(out_eir)
+
+
+@frappe.whitelist()
+def create_following_in(out_eir: str | None = None, to_yard: str | None = None):
+	out_eir = (out_eir or "").strip()
+	to_yard = (to_yard or "").strip()
+	if not out_eir:
+		frappe.throw(_("OUT EIR is required."))
+
+	out_doc = frappe.get_doc("EIR", out_eir)
+	if out_doc.gate_pass_type != "OUT":
+		frappe.throw(_("Only an OUT EIR can create a following IN."))
+	if out_doc.docstatus != 1:
+		frappe.throw(_("Submit the OUT EIR first."))
+	if not out_doc.container_number:
+		frappe.throw(_("OUT EIR has no container number."))
+	if not to_yard:
+		destination = (out_doc.destination or "").strip()
+		if destination and frappe.db.exists("Warehouse", destination):
+			to_yard = destination
+	if not to_yard:
+		frappe.throw(_("Please select the To yard for the following IN."))
+	if to_yard == out_doc.yard:
+		frappe.throw(_("To yard must be different from the OUT From yard."))
+
+	existing = find_following_in(out_doc.name)
+	if existing:
+		return existing
+
+	in_doc = frappe.new_doc("EIR")
+	in_doc.gate_pass_type = "IN"
+	in_doc.container_number = out_doc.container_number
+	in_doc.container_type = out_doc.container_type
+	in_doc.customer = out_doc.customer
+	in_doc.transporter = out_doc.transporter
+	in_doc.vehicle = out_doc.vehicle
+	in_doc.driver = out_doc.driver
+	in_doc.yard = to_yard
+	in_doc.gate_in_time = now_datetime()
+	in_doc.gate_out_time = None
+	in_doc.days_in_yard = 0
+	in_doc.remarks = _following_in_remark(out_doc.name)
+	in_doc.insert()
+	return in_doc.name
+
+
+def _following_out_remark(in_name: str) -> str:
+	return _("Following IN {0}").format(in_name)
+
+
+def find_following_out(in_eir: str | None = None):
+	in_eir = (in_eir or "").strip()
+	if not in_eir:
+		return None
+	return frappe.db.exists(
+		"EIR",
+		{
+			"gate_pass_type": "OUT",
+			"docstatus": ["<", 2],
+			"remarks": ["like", f"%Following IN {in_eir}%"],
+		},
+	)
+
+
+@frappe.whitelist()
+def get_following_out(in_eir: str | None = None):
+	return find_following_out(in_eir)
+
+
+@frappe.whitelist()
+def create_following_out(in_eir: str | None = None, destination: str | None = None):
+	in_eir = (in_eir or "").strip()
+	destination = (destination or "").strip()
+	if not in_eir:
+		frappe.throw(_("IN EIR is required."))
+
+	in_doc = frappe.get_doc("EIR", in_eir)
+	if in_doc.gate_pass_type != "IN":
+		frappe.throw(_("Only an IN EIR can create a following OUT."))
+	if in_doc.docstatus != 1:
+		frappe.throw(_("Submit the IN EIR first."))
+	if not in_doc.container_number:
+		frappe.throw(_("IN EIR has no container number."))
+	if not in_doc.yard:
+		frappe.throw(_("IN EIR has no yard."))
+	if not destination:
+		frappe.throw(_("Please select the To yard for the following OUT."))
+	if not frappe.db.exists("Warehouse", destination):
+		frappe.throw(_("To yard {0} is not a valid Warehouse.").format(destination))
+	if destination == in_doc.yard:
+		frappe.throw(_("To yard must be different from the IN yard."))
+
+	existing = find_following_out(in_doc.name)
+	if existing:
+		return existing
+
+	out_doc = frappe.new_doc("EIR")
+	out_doc.gate_pass_type = "OUT"
+	out_doc.container_number = in_doc.container_number
+	out_doc.container_type = in_doc.container_type
+	out_doc.customer = in_doc.customer
+	out_doc.transporter = in_doc.transporter
+	out_doc.vehicle = in_doc.vehicle
+	out_doc.driver = in_doc.driver
+	out_doc.yard = in_doc.yard
+	out_doc.destination = destination
+	out_doc.gate_out_time = now_datetime()
+	out_doc.gate_in_time = in_doc.gate_in_time
+	if out_doc.gate_in_time and out_doc.gate_out_time:
+		out_doc.days_in_yard = max(
+			0, date_diff(getdate(out_doc.gate_out_time), getdate(out_doc.gate_in_time))
+		)
+	else:
+		out_doc.days_in_yard = 0
+	out_doc.remarks = _following_out_remark(in_doc.name)
+	out_doc.insert()
+	return out_doc.name
 
 
 @frappe.whitelist()

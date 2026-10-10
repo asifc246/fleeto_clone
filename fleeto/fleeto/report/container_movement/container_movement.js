@@ -1,7 +1,18 @@
 const STATUS_COLORS = {
-	"In Yard": "#15803d",
-	"In Transit": "#2563eb",
-	Partial: "#6b7280",
+	"In Yard": "#0f766e",
+	"In Transit": "#c2410c",
+	"Moved Out": "#94a3b8",
+};
+
+const DWELL_COLORS = {
+	fresh: "#0f766e",
+	watch: "#ca8a04",
+	critical: "#be123c",
+};
+
+const LATEST_ROW = {
+	"In Yard": { bg: "#ecfdf5", border: "#0f766e" },
+	"In Transit": { bg: "#fff1e7", border: "#c2410c" },
 };
 
 frappe.query_reports["Container Movement"] = {
@@ -78,10 +89,16 @@ frappe.query_reports["Container Movement"] = {
 			options: "\n20DC\n40DC\n20HC\n40HC",
 		},
 		{
-			fieldname: "movement_status",
-			label: __("Status"),
+			fieldname: "current_only",
+			label: __("Current Status Only"),
+			fieldtype: "Check",
+			default: 0,
+		},
+		{
+			fieldname: "current_status",
+			label: __("Current Status"),
 			fieldtype: "Select",
-			options: "\nIn Yard\nIn Transit\nPartial",
+			options: "\nIn Yard\nIn Transit",
 		},
 		{
 			fieldname: "dwell_bucket",
@@ -161,11 +178,17 @@ frappe.query_reports["Container Movement"] = {
 	onload(report) {
 		report.page.add_inner_message(
 			`<span class="text-muted" style="font-size:12px;">
-				<span style="color:#15803d;font-weight:600;">●</span> Fresh 0–2
+				<span style="color:${STATUS_COLORS["In Yard"]};font-weight:600;">●</span> ${__("In Yard")}
 				&nbsp;&nbsp;
-				<span style="color:#ea580c;font-weight:600;">●</span> Watch 3–6
+				<span style="color:${STATUS_COLORS["In Transit"]};font-weight:600;">●</span> ${__("In Transit")}
 				&nbsp;&nbsp;
-				<span style="color:#b91c1c;font-weight:600;">●</span> Critical 7+
+				<span style="color:${STATUS_COLORS["Moved Out"]};font-weight:600;">●</span> ${__("Moved Out")}
+				&nbsp;|&nbsp;
+				<span style="color:${DWELL_COLORS.fresh};font-weight:600;">●</span> Fresh 0–2
+				&nbsp;&nbsp;
+				<span style="color:${DWELL_COLORS.watch};font-weight:600;">●</span> Watch 3–6
+				&nbsp;&nbsp;
+				<span style="color:${DWELL_COLORS.critical};font-weight:600;">●</span> Critical 7+
 			</span>`
 		);
 
@@ -173,44 +196,73 @@ frappe.query_reports["Container Movement"] = {
 	},
 
 	formatter(value, row, column, data, default_formatter) {
-		const formatted = default_formatter(value, row, column, data);
-		if (!data) return formatted;
-
-		if (column.fieldname === "movement_status" && value) {
-			const color = STATUS_COLORS[String(value).trim()] || "#374151";
-			return `<span style="
-				display:inline-block;
-				padding:2px 10px;
-				border-radius:999px;
-				background:${color}18;
-				color:${color};
-				font-weight:600;
-				font-size:12px;
-				line-height:1.4;
-			">${frappe.utils.escape_html(String(value))}</span>`;
+		if (!data) {
+			return default_formatter(value, row, column, data);
 		}
 
-		if (column.fieldname === "movement_path" && value && value !== "—") {
+		let content = default_formatter(value, row, column, data);
+
+		if (column.fieldname === "container_number" && value) {
 			const safe = frappe.utils.escape_html(String(value));
-			return `<span style="
+			const current_only = cint(frappe.query_report.get_filter_value("current_only"));
+			if (cint(data.is_latest) && !current_only) {
+				content = `<span style="font-weight:600;">${safe}</span>
+					<span class="text-muted" style="font-size:11px;margin-left:4px;">(${__("Latest")})</span>`;
+			} else if (cint(data.is_latest)) {
+				content = `<span style="font-weight:600;">${safe}</span>`;
+			}
+		} else if (column.fieldname === "current_status" && value) {
+			const is_latest = cint(data.is_latest);
+			const status = is_latest ? String(value).trim() : __("Moved Out");
+			const color =
+				STATUS_COLORS[is_latest ? String(value).trim() : "Moved Out"] || "#374151";
+			if (is_latest) {
+				content = `<span style="
+					display:inline-block;
+					padding:2px 10px;
+					border-radius:999px;
+					background:${color};
+					color:#fff;
+					font-weight:600;
+					font-size:12px;
+					line-height:1.4;
+				">${frappe.utils.escape_html(status)}</span>`;
+			} else {
+				content = `<span style="
+					display:inline-block;
+					padding:2px 10px;
+					border-radius:999px;
+					background:${color}18;
+					color:${color};
+					font-weight:500;
+					font-size:12px;
+					line-height:1.4;
+				">${frappe.utils.escape_html(status)}</span>`;
+			}
+		} else if (column.fieldname === "movement_path" && value && value !== "—") {
+			const safe = frappe.utils.escape_html(String(value));
+			content = `<span style="
 				display:inline-flex;
 				align-items:center;
 				gap:6px;
 				padding:2px 10px;
 				border-radius:8px;
-				background:#f3f4f6;
-				color:#1f2937;
+				background:#f1f5f9;
+				color:#334155;
 				font-weight:500;
 				font-size:12px;
 				font-family:ui-monospace, SFMono-Regular, Menlo, monospace;
 			">${safe}</span>`;
-		}
-
-		if (column.fieldname === "dwell_days") {
+		} else if (column.fieldname === "dwell_days") {
 			const days = cint(value);
-			const color = days >= 7 ? "#b91c1c" : days >= 3 ? "#ea580c" : "#15803d";
+			const color =
+				days >= 7
+					? DWELL_COLORS.critical
+					: days >= 3
+					? DWELL_COLORS.watch
+					: DWELL_COLORS.fresh;
 			const label = days === 1 ? __("1 day") : __("{0} days", [days]);
-			return `<span style="
+			content = `<span style="
 				display:inline-block;
 				padding:2px 10px;
 				border-radius:999px;
@@ -224,7 +276,17 @@ frappe.query_reports["Container Movement"] = {
 			">${frappe.utils.escape_html(label)}</span>`;
 		}
 
-		return formatted;
+		if (!cint(data.is_latest)) {
+			return content;
+		}
+
+		const palette = LATEST_ROW[data.current_status] || { bg: "#f8fafc", border: "#64748b" };
+		return `<div style="
+			background:${palette.bg};
+			margin:-0.5rem -0.625rem;
+			padding:0.5rem 0.625rem;
+			border-left:3px solid ${palette.border};
+		">${content}</div>`;
 	},
 };
 
