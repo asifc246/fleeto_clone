@@ -2,18 +2,18 @@
  * Material Booking Summary - Report JS
  * Includes:
  *  - Master flags cache with custom_require_material_in_before_out
- *  - Material In required before Material Out validation in modal
+ *  - Driver Iqama, Phone & In/Out Transporter Telemetry
  *  - In-memory TTL caches for fleet & Sales Order metadata
  *  - Debounced + de-duplicated fleet change handlers
  *  - Parallel fetching for waybills, pending data, and master flags
  * ===================================================================== */
 
-const MBS_CACHE_TTL = 60 * 1000; // 60 seconds for fleet lookups
-const MBS_SO_TTL = 30 * 1000;    // 30 seconds for Sales Order metadata
+const MBS_CACHE_TTL = 60 * 1000;
+const MBS_SO_TTL = 30 * 1000;
 
-const _mbs_flags_cache = new Map();   // key -> Promise<flags>
-const _mbs_fleet_cache = new Map();   // key -> { ts, value }
-const _mbs_so_cache = new Map();      // so name -> { ts, value }
+const _mbs_flags_cache = new Map();
+const _mbs_fleet_cache = new Map();
+const _mbs_so_cache = new Map();
 
 function mbs_cache_get(map, key, ttl) {
     const hit = map.get(key);
@@ -99,7 +99,16 @@ frappe.query_reports["Material Booking Summary"] = {
 
         value = default_formatter(value, row, column, data);
 
-        if (["waybill_in", "waybill_out", "driver_in", "driver_out", "vehicle_in", "vehicle_out"].includes(column.fieldname) && data && data[column.fieldname]) {
+        const text_override_fields = [
+            "waybill_in", "waybill_out", 
+            "driver_in", "driver_out", 
+            "vehicle_in", "vehicle_out",
+            "driver_iqama_in", "driver_iqama_out",
+            "driver_phone_in", "driver_phone_out",
+            "transporter_in", "transporter_out"
+        ];
+
+        if (text_override_fields.includes(column.fieldname) && data && data[column.fieldname]) {
             return data[column.fieldname];
         }
 
@@ -136,6 +145,32 @@ frappe.query_reports["Material Booking Summary"] = {
     },
 
     onload: function(report) {
+
+        if (!$("#booking_interactive_dashboard_container").length) {
+            $(report.page.main).find(".report-wrapper").before(`
+                <div id="booking_interactive_dashboard_container" style="padding: 12px 15px 0 15px;"></div>
+            `);
+        }
+
+        // =====================================================================
+        // CUSTOM EXCEL EXPORT BUTTON
+        // =====================================================================
+        report.page.add_inner_button(__("Excel Export"), function() {
+            const filters = report.get_values();
+            
+            // Build direct download URL passing all active filters
+            // Note: Update the module path below to match your app structure
+            const method = "fleeto.fleeto.report.material_booking_summary.material_booking_summary.export_custom_excel";
+            const download_url = `/api/method/${method}?filters=${encodeURIComponent(JSON.stringify(filters))}`;
+
+            // Trigger file download
+            window.open(download_url, "_blank");
+        }, __("Export"));
+
+        _mbs_fleet_cache.clear();
+        _mbs_so_cache.clear();
+
+
         if (!$("#booking_interactive_dashboard_container").length) {
             $(report.page.main).find(".report-wrapper").before(`
                 <div id="booking_interactive_dashboard_container" style="padding: 12px 15px 0 15px;"></div>
@@ -145,7 +180,6 @@ frappe.query_reports["Material Booking Summary"] = {
         _mbs_fleet_cache.clear();
         _mbs_so_cache.clear();
 
-        // 1. Grid Row Click: Switches Dashboard to clicked Sales Order
         $(document).off("click.select_dashboard_row").on("click.select_dashboard_row", ".dt-row", function(e) {
             if ($(e.target).closest(".dispatch-booking-btn, .btn-view-dashboard-row, a").length) return;
 
@@ -170,7 +204,6 @@ frappe.query_reports["Material Booking Summary"] = {
             }
         });
 
-        // 2. View Button Click
         $(document).off("click.view_dashboard_row").on("click.view_dashboard_row", ".btn-view-dashboard-row", function(e) {
             e.preventDefault();
             e.stopPropagation();
@@ -189,7 +222,6 @@ frappe.query_reports["Material Booking Summary"] = {
             }
         });
 
-        // 3. Dispatch Button Click: Opens creation dialog
         $(document).off("click.dispatch_booking").on("click.dispatch_booking", ".dispatch-booking-btn", function(e) {
             e.preventDefault();
             e.stopPropagation();
@@ -241,7 +273,7 @@ frappe.query_reports["Material Booking Summary"] = {
 };
 
 /**
- * DEFAULT VIEW: Renders all Sales Orders combined based on currently active filters
+ * DEFAULT VIEW: Renders all Sales Orders combined
  */
 function render_global_summary_dashboard(report) {
     const container = $("#booking_interactive_dashboard_container");
@@ -311,7 +343,13 @@ function render_global_summary_dashboard(report) {
             in_veh: r.vehicle_in || "-",
             out_veh: r.vehicle_out || "-",
             in_drv: r.driver_in || "-",
-            out_drv: r.driver_out || "-"
+            out_drv: r.driver_out || "-",
+            in_transporter: r.transporter_in || "-",
+            out_transporter: r.transporter_out || "-",
+            in_iqama: r.driver_iqama_in || "-",
+            out_iqama: r.driver_iqama_out || "-",
+            in_phone: r.driver_phone_in || "-",
+            out_phone: r.driver_phone_out || "-"
         });
     });
 
@@ -330,7 +368,9 @@ function render_global_summary_dashboard(report) {
                             <span class="badge" style="background: #7c3aed; color: #fff; font-size: 9px; padding: 2px 5px;">DIRECT</span>
                         </div>
                         <div style="color: #475569; margin-top: 3px;">
-                            Waybill: ${m.direct_wb || "-"} • Truck: <strong>${frappe.utils.escape_html(m.in_veh)}</strong> • Driver: <strong>${frappe.utils.escape_html(m.in_drv)}</strong>
+                            Waybill: ${m.direct_wb || "-"} • Transporter: <strong>${frappe.utils.escape_html(m.in_transporter)}</strong><br>
+                            Truck: <strong>${frappe.utils.escape_html(m.in_veh)}</strong> • Driver: <strong>${frappe.utils.escape_html(m.in_drv)}</strong> 
+                            (${frappe.utils.escape_html(m.in_phone)} / Iqama: ${frappe.utils.escape_html(m.in_iqama)})
                         </div>
                     </div>
                 `;
@@ -343,10 +383,12 @@ function render_global_summary_dashboard(report) {
                     </div>
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; font-size: 10.5px;">
                         <div style="background: #f0fdf4; padding: 4px 6px; border-radius: 4px; border: 1px solid #bbf7d0;">
-                            <span style="color: #166534; font-weight: 600;">In:</span> ${m.in_wb ? `${m.in_wb} (${m.in_veh})` : '<span class="text-muted">Pending</span>'}
+                            <span style="color: #166534; font-weight: 600;">In:</span> ${m.in_wb ? `${m.in_wb} (${m.in_veh})` : '<span class="text-muted">Pending</span>'}<br>
+                            ${m.in_wb ? `<small style="color: #475569;">Tr: ${frappe.utils.escape_html(m.in_transporter)} • ${frappe.utils.escape_html(m.in_drv)} (${frappe.utils.escape_html(m.in_phone)})</small>` : ''}
                         </div>
                         <div style="background: #eff6ff; padding: 4px 6px; border-radius: 4px; border: 1px solid #bfdbfe;">
-                            <span style="color: #1e40af; font-weight: 600;">Out:</span> ${m.out_wb ? `${m.out_wb} (${m.out_veh})` : '<span class="text-muted">Pending</span>'}
+                            <span style="color: #1e40af; font-weight: 600;">Out:</span> ${m.out_wb ? `${m.out_wb} (${m.out_veh})` : '<span class="text-muted">Pending</span>'}<br>
+                            ${m.out_wb ? `<small style="color: #475569;">Tr: ${frappe.utils.escape_html(m.out_transporter)} • ${frappe.utils.escape_html(m.out_drv)} (${frappe.utils.escape_html(m.out_phone)})</small>` : ''}
                         </div>
                     </div>
                 </div>
@@ -512,7 +554,7 @@ function render_global_summary_dashboard(report) {
 }
 
 /**
- * Cached Sales Order fetch (avoids a get_doc on every datatable re-render)
+ * Cached Sales Order fetch
  */
 async function get_cached_sales_order(sales_order_id) {
     const cached = mbs_cache_get(_mbs_so_cache, sales_order_id, MBS_SO_TTL);
@@ -585,6 +627,9 @@ async function load_and_render_booking_dashboard(sales_order_id, report) {
                 waybill: direct_wb_link,
                 vehicle: r.vehicle_in || r.vehicle_out || "-",
                 driver: r.driver_in || r.driver_out || "-",
+                driver_phone: r.driver_phone_in || r.driver_phone_out || "-",
+                driver_iqama: r.driver_iqama_in || r.driver_iqama_out || "-",
+                transporter: r.transporter_in || r.transporter_out || "-",
                 loading: r.loading_in || r.loading_out || "-",
                 offloading: r.offloading_in || r.offloading_out || "-",
                 route_activity: r.route_activity_in || r.route_activity_out || "Direct",
@@ -596,6 +641,9 @@ async function load_and_render_booking_dashboard(sales_order_id, report) {
                 waybill: r.waybill_in,
                 vehicle: r.vehicle_in || "-",
                 driver: r.driver_in || "-",
+                driver_phone: r.driver_phone_in || "-",
+                driver_iqama: r.driver_iqama_in || "-",
+                transporter: r.transporter_in || "-",
                 loading: r.loading_in || "-",
                 offloading: r.offloading_in || "-",
                 route_activity: r.route_activity_in || r.operation_activity_in || "Inbound",
@@ -607,6 +655,9 @@ async function load_and_render_booking_dashboard(sales_order_id, report) {
                 waybill: r.waybill_out,
                 vehicle: r.vehicle_out || "-",
                 driver: r.driver_out || "-",
+                driver_phone: r.driver_phone_out || "-",
+                driver_iqama: r.driver_iqama_out || "-",
+                transporter: r.transporter_out || "-",
                 loading: r.loading_out || "-",
                 offloading: r.offloading_out || "-",
                 route_activity: r.route_activity_out || r.operation_activity_out || "Outbound",
@@ -715,7 +766,10 @@ function render_dashboard_panel(payload, report) {
                                 </div>
                                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; color: #475569; margin-top: 5px;">
                                     <div><i class="fa fa-truck text-muted mr-1"></i> <strong>Vehicle:</strong> ${frappe.utils.escape_html(d.vehicle)}</div>
+                                    <div><i class="fa fa-building text-muted mr-1"></i> <strong>Transporter:</strong> ${frappe.utils.escape_html(d.transporter)}</div>
                                     <div><i class="fa fa-user text-muted mr-1"></i> <strong>Driver:</strong> ${frappe.utils.escape_html(d.driver)}</div>
+                                    <div><i class="fa fa-phone text-muted mr-1"></i> <strong>Phone:</strong> ${frappe.utils.escape_html(d.driver_phone)}</div>
+                                    <div><i class="fa fa-id-card text-muted mr-1"></i> <strong>Iqama:</strong> ${frappe.utils.escape_html(d.driver_iqama)}</div>
                                     <div style="grid-column: span 2;"><i class="fa fa-map-marker text-muted mr-1"></i> <strong>Route:</strong> ${frappe.utils.escape_html(d.loading)} ➔ ${frappe.utils.escape_html(d.offloading)}</div>
                                 </div>
                             </div>
@@ -750,8 +804,9 @@ function render_dashboard_panel(payload, report) {
                                 </div>
                                 ${in_info.has_run ? `
                                     <div style="margin-bottom: 3px;"><strong>Waybill:</strong> ${in_info.waybill}</div>
-                                    <div style="color: #334155;"><i class="fa fa-truck text-muted mr-1"></i> ${frappe.utils.escape_html(in_info.vehicle)} • <i class="fa fa-user text-muted mr-1"></i> ${frappe.utils.escape_html(in_info.driver)}</div>
-                                    <div style="color: #334155; margin-top: 3px;"><i class="fa fa-map-signs text-muted mr-1"></i> ${frappe.utils.escape_html(in_info.route_activity)}</div>
+                                    <div style="color: #334155;"><i class="fa fa-truck text-muted mr-1"></i> ${frappe.utils.escape_html(in_info.vehicle)} • <i class="fa fa-building text-muted mr-1"></i> ${frappe.utils.escape_html(in_info.transporter)}</div>
+                                    <div style="color: #334155;"><i class="fa fa-user text-muted mr-1"></i> ${frappe.utils.escape_html(in_info.driver)} (${frappe.utils.escape_html(in_info.driver_phone)})</div>
+                                    <div style="color: #334155;"><i class="fa fa-id-card text-muted mr-1"></i> Iqama: ${frappe.utils.escape_html(in_info.driver_iqama)}</div>
                                     <div style="color: #64748b; font-size: 10px; margin-top: 2px;">${frappe.utils.escape_html(in_info.loading)} ➔ ${frappe.utils.escape_html(in_info.offloading)}</div>
                                 ` : `
                                     <div style="color: #94a3b8; font-size: 10.5px; padding: 12px 0; text-align: center;">Inbound Pending</div>
@@ -767,8 +822,9 @@ function render_dashboard_panel(payload, report) {
                                 </div>
                                 ${out_info.has_run ? `
                                     <div style="margin-bottom: 3px;"><strong>Waybill:</strong> ${out_info.waybill}</div>
-                                    <div style="color: #334155;"><i class="fa fa-truck text-muted mr-1"></i> ${frappe.utils.escape_html(out_info.vehicle)} • <i class="fa fa-user text-muted mr-1"></i> ${frappe.utils.escape_html(out_info.driver)}</div>
-                                    <div style="color: #334155; margin-top: 3px;"><i class="fa fa-map-signs text-muted mr-1"></i> ${frappe.utils.escape_html(out_info.route_activity)}</div>
+                                    <div style="color: #334155;"><i class="fa fa-truck text-muted mr-1"></i> ${frappe.utils.escape_html(out_info.vehicle)} • <i class="fa fa-building text-muted mr-1"></i> ${frappe.utils.escape_html(out_info.transporter)}</div>
+                                    <div style="color: #334155;"><i class="fa fa-user text-muted mr-1"></i> ${frappe.utils.escape_html(out_info.driver)} (${frappe.utils.escape_html(out_info.driver_phone)})</div>
+                                    <div style="color: #334155;"><i class="fa fa-id-card text-muted mr-1"></i> Iqama: ${frappe.utils.escape_html(out_info.driver_iqama)}</div>
                                     <div style="color: #64748b; font-size: 10px; margin-top: 2px;">${frappe.utils.escape_html(out_info.loading)} ➔ ${frappe.utils.escape_html(out_info.offloading)}</div>
                                 ` : `
                                     <div style="color: #94a3b8; font-size: 10.5px; padding: 12px 0; text-align: center;">Outbound Pending</div>
@@ -790,7 +846,7 @@ function render_dashboard_panel(payload, report) {
 
     const html = `
         <style>
-            .bd-card-box { background: #ffffff; border-radius: 8px; border: 1px solid #e2e8f0; box-shadow: 0 1px 3px rgba(0,0,0,0.03); }
+            .bd-card-box { background: #ffffff; border-radius: 8px; border: 1px solid #e2e8f0; box-shadow: 0 1px 3px rgba(0,0,0,0.02); }
             .bd-stat-title { font-size: 11px; text-transform: uppercase; font-weight: 700; color: #64748b; letter-spacing: 0.5px; }
             .bd-stat-value { font-size: 20px; font-weight: 800; color: #0f172a; margin-top: 2px; }
             .bd-lbl { font-size: 11px; color: #64748b; font-weight: 600; }
@@ -939,14 +995,6 @@ function render_dashboard_panel(payload, report) {
                                 <div class="bd-lbl">${__("Booking Date")}</div>
                                 <div class="bd-val">${so.custom_booking_date || "-"}</div>
                             </div>
-                            ${so.custom_remarks && so.custom_remarks !== "-" ? `
-                                <div class="col-12 mt-1">
-                                    <div class="bd-lbl">${__("Remarks")}</div>
-                                    <div style="font-size: 11px; color: #475569; background: #f8fafc; padding: 4px 6px; border-radius: 4px; border: 1px solid #e2e8f0;">
-                                        ${frappe.utils.escape_html(so.custom_remarks)}
-                                    </div>
-                                </div>
-                            ` : ""}
                         </div>
                     </div>
                 </div>
@@ -1059,7 +1107,6 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
 
     const standard_activities = ["Inbound", "Outbound", "Direct"];
 
-    // 1. Build Route Rows HTML
     let route_rows_html = routes.map((rt, idx) => {
         const rt_name = rt.project_route || rt.route_master || rt.route_name || "";
         let activity_val = is_outbound ? "Outbound" : (rt.activity || "Inbound").trim();
@@ -1089,7 +1136,6 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
         `;
     }).join("") || `<tr><td colspan="7" class="text-center text-muted py-2">${__("No pending routes")}</td></tr>`;
 
-    // 2. Build Material Rows HTML (With data-in-done and In-pending hint)
     let material_rows_html = materials.map((m, idx) => {
         const unique_id = (m.unique_name || "").trim();
         const u_key = unique_id || `${(m.material || "").trim().toUpperCase()}::${(m.customer_name || "").trim().toUpperCase()}`;
@@ -1284,7 +1330,6 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
                     let is_in = $(this).find(".material-in-chk").is(":checked") && !$(this).find(".material-in-chk").is(":disabled");
                     let is_out = $(this).find(".material-out-chk").is(":checked") && !$(this).find(".material-out-chk").is(":disabled");
 
-                    // Material In before Material Out check
                     if (master_flags.require_in_before_out && is_out && !is_in) {
                         const in_done_before = parseInt($(this).attr("data-in-done")) === 1;
                         if (!in_done_before) {
@@ -1800,7 +1845,6 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
         };
     });
 
-    // Material sync logic respecting master_flags.require_in_before_out
     function sync_materials_with_route_activity(activity) {
         activity = (activity || "").trim().toLowerCase();
         d.$wrapper.find(".modal-material-row").each(function() {
@@ -1892,9 +1936,6 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
     }
 }
 
-/**
- * Checks master flags prioritizing Project over Customer
- */
 function get_master_flags(project, customer) {
     const default_flags = {
         allow_all_routes: false,
@@ -1937,9 +1978,6 @@ function get_master_flags(project, customer) {
     return promise;
 }
 
-/**
- * Outsource reference sync (vehicle <-> driver <-> transporter)
- */
 function sync_outsource_fleet_reference(vehicle, driver, d, set_fleet_values) {
     frappe.xcall("fleeto.fleeto.doctype.project_waybill.project_waybill.get_previous_outsource_fleet_by_reference", {
         vehicle: vehicle,

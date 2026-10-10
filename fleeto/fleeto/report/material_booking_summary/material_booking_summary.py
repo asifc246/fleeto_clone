@@ -1,6 +1,13 @@
+import io
+import re
+import openpyxl
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.utils import get_column_letter
+
 import frappe
 from frappe import _
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, nowdate
+
 
 def execute(filters=None):
     filters = filters or {}
@@ -37,7 +44,7 @@ def get_columns():
         # Action column
         {"label": _("Action"), "fieldname": "action_btns", "fieldtype": "Data", "width": 200},
 
-        # Material Details (Per unique_name row)
+        # Material Details
         {"label": _("Material"), "fieldname": "material", "fieldtype": "Data", "width": 110},
         {"label": _("Customer Name"), "fieldname": "material_customer_name", "fieldtype": "Data", "width": 130},
         {"label": _("Qty"), "fieldname": "qty", "fieldtype": "Float", "width": 90},
@@ -45,8 +52,11 @@ def get_columns():
 
         # ================= MATERIAL IN DETAILS =================
         {"label": _("Waybill (In)"), "fieldname": "waybill_in", "fieldtype": "Data", "width": 180},
+        {"label": _("Transporter (In)"), "fieldname": "transporter_in", "fieldtype": "Data", "width": 140},
         {"label": _("Vehicle (In)"), "fieldname": "vehicle_in", "fieldtype": "Data", "width": 110},
         {"label": _("Driver (In)"), "fieldname": "driver_in", "fieldtype": "Data", "width": 180},
+        {"label": _("Driver Iqama (In)"), "fieldname": "driver_iqama_in", "fieldtype": "Data", "width": 140},
+        {"label": _("Driver Phone (In)"), "fieldname": "driver_phone_in", "fieldtype": "Data", "width": 140},
         {"label": _("Posting Date (In)"), "fieldname": "posting_date_in", "fieldtype": "Date", "width": 115},
         {"label": _("Posting Time (In)"), "fieldname": "posting_time_in", "fieldtype": "Time", "width": 105},
         {"label": _("Operation Activity (In)"), "fieldname": "operation_activity_in", "fieldtype": "Data", "width": 135},
@@ -56,18 +66,19 @@ def get_columns():
 
         # ================= MATERIAL OUT DETAILS =================
         {"label": _("Waybill (Out)"), "fieldname": "waybill_out", "fieldtype": "Data", "width": 180},
+        {"label": _("Transporter (Out)"), "fieldname": "transporter_out", "fieldtype": "Data", "width": 140},
         {"label": _("Vehicle (Out)"), "fieldname": "vehicle_out", "fieldtype": "Data", "width": 110},
         {"label": _("Driver (Out)"), "fieldname": "driver_out", "fieldtype": "Data", "width": 180},
+        {"label": _("Driver Iqama (Out)"), "fieldname": "driver_iqama_out", "fieldtype": "Data", "width": 140},
+        {"label": _("Driver Phone (Out)"), "fieldname": "driver_phone_out", "fieldtype": "Data", "width": 140},
         {"label": _("Posting Date (Out)"), "fieldname": "posting_date_out", "fieldtype": "Date", "width": 115},
         {"label": _("Posting Time (Out)"), "fieldname": "posting_time_out", "fieldtype": "Time", "width": 105},
         {"label": _("Operation Activity (Out)"), "fieldname": "operation_activity_out", "fieldtype": "Data", "width": 135},
         {"label": _("Route Activity (Out)"), "fieldname": "route_activity_out", "fieldtype": "Data", "width": 125},
         {"label": _("Loading (Out)"), "fieldname": "loading_out", "fieldtype": "Data", "width": 120},
-        {"label": _("Offloading (Out)"), "fieldname": "offloading_out", "fieldtype": "Data", "width": 120},
-
-        # Shared Info
-        {"label": _("Transporter"), "fieldname": "transporter", "fieldtype": "Data", "width": 130}
+        {"label": _("Offloading (Out)"), "fieldname": "offloading_out", "fieldtype": "Data", "width": 120}
     ]
+
 
 def get_data(filters):
     conditions = ["so.docstatus = 1"]
@@ -171,7 +182,9 @@ def get_data(filters):
             pwb.trailer_type,
             pwb.weight,
             pwb.status,
-            pwb.operation_type
+            pwb.operation_type,
+            pwb.driver_iqama_number,
+            pwb.driver_phone_number
         FROM `tabProject Waybill` pwb
         WHERE pwb.booking_number IN %(orders)s AND pwb.docstatus < 2
         ORDER BY pwb.posting_date ASC, pwb.posting_time ASC
@@ -179,6 +192,20 @@ def get_data(filters):
 
     pwb_names = [w.name for w in waybills]
     wb_dict = {w.name: w for w in waybills}
+
+    driver_ids = list({w.driver for w in waybills if w.driver})
+    driver_meta_map = {}
+    if driver_ids:
+        driver_records = frappe.get_all(
+            "Driver",
+            filters={"name": ["in", driver_ids]},
+            fields=["name", "custom_iqama_number", "custom_primary_phone_number", "cell_number"]
+        )
+        for d in driver_records:
+            driver_meta_map[d.name] = {
+                "iqama": d.get("custom_iqama_number") or "",
+                "phone": d.get("custom_primary_phone_number") or d.get("cell_number") or ""
+            }
 
     in_wb_item_map = {}
     out_wb_item_map = {}
@@ -207,7 +234,6 @@ def get_data(filters):
             is_in = is_direct or (cint(wm.material_in) == 1 and cint(wm.material_out) == 0) or ("in" in wb_movement and "out" not in wb_movement)
             is_out = is_direct or (cint(wm.material_out) == 1 and cint(wm.material_in) == 0) or ("out" in wb_movement and "in" not in wb_movement)
 
-            # Strict indexing by unique_name only, or by unique_name + idx
             if u_key:
                 if is_direct:
                     direct_wb_item_map[(b_no, u_key)] = wb
@@ -216,7 +242,6 @@ def get_data(filters):
                 elif is_out:
                     out_wb_item_map[(b_no, u_key)] = wb
             else:
-                # If unique_name missing, key by child row position idx
                 fallback_idx_key = f"ROW-{cint(wm.idx)}"
                 if is_direct:
                     direct_wb_item_map[(b_no, fallback_idx_key)] = wb
@@ -235,6 +260,20 @@ def get_data(filters):
         )
         for r in routes:
             routes_map.setdefault(r.parent, []).append(r)
+
+    def resolve_driver_info(wb_obj):
+        if not wb_obj:
+            return "", ""
+        iqama = wb_obj.get("driver_iqama_number")
+        phone = wb_obj.get("driver_phone_number")
+        drv_id = wb_obj.get("driver")
+        
+        fallback = driver_meta_map.get(drv_id, {})
+        if not iqama:
+            iqama = fallback.get("iqama", "")
+        if not phone:
+            phone = fallback.get("phone", "")
+        return iqama or "-", phone or "-"
 
     data = []
 
@@ -272,7 +311,6 @@ def get_data(filters):
 
         for idx, mat in enumerate(items):
             u_key = (mat.get("unique_name") or "").strip()
-            # Strict row identifier: guarantees Row 1 and Row 2 never overlap
             row_key = u_key if u_key else f"ROW-{idx + 1}"
 
             is_first_material = (idx == 0)
@@ -286,8 +324,12 @@ def get_data(filters):
 
             # ---------------- Inbound Details ----------------
             waybill_in_link = None
+            waybill_in_clean = ""
+            transporter_in_val = None
             vehicle_in_val = None
             driver_in_val = None
+            driver_iqama_in_val = None
+            driver_phone_in_val = None
             posting_date_in = None
             posting_time_in = None
             op_act_in = None
@@ -296,9 +338,12 @@ def get_data(filters):
             offloading_in = None
 
             if wb_in_active:
+                waybill_in_clean = wb_in_active.name
                 waybill_in_link = f"<a href='/app/project-waybill/{wb_in_active.name}' target='_blank'><b>{wb_in_active.name}</b></a>"
+                transporter_in_val = wb_in_active.transporter or "-"
                 vehicle_in_val = wb_in_active.vehicle
                 driver_in_val = f"{wb_in_active.driver_name or wb_in_active.driver or '-'}"
+                driver_iqama_in_val, driver_phone_in_val = resolve_driver_info(wb_in_active)
                 posting_date_in = wb_in_active.posting_date
                 posting_time_in = wb_in_active.posting_time
                 op_act_in = "Direct" if wb_direct else (wb_in_active.material_movement or "Material-In")
@@ -311,8 +356,12 @@ def get_data(filters):
 
             # ---------------- Outbound Details ----------------
             waybill_out_link = None
+            waybill_out_clean = ""
+            transporter_out_val = None
             vehicle_out_val = None
             driver_out_val = None
+            driver_iqama_out_val = None
+            driver_phone_out_val = None
             posting_date_out = None
             posting_time_out = None
             op_act_out = None
@@ -321,9 +370,12 @@ def get_data(filters):
             offloading_out = None
 
             if wb_out_active:
+                waybill_out_clean = wb_out_active.name
                 waybill_out_link = f"<a href='/app/project-waybill/{wb_out_active.name}' target='_blank'><b>{wb_out_active.name}</b></a>"
+                transporter_out_val = wb_out_active.transporter or "-"
                 vehicle_out_val = wb_out_active.vehicle
                 driver_out_val = f"{wb_out_active.driver_name or wb_out_active.driver or '-'}"
+                driver_iqama_out_val, driver_phone_out_val = resolve_driver_info(wb_out_active)
                 posting_date_out = wb_out_active.posting_date
                 posting_time_out = wb_out_active.posting_time
                 op_act_out = "Direct" if wb_direct else (wb_out_active.material_movement or "Material-Out")
@@ -334,9 +386,6 @@ def get_data(filters):
                     offloading_out = r_list_out[0].off_loading
                     route_act_out = "Direct" if wb_direct else (r_list_out[0].activity or "Outbound")
 
-            transporter_val = (wb_in_active.transporter if wb_in_active else (wb_out_active.transporter if wb_out_active else None))
-
-            # STRICT ACTION LOGIC: Row is ONLY done if this specific row actually has a valid waybill!
             has_in_done = (wb_in_active is not None and getattr(wb_in_active, "name", None) is not None)
             has_out_done = (wb_out_active is not None and getattr(wb_out_active, "name", None) is not None)
 
@@ -345,7 +394,6 @@ def get_data(filters):
             ref_vehicle = (wb_in.vehicle if wb_in else "") or (wb_direct.vehicle if wb_direct else "")
             ref_transporter = (wb_in.transporter if wb_in else "") or (wb_direct.transporter if wb_direct else "")
 
-            # If both are completed, show done status badge
             if has_in_done and has_out_done:
                 if wb_direct:
                     st = wb_direct.status or "Completed"
@@ -355,7 +403,6 @@ def get_data(filters):
                     st_out = wb_out.status if wb_out else "Done"
                     dispatch_btn_html = f'<span class="badge badge-success" style="font-size:10px; padding:3px 6px;">In: {st_in} | Out: {st_out}</span>'
             elif has_in_done and not has_out_done:
-                # Inbound is done, Outbound is pending
                 dispatch_btn_html = f"""
                     <button class="btn btn-xs btn-primary dispatch-booking-btn" 
                         data-order="{so.name}" 
@@ -371,7 +418,6 @@ def get_data(filters):
                     </button>
                 """
             else:
-                # Inbound is pending (Neither is done): ALWAYS show Create Waybill
                 dispatch_btn_html = f"""
                     <button class="btn btn-xs btn-default dispatch-booking-btn" 
                         data-order="{so.name}" 
@@ -387,7 +433,6 @@ def get_data(filters):
                     </button>
                 """
 
-            # View Button placed strictly before Sales Order on first row
             sales_order_col_html = ""
             if is_first_material:
                 sales_order_col_html = f"""
@@ -404,18 +449,18 @@ def get_data(filters):
 
             row = {
                 "_parent_so": so.name,
-                "sales_order": so.name if is_first_material else "",
+                "sales_order": so.name,
                 "sales_order_display": sales_order_col_html,
-                "booking_date": so.custom_booking_date if is_first_material else None,
-                "project_name": (so.custom_project_name or "-") if is_first_material else "",
-                "yard": (so.custom_yard or "-") if is_first_material else "",
-                "operation_type": (so.custom_operation_type or "-") if is_first_material else "",
-                "cro_or_order_no": (so.custom_order_number_or_cro_number or "-") if is_first_material else "",
-                "cro_number": (so.custom_cro_number or "-") if is_first_material else "",
-                "shipment_number": (so.custom_shipment_number or "-") if is_first_material else "",
-                "delivery_number": (so.custom_delivery_number or "-") if is_first_material else "",
-                "shipment_type": (so.custom_shipment_type or "-") if is_first_material else "",
-                "plant": (so.custom_plant or "-") if is_first_material else "",
+                "booking_date": so.custom_booking_date,
+                "project_name": so.custom_project_name or "-",
+                "yard": so.custom_yard or "-",
+                "operation_type": so.custom_operation_type or "-",
+                "cro_or_order_no": so.custom_order_number_or_cro_number or "-",
+                "cro_number": so.custom_cro_number or "-",
+                "shipment_number": so.custom_shipment_number or "-",
+                "delivery_number": so.custom_delivery_number or "-",
+                "shipment_type": so.custom_shipment_type or "-",
+                "plant": so.custom_plant or "-",
 
                 "in_est_qty": total_materials if is_first_material else None,
                 "in_completed_qty": completed_in if is_first_material else None,
@@ -437,8 +482,12 @@ def get_data(filters):
 
                 # Inbound Details
                 "waybill_in": waybill_in_link,
+                "waybill_in_clean": waybill_in_clean,
+                "transporter_in": transporter_in_val,
                 "vehicle_in": vehicle_in_val,
                 "driver_in": driver_in_val,
+                "driver_iqama_in": driver_iqama_in_val,
+                "driver_phone_in": driver_phone_in_val,
                 "posting_date_in": posting_date_in,
                 "posting_time_in": posting_time_in,
                 "operation_activity_in": op_act_in,
@@ -448,18 +497,189 @@ def get_data(filters):
 
                 # Outbound Details
                 "waybill_out": waybill_out_link,
+                "waybill_out_clean": waybill_out_clean,
+                "transporter_out": transporter_out_val,
                 "vehicle_out": vehicle_out_val,
                 "driver_out": driver_out_val,
+                "driver_iqama_out": driver_iqama_out_val,
+                "driver_phone_out": driver_phone_out_val,
                 "posting_date_out": posting_date_out,
                 "posting_time_out": posting_time_out,
                 "operation_activity_out": op_act_out,
                 "route_activity_out": route_act_out,
                 "loading_out": loading_out,
-                "offloading_out": offloading_out,
-
-                "transporter": transporter_val
+                "offloading_out": offloading_out
             }
 
             data.append(row)
 
     return data
+
+
+from frappe.utils import format_date
+
+# =====================================================================
+# CUSTOM SERVER-SIDE EXPORT ENDPOINT WITH DD-MM-YYYY BANNER & DATES
+# =====================================================================
+@frappe.whitelist()
+def export_custom_excel(filters=None):
+    if isinstance(filters, str):
+        filters = frappe.parse_json(filters)
+    filters = filters or {}
+
+    _, data = execute(filters)
+
+    export_columns = [
+        ("sales_order", "Project Booking"),
+        ("booking_date", "Booking Date"),
+        ("project_name", "Project"),
+        ("yard", "Yard"),
+        ("operation_type", "Operation Type"),
+        ("cro_or_order_no", "Order / CRO No"),
+        ("shipment_number", "Shipment No"),
+        ("delivery_number", "Delivery No"),
+        ("plant", "Plant"),
+        ("material", "Material"),
+        ("material_customer_name", "Customer Name"),
+        ("qty", "Weight (KG)"),
+        ("pallet_qty", "Pallets"),
+
+        # Inbound
+        ("waybill_in_clean", "Waybill (In)"),
+        ("transporter_in", "Transporter (In)"),
+        ("vehicle_in", "Vehicle (In)"),
+        ("driver_in", "Driver (In)"),
+        ("driver_iqama_in", "Iqama (In)"),
+        ("driver_phone_in", "Phone (In)"),
+        ("route_activity_in", "Activity (In)"),
+        ("loading_in", "Loading (In)"),
+        ("offloading_in", "Offloading (In)"),
+
+        # Outbound
+        ("waybill_out_clean", "Waybill (Out)"),
+        ("transporter_out", "Transporter (Out)"),
+        ("vehicle_out", "Vehicle (Out)"),
+        ("driver_out", "Driver (Out)"),
+        ("driver_iqama_out", "Iqama (Out)"),
+        ("driver_phone_out", "Phone (Out)"),
+        ("route_activity_out", "Activity (Out)"),
+        ("loading_out", "Loading (Out)"),
+        ("offloading_out", "Offloading (Out)")
+    ]
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Material Bookings"
+
+    # Ensure grid lines are visible
+    ws.sheet_view.showGridLines = True
+
+    total_cols = len(export_columns)
+    last_col_letter = get_column_letter(total_cols)
+
+    # 1. Format Dates to DD-MM-YYYY for Banner
+    raw_from = filters.get("from_date")
+    raw_to = filters.get("to_date")
+
+    from_date_formatted = format_date(raw_from, "dd-mm-yyyy") if raw_from else "-"
+    to_date_formatted = format_date(raw_to, "dd-mm-yyyy") if raw_to else "-"
+    report_title = f"{from_date_formatted} - {to_date_formatted} Material Booking Summary"
+
+    # 2. Add Top Merged Title Banner (Row 1)
+    ws.merge_cells(f"A1:{last_col_letter}1")
+    title_cell = ws["A1"]
+    title_cell.value = report_title
+    title_cell.font = Font(name="Calibri", size=14, bold=True, color="FFFFFF")
+    title_cell.fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid") # Slate Navy
+    title_cell.alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[1].height = 36
+
+    # Blank Row 2 for spacing
+    ws.row_dimensions[2].height = 10
+
+    # 3. Table Header Styling (Row 3)
+    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    order_header_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+    in_header_fill = PatternFill(start_color="166534", end_color="166534", fill_type="solid")
+    out_header_fill = PatternFill(start_color="1E40AF", end_color="1E40AF", fill_type="solid")
+
+    thin_border = Border(
+        left=Side(style='thin', color='CBD5E1'),
+        right=Side(style='thin', color='CBD5E1'),
+        top=Side(style='thin', color='CBD5E1'),
+        bottom=Side(style='thin', color='CBD5E1')
+    )
+
+    clean_tag_regex = re.compile(r'<.*?>')
+
+    # Render Table Headers on Row 3
+    for col_idx, (key, label) in enumerate(export_columns, 1):
+        cell = ws.cell(row=3, column=col_idx, value=label)
+        cell.font = header_font
+        cell.border = thin_border
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+        if "_in" in key:
+            cell.fill = in_header_fill
+        elif "_out" in key:
+            cell.fill = out_header_fill
+        else:
+            cell.fill = order_header_fill
+
+    ws.row_dimensions[3].height = 28
+
+    # 4. Render Data Rows Starting at Row 4
+    row_num = 4
+    for r in data:
+        for col_idx, (key, _) in enumerate(export_columns, 1):
+            val = r.get(key)
+
+            # Convert date fields to DD-MM-YYYY format
+            if key == "booking_date" and val:
+                try:
+                    val = format_date(str(val).split(" ")[0], "dd-mm-yyyy")
+                except Exception:
+                    pass
+
+            # Strip any residual HTML
+            if isinstance(val, str) and "<" in val:
+                val = re.sub(clean_tag_regex, '', val).strip()
+
+            if val is None or val == "":
+                val = "-"
+
+            cell = ws.cell(row=row_num, column=col_idx)
+            cell.border = thin_border
+            cell.alignment = Alignment(vertical="center")
+
+            # Numeric formatting
+            if key in ["qty", "pallet_qty"] and val != "-":
+                cell.value = flt(val)
+                cell.number_format = "#,##0.00"
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+            elif key == "booking_date":
+                cell.value = str(val)
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+            else:
+                cell.value = str(val)
+
+        row_num += 1
+
+    # 5. Dynamic Auto-fit Column Widths (calculating from Row 3 down)
+    for col in ws.columns:
+        col_letter = get_column_letter(col[0].column)
+        max_len = 0
+        for cell in col[2:]:  # skip merged title rows 1 & 2
+            val_str = str(cell.value or '')
+            if len(val_str) > max_len:
+                max_len = len(val_str)
+        ws.column_dimensions[col_letter].width = max(max_len + 4, 13)
+
+    # 6. Stream Excel File Response
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+
+    frappe.response['filename'] = f"Material_Booking_Summary_{from_date_formatted}_to_{to_date_formatted}.xlsx"
+    frappe.response['filecontent'] = output.getvalue()
+    frappe.response['type'] = 'binary'
