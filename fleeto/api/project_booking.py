@@ -811,3 +811,25 @@ def search_sales_orders_for_cro(search_text="", exclude_name=None):
         ORDER BY so.creation DESC
         LIMIT 25
     """, values, as_dict=True)
+
+@frappe.whitelist()
+def get_previous_material_customer_names(doctype="Sales Order", txt=""):
+    """
+    Returns unique values from custom_material_customer_name matching search text.
+    """
+    filters = [
+        ["custom_material_customer_name", "is", "set"],
+        ["docstatus", "<", 2]
+    ]
+    if txt:
+        filters.append(["custom_material_customer_name", "like", f"%{txt}%"])
+
+    values = frappe.get_all(
+        "Sales Order",
+        filters=filters,
+        fields=["distinct custom_material_customer_name as value"],
+        order_by="creation desc",
+        limit_page_length=20
+    )
+
+    return [row.value for row in values if row.value]

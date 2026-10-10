@@ -39,6 +39,11 @@ frappe.ui.form.on("Sales Order", {
     onload(frm){
         set_fleet_queries(frm);
         apply_project_field_visibility(frm);
+        setup_typeahead_datalist(
+            frm,
+            'custom_material_customer_name',
+            'fleeto.api.project_booking.get_previous_material_customer_names'
+        );
     },
     setup(frm) {
         frm.set_query("custom_transporter", function () {
@@ -2988,5 +2993,52 @@ function show_so_details_modal(frm, so_name, on_select_callback) {
         });
 
         dialog.show();
+    });
+}
+
+function setup_typeahead_datalist(frm, fieldname, api_method) {
+    const field = frm.get_field(fieldname);
+    if (!field || !field.$input) return;
+
+    frappe.call({
+        method: api_method,
+        callback: function(r) {
+            if (!r.message || !r.message.length) return;
+
+            const listId = `${fieldname}_datalist`;
+
+            // Create or reuse datalist element
+            let $datalist =$(`#${listId}`);
+            if (!$datalist.length) {
+                $datalist =$(`<datalist id="${listId}"></datalist>`);
+                $('body').append($datalist);
+            }
+
+            // Populate unique options
+            $datalist.empty();
+            const uniqueOptions = [...new Set(r.message.map(v => (v || '').trim()))].filter(Boolean);
+            uniqueOptions.forEach(val => {
+                $datalist.append(`<option value="${frappe.utils.escape_html(val)}">`);
+            });
+
+            // Prevent initial popup on empty focus
+            field.$input.removeAttr('list');
+
+            // Attach datalist only when user types at least 1 character
+            field.$input.off('input.datalist_toggle blur.datalist_toggle');
+
+            field.$input.on('input.datalist_toggle', function() {
+                const val = $(this).val().trim();
+                if (val.length > 0) {
+                    $(this).attr('list', listId);
+                } else {
+                    $(this).removeAttr('list');
+                }
+            });
+
+            // Detach on blur so clicking into an empty field doesn't trigger the list
+            field.$input.on('blur.datalist_toggle', function() {$(this).removeAttr('list');
+            });
+        }
     });
 }
