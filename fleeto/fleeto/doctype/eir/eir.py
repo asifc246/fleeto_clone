@@ -5,6 +5,22 @@ from frappe.utils import cint, date_diff, get_datetime, getdate, now_datetime
 
 
 class EIR(Document):
+	def insert(self, *args, **kwargs):
+		self.container_number = (self.container_number or "").strip()
+		self._ensure_serial_for_new_container()
+		self._drop_invalid_destination_link()
+		return super().insert(*args, **kwargs)
+
+	def _drop_invalid_destination_link(self):
+		destination = (self.destination or "").strip()
+		if not destination:
+			return
+		df = self.meta.get_field("destination")
+		if not df or df.fieldtype != "Link" or not df.options:
+			return
+		if not frappe.db.exists(df.options, destination):
+			self.destination = None
+
 	def before_validate(self):
 		self.container_number = (self.container_number or "").strip()
 		self._ensure_serial_for_new_container()
