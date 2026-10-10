@@ -433,7 +433,7 @@ def get_data(filters):
 			continue
 		data.append(row)
 
-	if cint(filters.get("current_only")):
+	if not cint(filters.get("show_all_legs")):
 		data = _latest_row_per_container(data)
 
 	_mark_latest_legs(data)
