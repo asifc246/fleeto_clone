@@ -1466,48 +1466,21 @@ function prompt_advance_way_bill_status(frm, next_status) {
 	frappe.confirm(
 		__("Change Project Waybill status from {0} to {1}?", [current_status, next_status]),
 		() => {
-			if (next_status === "Leave" || next_status === "Delivered") {
-				prompt_eir_remarks_then_continue(frm, next_status);
-				return;
-			}
 			handle_status_expense_prompts(frm, next_status);
 		}
 	);
 }
 
-function prompt_eir_remarks_then_continue(frm, next_status) {
-	const gate_label = next_status === "Leave" ? __("OUT") : __("IN");
-	const dialog = new frappe.ui.Dialog({
-		title: __("EIR Remarks ({0})", [gate_label]),
-		fields: [
-			{
-				fieldname: "eir_remarks",
-				label: __("Remarks"),
-				fieldtype: "Small Text",
-				description: __("Optional remarks for the {0} EIR created for this waybill.", [
-					gate_label,
-				]),
-			},
-		],
-		primary_action_label: __("Continue"),
-		primary_action(values) {
-			dialog.hide();
-			handle_status_expense_prompts(frm, next_status, (values.eir_remarks || "").trim());
-		},
-	});
-	dialog.show();
-}
-
-function handle_status_expense_prompts(frm, next_status, eir_remarks) {
+function handle_status_expense_prompts(frm, next_status) {
 	if (next_status === "Leave" && flt(frm.doc.total_diesel_cost) > 0) {
-		prompt_diesel_before_leave(frm, next_status, eir_remarks);
+		prompt_diesel_before_leave(frm, next_status);
 		return;
 	}
 	if (next_status === "Arrive" && flt(frm.doc.total_trip_amount) > 0) {
 		prompt_trip_money_before_arrive(frm, next_status);
 		return;
 	}
-	advance_way_bill_status(frm, next_status, eir_remarks);
+	advance_way_bill_status(frm, next_status);
 }
 
 function format_way_bill_currency(frm, amount) {
@@ -1517,14 +1490,14 @@ function format_way_bill_currency(frm, amount) {
 	});
 }
 
-function prompt_diesel_before_leave(frm, next_status, eir_remarks) {
+function prompt_diesel_before_leave(frm, next_status) {
 	frappe.call({
 		method: "fleeto.api.driver_payment.get_diesel_payment_status",
 		args: { way_bill_name: frm.doc.name },
 		callback(r) {
 			const status = r.message || {};
 			if (status.trip_expense_posted) {
-				advance_way_bill_status(frm, next_status, eir_remarks);
+				advance_way_bill_status(frm, next_status);
 				return;
 			}
 
@@ -1546,11 +1519,10 @@ function prompt_diesel_before_leave(frm, next_status, eir_remarks) {
 								amount: diesel_amount,
 								expense_type: "Diesel",
 								remarks: __("Diesel expense on leave"),
-								eir_remarks,
 							})
 					);
 				},
-				() => advance_way_bill_status(frm, next_status, eir_remarks)
+				() => advance_way_bill_status(frm, next_status)
 			);
 		},
 	});
@@ -1640,18 +1612,17 @@ function create_trip_expense_then_advance(frm, next_status, payload) {
 					indicator: "green",
 				});
 			}
-			advance_way_bill_status(frm, next_status, payload.eir_remarks);
+			advance_way_bill_status(frm, next_status);
 		},
 	});
 }
 
-function advance_way_bill_status(frm, next_status, eir_remarks) {
+function advance_way_bill_status(frm, next_status) {
 	frappe.call({
 		method: "fleeto.api.project_waybill.advance_way_bill_status",
 		args: {
 			way_bill_name: frm.doc.name,
 			new_status: next_status,
-			eir_remarks: eir_remarks || "",
 		},
 		freeze: true,
 		callback(r) {

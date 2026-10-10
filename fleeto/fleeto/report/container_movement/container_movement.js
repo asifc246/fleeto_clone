@@ -89,12 +89,6 @@ frappe.query_reports["Container Movement"] = {
 			options: "\n20DC\n40DC\n20HC\n40HC",
 		},
 		{
-			fieldname: "current_only",
-			label: __("Current Status Only"),
-			fieldtype: "Check",
-			default: 0,
-		},
-		{
 			fieldname: "current_status",
 			label: __("Current Status"),
 			fieldtype: "Select",
@@ -173,6 +167,12 @@ frappe.query_reports["Container Movement"] = {
 			fieldtype: "Link",
 			options: "Supplier",
 		},
+		{
+			fieldname: "show_all_legs",
+			label: __("Show All History"),
+			fieldtype: "Check",
+			default: 0,
+		},
 	],
 
 	onload(report) {
@@ -202,15 +202,10 @@ frappe.query_reports["Container Movement"] = {
 
 		let content = default_formatter(value, row, column, data);
 
-		if (column.fieldname === "container_number" && value) {
-			const safe = frappe.utils.escape_html(String(value));
-			const current_only = cint(frappe.query_report.get_filter_value("current_only"));
-			if (cint(data.is_latest) && !current_only) {
-				content = `<span style="font-weight:600;">${safe}</span>
-					<span class="text-muted" style="font-size:11px;margin-left:4px;">(${__("Latest")})</span>`;
-			} else if (cint(data.is_latest)) {
-				content = `<span style="font-weight:600;">${safe}</span>`;
-			}
+		if (column.fieldname === "container_number" && value && cint(data.is_latest)) {
+			content = `<span style="font-weight:600;">${frappe.utils.escape_html(
+				String(value)
+			)}</span>`;
 		} else if (column.fieldname === "current_status" && value) {
 			const is_latest = cint(data.is_latest);
 			const status = is_latest ? String(value).trim() : __("Moved Out");
