@@ -48,6 +48,8 @@ def auto_create_eirs_for_waybill(way_bill, status: str, remarks: str | None = No
 			if not warehouse:
 				continue
 
+			_ensure_container_serial(container_number, container_type, way_bill.get("company"))
+
 			eir = frappe.get_doc(
 				{
 					"doctype": "EIR",
@@ -56,7 +58,7 @@ def auto_create_eirs_for_waybill(way_bill, status: str, remarks: str | None = No
 					"container_type": container_type,
 					"project_waybill": way_bill.name,
 					"yard": warehouse,
-					"destination": _resolve_destination(way_bill, gate_pass_type),
+					"destination": _resolve_eir_destination(way_bill, gate_pass_type),
 					"remarks": eir_remarks,
 				}
 			)
@@ -120,6 +122,25 @@ def _resolve_destination(way_bill, gate_pass_type: str) -> str:
 	return ""
 
 
+def _resolve_eir_destination(way_bill, gate_pass_type: str) -> str:
+	raw = _resolve_destination(way_bill, gate_pass_type)
+	if not raw:
+		return ""
+
+	df = frappe.get_meta("EIR").get_field("destination")
+	if not df or df.fieldtype != "Link" or not df.options:
+		return raw
+
+	if frappe.db.exists(df.options, raw):
+		return raw
+
+	mapped = get_own_yard_warehouse(raw)
+	if mapped and frappe.db.exists(df.options, mapped):
+		return mapped
+
+	return ""
+
+
 def _eir_already_exists(waybill_name: str, container_number: str, gate_pass_type: str) -> bool:
 	return bool(
 		frappe.db.exists(
@@ -132,3 +153,24 @@ def _eir_already_exists(waybill_name: str, container_number: str, gate_pass_type
 			},
 		)
 	)
+
+
+def _ensure_container_serial(container_number: str, container_type: str, company: str | None = None):
+	container_number = (container_number or "").strip()
+	container_type = (container_type or "").strip()
+	if not container_number or not container_type:
+		return
+	if frappe.db.exists("Serial No", container_number):
+		return
+	if not frappe.db.exists("Item", container_type):
+		frappe.throw(
+			_("Item <b>{0}</b> does not exist. Create Items 20DC, 40DC, 20HC, 40HC first.").format(
+				container_type
+			)
+		)
+	serial = frappe.new_doc("Serial No")
+	serial.item_code = container_type
+	serial.serial_no = container_number
+	serial.company = company or frappe.defaults.get_user_default("Company")
+	serial.flags.ignore_permissions = True
+	serial.insert()
