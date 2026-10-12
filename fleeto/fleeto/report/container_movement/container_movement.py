@@ -749,6 +749,8 @@ def project_route_query(doctype=None, txt=None, searchfield=None, start=0, page_
 
 @frappe.whitelist()
 def export_with_columns():
+	import inspect
+
 	from frappe.desk.query_report import build_xlsx_data, format_fields, run
 	from frappe.desk.reportview import clean_params, parse_json
 	from frappe.desk.utils import get_csv_bytes, pop_csv_params, provide_binary_file
@@ -792,13 +794,14 @@ def export_with_columns():
 		frappe.throw(_("None of the selected columns are available in this report."))
 
 	format_fields(data)
-	xlsx_data, column_widths = build_xlsx_data(
-		data,
-		visible_idx or [],
-		include_indentation=False,
-		include_filters=cint(form_params.include_filters),
-		include_hidden_columns=True,
-	)
+	xlsx_kwargs = {
+		"include_indentation": False,
+		"include_filters": cint(form_params.include_filters),
+		"include_hidden_columns": True,
+	}
+	supported = set(inspect.signature(build_xlsx_data).parameters)
+	xlsx_kwargs = {key: value for key, value in xlsx_kwargs.items() if key in supported}
+	xlsx_data, column_widths = build_xlsx_data(data, visible_idx or [], **xlsx_kwargs)
 
 	file_format_type = form_params.file_format_type or "Excel"
 	if file_format_type == "CSV":
