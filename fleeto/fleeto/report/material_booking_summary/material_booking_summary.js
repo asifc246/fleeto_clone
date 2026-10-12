@@ -2085,6 +2085,7 @@ function create_waybill_in_background(sales_order_id, selected_activity, context
         truck_qty: cint(res_so.custom_truck_qty || 1),
         pallet_qty: cint(res_so.custom_pallet_qty || 0),
         operation_type: res_so.custom_operation_type ? res_so.custom_operation_type.toUpperCase() : "FULL CONTAINER",
+        shipment_number:res_so.custom_shipment_number || "",
 
         vehicle: context.vehicle || "",
         driver: context.driver || "",
