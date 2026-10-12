@@ -50,6 +50,10 @@ def auto_create_eirs_for_waybill(way_bill, status: str, remarks: str | None = No
 
 			_ensure_container_serial(container_number, container_type, way_bill.get("company"))
 
+			destination = _resolve_eir_destination(way_bill, gate_pass_type)
+			if destination and warehouse and destination == warehouse:
+				destination = ""
+
 			eir = frappe.get_doc(
 				{
 					"doctype": "EIR",
@@ -58,7 +62,7 @@ def auto_create_eirs_for_waybill(way_bill, status: str, remarks: str | None = No
 					"container_type": container_type,
 					"project_waybill": way_bill.name,
 					"yard": warehouse,
-					"destination": _resolve_eir_destination(way_bill, gate_pass_type),
+					"destination": destination,
 					"remarks": eir_remarks,
 				}
 			)
@@ -102,22 +106,41 @@ def _resolve_location_for_status(way_bill, status: str) -> str | None:
 	routes = list(way_bill.get("route_details") or [])
 	if status == "Leave":
 		if routes:
-			return (routes[0].get("loading") or "").strip() or None
+			return _route_location(routes[0], "loading") or (
+				(way_bill.get("loading_location") or "").strip() or None
+			)
 		return (way_bill.get("loading_location") or "").strip() or None
 
 	if status == "Delivered":
 		if routes:
-			return (routes[-1].get("off_loading") or "").strip() or None
+			return _route_location(routes[-1], "off_loading") or (
+				(way_bill.get("delivery_location") or "").strip() or None
+			)
 		return (way_bill.get("delivery_location") or "").strip() or None
 
 	return None
+
+
+def _route_location(route_row, fieldname: str) -> str | None:
+	value = (route_row.get(fieldname) or "").strip()
+	if value:
+		return value
+
+	route_master = (route_row.get("route_master") or "").strip()
+	if not route_master:
+		return None
+
+	return (frappe.db.get_value("Transport Route", route_master, fieldname) or "").strip() or None
 
 
 def _resolve_destination(way_bill, gate_pass_type: str) -> str:
 	if gate_pass_type == "OUT":
 		routes = list(way_bill.get("route_details") or [])
 		if routes:
-			return (routes[-1].get("off_loading") or way_bill.get("delivery_location") or "").strip()
+			return (
+				_route_location(routes[-1], "off_loading")
+				or (way_bill.get("delivery_location") or "").strip()
+			)
 		return (way_bill.get("delivery_location") or "").strip()
 	return ""
 
@@ -128,14 +151,13 @@ def _resolve_eir_destination(way_bill, gate_pass_type: str) -> str:
 		return ""
 
 	df = frappe.get_meta("EIR").get_field("destination")
-	if not df or df.fieldtype != "Link" or not df.options:
-		return raw
+	link_doctype = df.options if df and df.fieldtype == "Link" and df.options else "Warehouse"
 
-	if frappe.db.exists(df.options, raw):
+	if frappe.db.exists(link_doctype, raw):
 		return raw
 
 	mapped = get_own_yard_warehouse(raw)
-	if mapped and frappe.db.exists(df.options, mapped):
+	if mapped and frappe.db.exists(link_doctype, mapped):
 		return mapped
 
 	return ""

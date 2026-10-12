@@ -2201,7 +2201,7 @@ function setup_sales_order_search(frm) {
             <ul id="so_pwb_header_suggestions" class="dropdown-menu shadow"
                 style="width: 520px; max-height: 320px; overflow-y: auto; overflow-x: hidden; display: none; position: absolute; top: 100%; right: 0; left: auto; z-index: 1050; margin-top: 4px; padding: 0;">
             </ul>
-        </div>
+                </div>
     `);
 
 	frm.page.page_actions.prepend(header_widget);
@@ -2440,7 +2440,7 @@ function setup_sales_order_search(frm) {
 				$list.append(`
                     <li style="border-bottom: 1px solid #f0f0f0;">
                         <div class="dropdown-item py-2 px-3 d-flex align-items-center justify-content-between so-search-row"
-                             data-so="${r.name}"
+                            data-so="${r.name}"
                              data-cro="${frappe.utils.escape_html(
 									r.custom_order_number_or_cro_number || ""
 								)}"
@@ -2451,7 +2451,7 @@ function setup_sales_order_search(frm) {
                                         ${op_type_badge}
                                         <strong>${r.name}</strong>${cro_tag}${cro_tag_og}
                                     </div>
-                                    ${cust_tag}
+                                ${cust_tag}
                                 </div>
                                 ${container_tags}
                             </div>
@@ -2462,8 +2462,8 @@ function setup_sales_order_search(frm) {
                                 <i class="fa fa-eye"></i> View
                             </button>
                         </div>
-                    </li>
-                `);
+                        </li>
+                    `);
 			});
 		}
 		$list.show();
@@ -2879,19 +2879,23 @@ function show_multi_selection_dialog(
 
 					return `
 						<tr class="route-table-row modal-route-row" data-id="${row_id}" data-search="${search_text}">
-							<td style="text-align: center; vertical-align: middle;">
-								<input type="checkbox" class="route-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
-							</td>
-							<td class="route-idx" style="text-align: center; vertical-align: middle;">${index + 1}</td>
-							<td style="font-weight: 500; vertical-align: middle;">${route_name}</td>
-							<td style="vertical-align: middle;">${loading} ➔ ${off_loading}</td>
-							<td style="vertical-align: middle;"><span class="badge badge-light border">${activity}</span></td>
+                    <td style="text-align: center; vertical-align: middle;">
+                        <input type="checkbox" class="route-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
+                    </td>
+                    <td class="route-idx" style="text-align: center; vertical-align: middle;">${
+						index + 1
+					}</td>
+                    <td style="font-weight: 500; vertical-align: middle;">${route_name}</td>
+                    <td style="vertical-align: middle;">${loading} ➔ ${off_loading}</td>
+                    <td style="vertical-align: middle;"><span class="badge badge-light border">${activity}</span></td>
 							<td style="text-align: right; vertical-align: middle;">${format_currency(
 								flt(r.diesel_amount)
 							)}</td>
-							<td style="text-align: right; vertical-align: middle;">${format_currency(flt(r.trip_amount))}</td>
-						</tr>
-					`;
+                    <td style="text-align: right; vertical-align: middle;">${format_currency(
+						flt(r.trip_amount)
+					)}</td>
+                </tr>
+            `;
 				})
 				.join("");
 
@@ -2992,10 +2996,12 @@ function show_multi_selection_dialog(
 
 					return `
 						<tr class="modal-material-row secondary-table-row" data-id="${row_id}" data-search="${search_text}">
-							<td style="text-align: center; vertical-align: middle;">
+                        <td style="text-align: center; vertical-align: middle;">
 								<input type="checkbox" class="material-select-chk secondary-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
-							</td>
-							<td class="item-idx" style="text-align: center; vertical-align: middle;">${index + 1}</td>
+                        </td>
+                        <td class="item-idx" style="text-align: center; vertical-align: middle;">${
+							index + 1
+						}</td>
 							<td style="font-weight: 500; vertical-align: middle;">
 								${material_name}
 								${unique_id ? `<br><small class="text-muted">(${unique_id})</small>` : ""}
@@ -3006,25 +3012,27 @@ function show_multi_selection_dialog(
 							</td>
 							<td style="text-align: center; vertical-align: middle;" class="in-cell">${in_checkbox_html}</td>
 							<td style="text-align: center; vertical-align: middle;" class="out-cell">${out_checkbox_html}</td>
-							<td style="text-align: right; vertical-align: middle;">${flt(m.qty)}</td>
-							<td style="text-align: right; vertical-align: middle;">${flt(m.pallet_qty)}</td>
-						</tr>
-					`;
+                        <td style="text-align: right; vertical-align: middle;">${flt(m.qty)}</td>
+                        <td style="text-align: right; vertical-align: middle;">${flt(
+							m.pallet_qty
+						)}</td>
+                    </tr>
+                `;
 				})
 				.join("");
 
 			secondary_header_html = `
-				<tr>
+                <tr>
 					<th style="width: 35px; text-align: center;"><input type="checkbox" id="modal_select_all_materials" style="cursor: pointer;"></th>
-					<th style="width: 35px; text-align: center;">#</th>
+                    <th style="width: 35px; text-align: center;">#</th>
 					<th style="width: 170px;">${__("Material")}</th>
 					<th style="width: 240px;">${__("Customer & Previous Fleet")}</th>
 					<th style="width: 65px; text-align: center;">${__("In")}</th>
 					<th style="width: 65px; text-align: center;">${__("Out")}</th>
 					<th style="width: 75px; text-align: right;">${__("Qty")}</th>
 					<th style="width: 75px; text-align: right;">${__("Pallets")}</th>
-				</tr>
-			`;
+                </tr>
+            `;
 
 			secondary_top_bar_html = `
 				<div class="d-flex justify-content-between align-items-center mb-1">
@@ -3051,33 +3059,37 @@ function show_multi_selection_dialog(
 
 					return `
 						<tr class="modal-container-row secondary-table-row" data-id="${row_id}" data-search="${search_text}">
-							<td style="text-align: center; vertical-align: middle;">
+                        <td style="text-align: center; vertical-align: middle;">
 								<input type="checkbox" class="container-select-chk secondary-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
-							</td>
-							<td class="item-idx" style="text-align: center; vertical-align: middle;">${index + 1}</td>
-							<td style="vertical-align: middle;">
+                        </td>
+                        <td class="item-idx" style="text-align: center; vertical-align: middle;">${
+							index + 1
+						}</td>
+                        <td style="vertical-align: middle;">
 								<input type="text" class="form-control form-control-xs container-no-input" data-id="${row_id}" value="${container_no}" placeholder="${__(
 						"Enter Container No"
 					)}" style="height: 28px; font-size: 12px;">
-							</td>
-							<td style="vertical-align: middle;">${container_type}</td>
-							<td style="text-align: right; vertical-align: middle;">${cint(c.container_weight || 0)} KG</td>
+                        </td>
+                        <td style="vertical-align: middle;">${container_type}</td>
+                        <td style="text-align: right; vertical-align: middle;">${cint(
+							c.container_weight || 0
+						)} KG</td>
 							<td style="vertical-align: middle;">${frappe.utils.escape_html(c.container_seal || "-")}</td>
-						</tr>
-					`;
+                    </tr>
+                `;
 				})
 				.join("");
 
 			secondary_header_html = `
-				<tr>
+                <tr>
 					<th style="width: 35px; text-align: center;"><input type="checkbox" id="modal_select_all_containers" style="cursor: pointer;"></th>
-					<th style="width: 35px; text-align: center;">#</th>
+                    <th style="width: 35px; text-align: center;">#</th>
 					<th style="width: 220px;">${__("Container Number")}</th>
 					<th>${__("Type")}</th>
 					<th style="width: 100px; text-align: right;">${__("Weight")}</th>
 					<th>${__("Seal")}</th>
-				</tr>
-			`;
+                </tr>
+            `;
 
 			secondary_top_bar_html = `
 				<div class="d-flex justify-content-between align-items-center mb-1">
@@ -3110,10 +3122,10 @@ function show_multi_selection_dialog(
 			<div class="alert alert-info py-2 px-3 mb-2 d-flex justify-content-between align-items-center" style="font-size: 12px;">
 				<div><strong>Booking:</strong> ${frappe.utils.escape_html(frm.doc.booking_number || "-")}</div>
 				<div><strong>Customer:</strong> ${frappe.utils.escape_html(frm.doc.customer || "-")}</div>
-			</div>
+            </div>
 
-			<!-- Routes Section -->
-			<div class="mb-3">
+            <!-- Routes Section -->
+            <div class="mb-3">
 				${routes_header_html}
 				<div class="${is_material_mode ? "table-visible" : ""}" style="${
 			!is_material_mode
@@ -3121,10 +3133,10 @@ function show_multi_selection_dialog(
 				: ""
 		}">
 					<table class="table table-bordered table-sm table-hover mb-0" style="font-size: 12px;">
-						<thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
-							<tr>
+                        <thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
+                            <tr>
 								<th style="width: 35px; text-align: center;"><input type="checkbox" id="modal_select_all_routes" style="cursor: pointer;"></th>
-								<th style="width: 35px; text-align: center;">#</th>
+                                <th style="width: 35px; text-align: center;">#</th>
 								<th style="${is_material_mode ? "width: 230px;" : ""}">${
 			is_material_mode ? __("Project Route") : __("Route Name")
 		}</th>
@@ -3132,36 +3144,36 @@ function show_multi_selection_dialog(
 								<th>${is_material_mode ? __("Path (From ➔ To)") : __("Activity")}</th>
 								<th style="width: 95px; text-align: right;">${__("Diesel Amt")}</th>
 								<th style="width: 95px; text-align: right;">${__("Trip Amt")}</th>
-							</tr>
-						</thead>
+                            </tr>
+                        </thead>
 						<tbody id="routes_table_body">${
 							route_rows_html ||
 							`<tr><td colspan="7" class="text-center text-muted py-2">${__(
 								"No routes available"
 							)}</td></tr>`
 						}</tbody>
-					</table>
-				</div>
-			</div>
+                    </table>
+                </div>
+            </div>
 
 			<!-- Secondary Section -->
-			<div>
+            <div>
 				${secondary_top_bar_html}
 				<div style="max-height: 230px; overflow-y: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px;">
 					<table class="table table-bordered table-sm table-hover mb-0" style="font-size: 12px;">
-						<thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
-							${secondary_header_html}
-						</thead>
+                        <thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
+                            ${secondary_header_html}
+                        </thead>
 						<tbody id="secondary_table_body">${
 							secondary_rows_html ||
 							`<tr><td colspan="8" class="text-center text-muted py-2">No ${
 								is_material_mode ? "materials" : "containers"
 							} available</td></tr>`
 						}</tbody>
-					</table>
-				</div>
-			</div>
-		`;
+                    </table>
+                </div>
+            </div>
+        `;
 
 		let settled = false;
 		const settle = (val) => {

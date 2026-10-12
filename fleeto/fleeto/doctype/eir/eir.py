@@ -24,12 +24,22 @@ class EIR(Document):
 	def before_validate(self):
 		self.container_number = (self.container_number or "").strip()
 		self._ensure_serial_for_new_container()
+		self._drop_invalid_destination_link()
 
 	def validate(self):
 		self._normalize_times_and_days()
+		self._drop_invalid_destination_link()
+		self._validate_destination_not_from_yard()
+
+	def _validate_destination_not_from_yard(self):
+		destination = (self.destination or "").strip()
+		yard = (self.yard or "").strip()
+		if destination and yard and destination == yard:
+			frappe.throw(_("Destination cannot be the same as From yard."))
 
 	def before_submit(self):
 		self._normalize_times_and_days()
+		self._drop_invalid_destination_link()
 		self.validate_and_prepare_container()
 
 	def _ensure_serial_for_new_container(self):
@@ -763,6 +773,8 @@ def create_following_in(out_eir: str | None = None, to_yard: str | None = None):
 			to_yard = destination
 	if not to_yard:
 		frappe.throw(_("Please select the To yard for the following IN."))
+	if not frappe.db.exists("Warehouse", to_yard):
+		frappe.throw(_("To yard {0} is not a valid Warehouse.").format(to_yard))
 	if to_yard == out_doc.yard:
 		frappe.throw(_("To yard must be different from the OUT From yard."))
 
@@ -783,6 +795,7 @@ def create_following_in(out_eir: str | None = None, to_yard: str | None = None):
 	in_doc.gate_out_time = None
 	in_doc.days_in_yard = 0
 	in_doc.remarks = _following_in_remark(out_doc.name)
+	in_doc.flags.ignore_permissions = True
 	in_doc.insert()
 	return in_doc.name
 
