@@ -3,6 +3,13 @@ frappe.ui.form.on("EIR", {
 		frm.set_query("yard", () => ({
 			filters: { is_group: 0 },
 		}));
+		frm.set_query("destination", () => {
+			const filters = { is_group: 0 };
+			if (frm.doc.yard) {
+				filters.name = ["!=", frm.doc.yard];
+			}
+			return { filters };
+		});
 		frm.set_query("container_number", () => ({
 			query: "fleeto.fleeto.doctype.eir.eir.container_number_query",
 		}));
@@ -38,6 +45,36 @@ frappe.ui.form.on("EIR", {
 		}
 	},
 
+	after_save(frm) {
+		if (cint(frm.doc.docstatus) !== 1) {
+			return;
+		}
+		offer_manual_following_in(frm);
+	},
+
+	yard(frm) {
+		if (frm.doc.destination && frm.doc.yard && same_value(frm.doc.destination, frm.doc.yard)) {
+			frm.set_value("destination", "");
+		}
+		render_recent_container_chips(frm);
+		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm)) {
+			fetch_last_gate_in(frm);
+		}
+		setup_out_to_in_button(frm);
+	},
+
+	destination(frm) {
+		if (frm.doc.destination && frm.doc.yard && same_value(frm.doc.destination, frm.doc.yard)) {
+			frm.set_value("destination", "");
+			frappe.show_alert({
+				message: __("Destination cannot be the same as From yard."),
+				indicator: "orange",
+			});
+			return;
+		}
+		setup_out_to_in_button(frm);
+	},
+
 	gate_pass_type(frm) {
 		if (is_submitted(frm)) {
 			toggle_gate_fields(frm);
@@ -71,13 +108,6 @@ frappe.ui.form.on("EIR", {
 			return;
 		}
 		fetch_container_suggestion(frm);
-	},
-
-	yard(frm) {
-		render_recent_container_chips(frm);
-		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm)) {
-			fetch_last_gate_in(frm);
-		}
 	},
 
 	project_waybill(frm) {
@@ -130,9 +160,23 @@ function is_submitted(frm) {
 	return cint(frm.doc.docstatus) > 0;
 }
 
+function is_manual_eir(frm) {
+	return !(frm.doc.project_waybill || "").trim();
+}
+
+function has_destination(frm) {
+	return Boolean((frm.doc.destination || "").trim());
+}
+
 function setup_out_to_in_button(frm) {
 	frm.remove_custom_button(__("OUT → IN"));
-	if (frm.is_new() || frm.doc.gate_pass_type !== "OUT" || cint(frm.doc.docstatus) === 2) {
+	if (
+		frm.is_new() ||
+		frm.doc.gate_pass_type !== "OUT" ||
+		cint(frm.doc.docstatus) === 2 ||
+		!has_destination(frm) ||
+		!is_manual_eir(frm)
+	) {
 		return;
 	}
 
@@ -147,7 +191,9 @@ function setup_out_to_in_button(frm) {
 			if (
 				frm.is_new() ||
 				frm.doc.gate_pass_type !== "OUT" ||
-				cint(frm.doc.docstatus) === 2
+				cint(frm.doc.docstatus) === 2 ||
+				!has_destination(frm) ||
+				!is_manual_eir(frm)
 			) {
 				return;
 			}
@@ -166,7 +212,34 @@ function default_to_yard(frm) {
 	return "";
 }
 
+function create_following_in_at(frm, to_yard) {
+	const yard = (to_yard || "").trim();
+	if (!yard) {
+		return;
+	}
+	frappe.call({
+		method: "fleeto.fleeto.doctype.eir.eir.create_following_in",
+		args: {
+			out_eir: frm.doc.name,
+			to_yard: yard,
+		},
+		freeze: true,
+		freeze_message: __("Creating following IN..."),
+		callback(r) {
+			if (!r.message) {
+				return;
+			}
+			frappe.show_alert({
+				message: __("Following IN {0} created", [r.message]),
+				indicator: "green",
+			});
+			frappe.set_route("Form", "EIR", r.message);
+		},
+	});
+}
+
 function prompt_following_in(frm) {
+	const default_yard = default_to_yard(frm);
 	frappe.prompt(
 		[
 			{
@@ -175,7 +248,7 @@ function prompt_following_in(frm) {
 				fieldtype: "Link",
 				options: "Warehouse",
 				reqd: 1,
-				default: default_to_yard(frm),
+				default: default_yard,
 				get_query: () => ({
 					filters: {
 						is_group: 0,
@@ -185,43 +258,82 @@ function prompt_following_in(frm) {
 			},
 		],
 		(values) => {
-			frappe.call({
-				method: "fleeto.fleeto.doctype.eir.eir.create_following_in",
-				args: {
-					out_eir: frm.doc.name,
-					to_yard: values.to_yard,
-				},
-				freeze: true,
-				freeze_message: __("Creating following IN..."),
-				callback(r) {
-					if (!r.message) {
-						return;
-					}
-					frappe.show_alert({
-						message: __("Following IN {0} created", [r.message]),
-						indicator: "green",
-					});
-					frappe.set_route("Form", "EIR", r.message);
-				},
-			});
+			create_following_in_at(frm, values.to_yard);
 		},
 		__("Create following IN"),
 		__("Create")
 	);
 }
 
+function offer_manual_following_in(frm) {
+	if (
+		cint(frm.doc.docstatus) !== 1 ||
+		frm.doc.gate_pass_type !== "OUT" ||
+		!is_manual_eir(frm) ||
+		!has_destination(frm) ||
+		frm._fleeto_offered_following_in === frm.doc.name
+	) {
+		return;
+	}
+
+	frm._fleeto_offered_following_in = frm.doc.name;
+	frappe.call({
+		method: "fleeto.fleeto.doctype.eir.eir.get_following_in",
+		args: { out_eir: frm.doc.name },
+		callback(r) {
+			if (r.message) {
+				return;
+			}
+			const destination = frappe.utils.escape_html((frm.doc.destination || "").trim());
+			const dialog = new frappe.ui.Dialog({
+				title: __("Create following IN?"),
+				fields: [
+					{
+						fieldtype: "HTML",
+						options: `<div>
+							${__("Destination is set to <strong>{0}</strong>. Create an IN EIR at this yard now?", [
+								destination,
+							])}
+							<p class="text-muted" style="margin-top:8px;margin-bottom:0;">
+								${__("This is optional. You can also use OUT → IN later.")}
+							</p>
+						</div>`,
+					},
+				],
+				primary_action_label: __("Create IN"),
+				primary_action() {
+					dialog.hide();
+					create_following_in_at(frm, frm.doc.destination);
+				},
+				secondary_action_label: __("Not now"),
+				secondary_action() {
+					dialog.hide();
+				},
+			});
+			dialog.show();
+		},
+	});
+}
+
 function run_out_to_in(frm) {
+	if (!has_destination(frm)) {
+		frappe.msgprint(__("Set Destination (To) before creating a following IN."));
+		return;
+	}
+
 	if (cint(frm.doc.docstatus) === 1) {
 		prompt_following_in(frm);
 		return;
 	}
 
 	frappe.confirm(__("Submit this OUT EIR, then create the following IN?"), () => {
+		frm._fleeto_offered_following_in = frm.doc.name;
 		frm.save("Submit")
 			.then(() => {
 				prompt_following_in(frm);
 			})
 			.catch(() => {
+				frm._fleeto_offered_following_in = null;
 				frappe.show_alert({
 					message: __("OUT was not submitted. Fix errors, then try again."),
 					indicator: "red",

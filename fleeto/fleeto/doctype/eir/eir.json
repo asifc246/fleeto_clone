@@ -16,6 +16,7 @@
   "vehicle",
   "driver",
   "driver_name",
+  "yard_location",
   "column_break_fldh",
   "project_waybill",
   "yard",
@@ -110,6 +111,7 @@
    "fieldname": "project_waybill",
    "fieldtype": "Link",
    "label": "Project Waybill",
+   "no_copy": 1,
    "options": "Project Waybill",
    "read_only": 1
   },
@@ -125,12 +127,14 @@
   {
    "fieldname": "gate_in_time",
    "fieldtype": "Datetime",
-   "label": "Gate In Time"
+   "label": "Gate In Time",
+   "no_copy": 1
   },
   {
    "fieldname": "gate_out_time",
    "fieldtype": "Datetime",
-   "label": "Gate Out Time"
+   "label": "Gate Out Time",
+   "no_copy": 1
   },
   {
    "fieldname": "days_in_yard",
@@ -140,13 +144,15 @@
   },
   {
    "fieldname": "destination",
-   "fieldtype": "Data",
-   "label": "Destination"
+   "fieldtype": "Link",
+   "label": "Destination",
+   "options": "Warehouse"
   },
   {
    "fieldname": "stock_entry_ref",
    "fieldtype": "Link",
    "label": "Stock Entry Ref",
+   "no_copy": 1,
    "options": "Stock Entry",
    "read_only": 1
   },
@@ -156,13 +162,19 @@
    "fieldname": "remarks",
    "fieldtype": "Small Text",
    "label": "Remarks"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "yard_location",
+   "fieldtype": "Data",
+   "label": "Yard Location"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-10-01 12:50:34.615635",
+ "modified": "2026-10-12 12:38:09.768184",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "EIR",
