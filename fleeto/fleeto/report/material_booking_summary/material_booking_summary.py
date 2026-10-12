@@ -25,7 +25,7 @@ def get_columns():
         {"label": _("Order / CRO No"), "fieldname": "cro_or_order_no", "fieldtype": "Data", "width": 120},
         {"label": _("CRO No"), "fieldname": "cro_number", "fieldtype": "Data", "width": 110},
         {"label": _("Shipment No"), "fieldname": "shipment_number", "fieldtype": "Data", "width": 120},
-        {"label": _("Delivery No"), "fieldname": "delivery_number", "fieldtype": "Data", "width": 120},
+        {"label": _("Sales Order No"), "fieldname": "delivery_number", "fieldtype": "Data", "width": 120},
         {"label": _("Shipment Type"), "fieldname": "shipment_type", "fieldtype": "Data", "width": 120},
         {"label": _("Plant"), "fieldname": "plant", "fieldtype": "Data", "width": 110},
 
@@ -50,33 +50,35 @@ def get_columns():
         {"label": _("Qty"), "fieldname": "qty", "fieldtype": "Float", "width": 90},
         {"label": _("Pallet Qty"), "fieldname": "pallet_qty", "fieldtype": "Float", "width": 90},
 
+        {"label": _("Truck Qty"), "fieldname": "custom_truck_qty", "fieldtype": "Float", "width": 90},
+
         # ================= MATERIAL IN DETAILS =================
+        {"label": _("Operation Activity (In)"), "fieldname": "operation_activity_in", "fieldtype": "Data", "width": 135},
+        {"label": _("Route Activity (In)"), "fieldname": "route_activity_in", "fieldtype": "Data", "width": 125},
         {"label": _("Waybill (In)"), "fieldname": "waybill_in", "fieldtype": "Data", "width": 180},
-        {"label": _("Transporter (In)"), "fieldname": "transporter_in", "fieldtype": "Data", "width": 140},
+        {"label": _("Posting Date (In)"), "fieldname": "posting_date_in", "fieldtype": "Date", "width": 115},
+        {"label": _("Posting Time (In)"), "fieldname": "posting_time_in", "fieldtype": "Time", "width": 105},
+        {"label": _("Loading (In)"), "fieldname": "loading_in", "fieldtype": "Data", "width": 120},
+        {"label": _("Offloading (In)"), "fieldname": "offloading_in", "fieldtype": "Data", "width": 120},
         {"label": _("Vehicle (In)"), "fieldname": "vehicle_in", "fieldtype": "Data", "width": 110},
         {"label": _("Driver (In)"), "fieldname": "driver_in", "fieldtype": "Data", "width": 180},
         {"label": _("Driver Iqama (In)"), "fieldname": "driver_iqama_in", "fieldtype": "Data", "width": 140},
         {"label": _("Driver Phone (In)"), "fieldname": "driver_phone_in", "fieldtype": "Data", "width": 140},
-        {"label": _("Posting Date (In)"), "fieldname": "posting_date_in", "fieldtype": "Date", "width": 115},
-        {"label": _("Posting Time (In)"), "fieldname": "posting_time_in", "fieldtype": "Time", "width": 105},
-        {"label": _("Operation Activity (In)"), "fieldname": "operation_activity_in", "fieldtype": "Data", "width": 135},
-        {"label": _("Route Activity (In)"), "fieldname": "route_activity_in", "fieldtype": "Data", "width": 125},
-        {"label": _("Loading (In)"), "fieldname": "loading_in", "fieldtype": "Data", "width": 120},
-        {"label": _("Offloading (In)"), "fieldname": "offloading_in", "fieldtype": "Data", "width": 120},
-
+        {"label": _("Transporter (In)"), "fieldname": "transporter_in", "fieldtype": "Data", "width": 140},
+        
         # ================= MATERIAL OUT DETAILS =================
+        {"label": _("Operation Activity (Out)"), "fieldname": "operation_activity_out", "fieldtype": "Data", "width": 135},
+        {"label": _("Route Activity (Out)"), "fieldname": "route_activity_out", "fieldtype": "Data", "width": 125},
         {"label": _("Waybill (Out)"), "fieldname": "waybill_out", "fieldtype": "Data", "width": 180},
-        {"label": _("Transporter (Out)"), "fieldname": "transporter_out", "fieldtype": "Data", "width": 140},
+        {"label": _("Posting Date (Out)"), "fieldname": "posting_date_out", "fieldtype": "Date", "width": 115},
+        {"label": _("Posting Time (Out)"), "fieldname": "posting_time_out", "fieldtype": "Time", "width": 105},
+        {"label": _("Loading (Out)"), "fieldname": "loading_out", "fieldtype": "Data", "width": 120},
+        {"label": _("Offloading (Out)"), "fieldname": "offloading_out", "fieldtype": "Data", "width": 120},
         {"label": _("Vehicle (Out)"), "fieldname": "vehicle_out", "fieldtype": "Data", "width": 110},
         {"label": _("Driver (Out)"), "fieldname": "driver_out", "fieldtype": "Data", "width": 180},
         {"label": _("Driver Iqama (Out)"), "fieldname": "driver_iqama_out", "fieldtype": "Data", "width": 140},
         {"label": _("Driver Phone (Out)"), "fieldname": "driver_phone_out", "fieldtype": "Data", "width": 140},
-        {"label": _("Posting Date (Out)"), "fieldname": "posting_date_out", "fieldtype": "Date", "width": 115},
-        {"label": _("Posting Time (Out)"), "fieldname": "posting_time_out", "fieldtype": "Time", "width": 105},
-        {"label": _("Operation Activity (Out)"), "fieldname": "operation_activity_out", "fieldtype": "Data", "width": 135},
-        {"label": _("Route Activity (Out)"), "fieldname": "route_activity_out", "fieldtype": "Data", "width": 125},
-        {"label": _("Loading (Out)"), "fieldname": "loading_out", "fieldtype": "Data", "width": 120},
-        {"label": _("Offloading (Out)"), "fieldname": "offloading_out", "fieldtype": "Data", "width": 120}
+        {"label": _("Transporter (Out)"), "fieldname": "transporter_out", "fieldtype": "Data", "width": 140}, 
     ]
 
 
@@ -146,7 +148,8 @@ def get_data(filters):
             so.custom_operation_type,
             so.custom_shipment_number,
             so.custom_delivery_number,
-            so.custom_shipment_type
+            so.custom_shipment_type,
+            so.custom_truck_qty
         FROM `tabSales Order` so
         {where_clause}
         ORDER BY so.custom_booking_date DESC, so.creation DESC
@@ -479,6 +482,7 @@ def get_data(filters):
                 "qty": mat.get("qty"),
                 "pallet_qty": mat.get("pallet_qty"),
                 "unique_name": u_key,
+                "custom_truck_qty": so.custom_truck_qty if is_first_material else None,
 
                 # Inbound Details
                 "waybill_in": waybill_in_link,
@@ -681,5 +685,166 @@ def export_custom_excel(filters=None):
     output.seek(0)
 
     frappe.response['filename'] = f"Material_Booking_Summary_{from_date_formatted}_to_{to_date_formatted}.xlsx"
+    frappe.response['filecontent'] = output.getvalue()
+    frappe.response['type'] = 'binary'
+
+
+@frappe.whitelist()
+def export_template_excel(filters=None):
+    if isinstance(filters, str):
+        filters = frappe.parse_json(filters)
+    filters = filters or {}
+
+    _, data = execute(filters)
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Dispatch Report"
+    ws.sheet_view.showGridLines = True
+
+    # Exact columns from template image
+    template_columns = [
+        ("sr", "Sr:"),
+        ("delivery_number", "Delivery:"),
+        ("shipment_number", "Shipment:"),
+        ("cro_or_order_no", "S/O No:"),
+        ("material_customer_name", "Name of the Ship-to Party:"),
+        ("material", "Product Description:"),
+        ("custom_truck_qty", "No. of Trucks:"),
+        ("pallet_qty", "Pallet"),
+        ("qty", "Quantity:"),
+        ("destination_point", "Destination Point:"),
+        ("plant_description", "Plant Description:"),
+        ("loading_date", "Loading Date:"),
+        ("load_eta_etd", "Load ETA / ETD:"),
+        ("comments", "Comments"),
+        ("mt_status", "MT Status:"),
+        ("in_out_date", "IN/OUT Date:"),
+        ("bring_by", "Bring By:"),
+        ("deliver_by", "Deliver By:"),
+        ("driver_name", "Drivers Name:"),
+        ("driver_phone", "Mobile No:"),
+        ("remarks", "Remarks:")
+    ]
+
+    # Styling components matching screenshot: Yellow headers, solid thin borders
+    yellow_header_fill = PatternFill(start_color="FFF200", end_color="FFF200", fill_type="solid")
+    header_font = Font(name="Calibri", size=10, bold=True, color="000000")
+    data_font = Font(name="Calibri", size=10, color="000000")
+    
+    thin_black = Side(style='thin', color='000000')
+    border_all = Border(left=thin_black, right=thin_black, top=thin_black, bottom=thin_black)
+    
+    clean_tag_regex = re.compile(r'<.*?>')
+
+    def fmt_slash_date(val):
+        if not val or val == "-":
+            return ""
+        try:
+            d = str(val).split(" ")[0].split("-")
+            return f"{int(d[2])}/{int(d[1])}/{d[0]}"
+        except Exception:
+            return str(val)
+
+    # 1. Render Header Row (Row 2, Column B onward as displayed in layout)
+    header_row = 2
+    start_col = 2  # Column B
+
+    for col_idx, (_, label) in enumerate(template_columns, start_col):
+        cell = ws.cell(row=header_row, column=col_idx, value=label)
+        cell.font = header_font
+        cell.fill = yellow_header_fill
+        cell.border = border_all
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    ws.row_dimensions[header_row].height = 24
+
+    # 2. Render Data Rows
+    current_row = 3
+    sr_counter = 1
+    
+    # Track SO row spans for vertical merging of "No. of Trucks"
+    so_row_ranges = {}
+
+    for r in data:
+        so_name = r.get("sales_order") or r.get("_parent_so")
+        if so_name not in so_row_ranges:
+            so_row_ranges[so_name] = [current_row, current_row]
+        else:
+            so_row_ranges[so_name][1] = current_row
+
+        # Value resolutions
+        row_values = {
+            "sr": sr_counter,
+            "delivery_number": r.get("delivery_number") or "",
+            "shipment_number": r.get("shipment_number") or "",
+            "cro_or_order_no": r.get("cro_or_order_no") or "",
+            "material_customer_name": r.get("material_customer_name") or "",
+            "material": r.get("material") or "",
+            "custom_truck_qty": r.get("custom_truck_qty") or "",
+            "pallet_qty": int(flt(r.get("pallet_qty"))) if flt(r.get("pallet_qty")) else "",
+            "qty": flt(r.get("qty")),
+            "destination_point": r.get("offloading_out") or r.get("yard") or "",
+            "plant_description": r.get("plant") or r.get("loading_in") or "",
+            "loading_date": fmt_slash_date(r.get("posting_date_in") or r.get("booking_date")),
+            "load_eta_etd": fmt_slash_date(r.get("posting_date_out")),
+            "comments": "DISPATCHED" if r.get("out_status") == "Completed" else (r.get("out_status") or ""),
+            "mt_status": "GATE/OUT" if r.get("waybill_out_clean") else ("GATE/IN" if r.get("waybill_in_clean") else ""),
+            "in_out_date": fmt_slash_date(r.get("posting_date_out") or r.get("posting_date_in")),
+            "bring_by": r.get("vehicle_in") or "",
+            "deliver_by": r.get("vehicle_out") or "",
+            "driver_name": r.get("driver_out") or r.get("driver_in") or "",
+            "driver_phone": r.get("driver_phone_out") or r.get("driver_phone_in") or "",
+            "remarks": r.get("yard") or r.get("operation_type") or ""
+        }
+
+        for col_idx, (key, _) in enumerate(template_columns, start_col):
+            val = row_values.get(key, "")
+            
+            if isinstance(val, str) and "<" in val:
+                val = re.sub(clean_tag_regex, '', val).strip()
+
+            cell = ws.cell(row=current_row, column=col_idx)
+            cell.font = data_font
+            cell.border = border_all
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+
+            # Numeric precision matching the screenshot
+            if key == "qty" and val != "":
+                cell.value = flt(val)
+                cell.number_format = "#,##0.000"
+            elif key in ["pallet_qty", "custom_truck_qty", "sr"] and val != "":
+                cell.value = cint(val)
+                cell.number_format = "0"
+            else:
+                cell.value = str(val) if val != "-" else ""
+
+        ws.row_dimensions[current_row].height = 20
+        sr_counter += 1
+        current_row += 1
+
+    # 3. Merge "No. of Trucks:" vertically when multiple items share one Sales Order
+    truck_col_idx = start_col + [k for k, _ in template_columns].index("custom_truck_qty")
+    truck_col_letter = get_column_letter(truck_col_idx)
+
+    for so_name, (start_r, end_r) in so_row_ranges.items():
+        if end_r > start_r:
+            ws.merge_cells(f"{truck_col_letter}{start_r}:{truck_col_letter}{end_r}")
+            # Re-center merged cell
+            ws[f"{truck_col_letter}{start_r}"].alignment = Alignment(horizontal="center", vertical="center")
+
+    # 4. Column width auto-fit
+    for col in ws.columns:
+        col_letter = get_column_letter(col[0].column)
+        if col[0].column < start_col or col[0].column >= start_col + len(template_columns):
+            continue
+        max_len = max(len(str(cell.value or '')) for cell in col[1:])
+        ws.column_dimensions[col_letter].width = max(max_len + 3, 11)
+
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+
+    frappe.response['filename'] = f"Truck_Dispatch_Template_{nowdate()}.xlsx"
     frappe.response['filecontent'] = output.getvalue()
     frappe.response['type'] = 'binary'

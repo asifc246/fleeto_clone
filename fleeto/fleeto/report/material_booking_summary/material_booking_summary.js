@@ -77,7 +77,7 @@ frappe.query_reports["Material Booking Summary"] = {
         },
         {
             fieldname: "custom_delivery_number",
-            label: __("Delivery Number"),
+            label: __("Sales Order Number"),
             fieldtype: "Data"
         },
         {
@@ -164,6 +164,13 @@ frappe.query_reports["Material Booking Summary"] = {
             const download_url = `/api/method/${method}?filters=${encodeURIComponent(JSON.stringify(filters))}`;
 
             // Trigger file download
+            window.open(download_url, "_blank");
+        }, __("Export"));
+
+        report.page.add_inner_button(__("Excel Export Requested"), function() {
+            const filters = report.get_values();
+            const method = "fleeto.fleeto.report.material_booking_summary.material_booking_summary.export_template_excel";
+            const download_url = `/api/method/${method}?filters=${encodeURIComponent(JSON.stringify(filters))}`;
             window.open(download_url, "_blank");
         }, __("Export"));
 
@@ -968,15 +975,15 @@ function render_dashboard_panel(payload, report) {
                                 <div class="bd-val">${frappe.utils.escape_html(so.custom_shipment_number || "-")}</div>
                             </div>
                             <div class="col-6 mb-2">
-                                <div class="bd-lbl">${__("Delivery Number")}</div>
+                                <div class="bd-lbl">${__("Sales Order Number")}</div>
                                 <div class="bd-val">${frappe.utils.escape_html(so.custom_delivery_number || "-")}</div>
                             </div>
                             <div class="col-6 mb-2">
-                                <div class="bd-lbl">${__("Plant / Origin")}</div>
+                                <div class="bd-lbl">${__("Loading")}</div>
                                 <div class="bd-val">${frappe.utils.escape_html(payload.loading_place)}</div>
                             </div>
                             <div class="col-6 mb-2">
-                                <div class="bd-lbl">${__("Yard / Destination")}</div>
+                                <div class="bd-lbl">${__("Off-loading")}</div>
                                 <div class="bd-val">${frappe.utils.escape_html(payload.discharge_place)}</div>
                             </div>
                             <div class="col-6 mb-2">
