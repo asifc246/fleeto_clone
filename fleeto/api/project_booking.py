@@ -95,8 +95,6 @@ CONTAINER_WEIGHT_LIMITS_TONS = {
 #             title=_("Duplicate Booking Entry"),
 #         )
 
-import frappe
-from frappe import _
 
 def validate_sales_order_routes(doc, method=None):
     # --- 1. Route Validation & Status Update ---
@@ -188,6 +186,52 @@ def validate_sales_order_routes(doc, method=None):
             ),
             title=_("Duplicate Booking Entry"),
         )
+
+def populate_empty_material_unique_names(doc,method):
+    """Fills unique_name for custom_material_details rows after submit
+
+    only if the field is currently unset, blank, or whitespace.
+    """
+    materials = doc.get("custom_material_details") or []
+    parent_prefix = doc.name or "NEW"
+
+    for row in materials:
+        current_val = (
+            getattr(row, "unique_name", None) or row.get("unique_name") or ""
+        ).strip()
+
+        # Target only empty/unset rows
+        if not current_val:
+            customer = (
+                getattr(row, "customer_name", None)
+                or row.get("customer_name")
+                or "NA"
+            ).strip().replace(" ", "-")
+
+            material = (
+                getattr(row, "material", None)
+                or row.get("material")
+                or "NA"
+            ).strip().replace(" ", "-")
+
+            idx = getattr(row, "idx", None) or row.get("idx") or 1
+            generated_name = f"{parent_prefix}-{customer}-{material}-{idx}"
+
+            # 1. Update in-memory row
+            row.unique_name = generated_name
+
+            # 2. Persist directly to DB (bypasses submit lock)
+            row_doctype = getattr(row, "doctype", None) or row.get("doctype")
+            row_name = getattr(row, "name", None) or row.get("name")
+
+            if row_doctype and row_name:
+                frappe.db.set_value(
+                    row_doctype,
+                    row_name,
+                    "unique_name",
+                    generated_name,
+                    update_modified=False,
+                )
 
 # def _calculate_route_amounts(km: float, fuel_average: float, diesel_price: float) -> dict:
 #     km = flt(km)
@@ -697,7 +741,7 @@ def flag_submitted_child_records(docname, doctype):
     if doc.docstatus != 1:
         frappe.throw(_("This action is only allowed on submitted documents."))
 
-    tables = ['custom_containers', 'custom_route_details']
+    tables = ['custom_containers', 'custom_route_details','custom_material_details']
 
     for table_name in tables:
         child_rows = doc.get(table_name) or []
@@ -719,7 +763,7 @@ def unflag_submitted_child_records(docname, doctype):
     if doc.docstatus != 1:
         frappe.throw(_("This action is only allowed on submitted documents."))
 
-    tables = ['custom_containers', 'custom_route_details']
+    tables = ['custom_containers', 'custom_route_details','custom_material_details']
 
     for table_name in tables:
         child_rows = doc.get(table_name) or []

@@ -236,7 +236,8 @@ if (frm.doc.docstatus === 1) {
             setup_unlock_button(frm)
             apply_grid_controls(frm);
             lock_submitted_child_rows(frm, 'custom_containers');
-            lock_submitted_child_rows(frm, 'custom_route_details'); // replace with your actual fieldname
+            lock_submitted_child_rows(frm, 'custom_route_details');
+            lock_submitted_child_rows(frm, 'custom_material_details'); // replace with your actual fieldname
         }
 
         
@@ -348,6 +349,8 @@ if (frm.doc.docstatus === 1) {
             return;
         }
 
+        if (frm.doc.docstatus == 0){
+
         frappe.call({
             method: 'fleeto.api.project_booking.get_booking_items',
             args: {
@@ -371,6 +374,7 @@ if (frm.doc.docstatus === 1) {
                 frm.refresh_field('items');
             }
         });
+        }
     },
     
     custom_transporter(frm) {
@@ -384,17 +388,45 @@ if (frm.doc.docstatus === 1) {
         render_route_progress_bar(frm);
     },
     custom_truck_qty: function(frm) {
-        generate_material_rows(frm);
-        update_activity_options(frm)
+        if (frm.doc.docstatus === 0) {
+            generate_material_rows(frm);
+        }
+        update_activity_options(frm);
     },
     custom_weight: function(frm) {
-        generate_material_rows(frm);
+        if (frm.doc.docstatus === 0) {
+            generate_material_rows(frm);
+        }
     },
     custom_material: function(frm) {
-        generate_material_rows(frm);
+        if (frm.doc.docstatus === 0) {
+            generate_material_rows(frm);
+        }
     },
     custom_material_customer_name: function(frm) {
-        generate_material_rows(frm);
+        if (frm.doc.docstatus === 0) {
+            generate_material_rows(frm);
+        }
+    },
+    custom_order_number_or_cro_number: function(frm) {
+        if (!frm.doc.custom_order_number_or_cro_number) return;
+
+        frappe.db.get_value('Sales Order', {
+            custom_order_number_or_cro_number: frm.doc.custom_order_number_or_cro_number,
+            name: ['!=', frm.doc.name]
+        }, 'name').then(r => {
+            console.log(r)
+            if (r && r.message && r.message.name) {
+                frappe.msgprint({
+                    title: __('Duplicate Found'),
+                    indicator: 'red',
+                    message: __('Order / CRO Number {0} already exists in Sales Order {1}.', [
+                        frm.doc.custom_order_number_or_cro_number,
+                        r.message.name
+                    ])
+                });
+            }
+        });
     }
 });
 
@@ -1612,7 +1644,7 @@ function parse_multiselect_fields(value) {
 function setup_unlock_button(frm) {
     if (frm.doc.docstatus !== 1) return;
 
-    frm.add_custom_button(__('Update & Lock Tables'), () => {
+    frm.add_custom_button(__('Update and Lock Tables'), () => {
         frappe.confirm(__('Lock existing rows and allow adding new rows?'), () => {
             frappe.call({
                 method: 'fleeto.api.project_booking.flag_submitted_child_records',
@@ -1650,7 +1682,7 @@ function setup_unlock_button(frm) {
                 freeze_message: __('Unlocking records...'),
                 callback: function (r) {
                     if (r.message) {
-                        const tables = ['custom_containers', 'custom_route_details'];
+                        const tables = ['custom_containers', 'custom_route_details','custom_material_details'];
                         frm.custom_tables_unlocked = true;
 
                         tables.forEach((fieldname) => {
@@ -1673,7 +1705,7 @@ function setup_unlock_button(frm) {
 }
 
 function apply_grid_controls(frm) {
-    const tables = ['custom_containers', 'custom_route_details'];
+    const tables = ['custom_containers', 'custom_route_details','custom_material_details'];
 
     tables.forEach((fieldname) => {
         const field = frm.get_field(fieldname);

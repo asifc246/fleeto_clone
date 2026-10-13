@@ -72,6 +72,7 @@ doc_events = {
 	},
 	"Sales Order": {
 		"validate": "fleeto.api.project_booking.validate_sales_order_routes",
+        "on_change":"fleeto.api.project_booking.populate_empty_material_unique_names"
 	},
 	"Sales Invoice": {
 		"on_submit": "fleeto.api.sales_invoice.on_submit_sales_invoice",
