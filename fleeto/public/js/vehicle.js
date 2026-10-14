@@ -8,13 +8,13 @@ frappe.ui.form.on("Vehicle", {
 	validate(frm) {
 		const license_plate = (frm.doc.license_plate || "").trim();
 		if (!license_plate) return;
-		if (/^[0-9]{2,} [A-Z]{3}$/.test(license_plate)) return;
+		if (/^[0-9]+ [A-Z]{2,}$/.test(license_plate)) return;
 		frappe.msgprint({
 			title: __("Invalid License Plate"),
 			indicator: "red",
 			message: __(
-				"License Plate must be like {0} (2 or more digits, a space, then 3 capital letters).",
-				["12 ADB"]
+				"License Plate must be like {0} (numbers, a space, then 2 or more capital letters).",
+				["1324 ADB"]
 			),
 		});
 		frappe.validated = false;

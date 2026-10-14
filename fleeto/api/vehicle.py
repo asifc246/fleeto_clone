@@ -3,7 +3,7 @@ import re
 import frappe
 from frappe import _
 
-LICENSE_PLATE_PATTERN = re.compile(r"^[0-9]{2,} [A-Z]{3}$")
+LICENSE_PLATE_PATTERN = re.compile(r"^[0-9]+ [A-Z]{2,}$")
 
 
 def validate_vehicle_license_plate(doc, method=None):
@@ -13,8 +13,8 @@ def validate_vehicle_license_plate(doc, method=None):
 	if LICENSE_PLATE_PATTERN.fullmatch(license_plate):
 		return
 	frappe.throw(
-		_("License Plate must be like {0} (2 or more digits, a space, then 3 capital letters).").format(
-			"12 ADB"
+		_("License Plate must be like {0} (numbers, a space, then 2 or more capital letters).").format(
+			"1324 ADB"
 		),
 		title=_("Invalid License Plate"),
 	)

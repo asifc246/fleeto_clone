@@ -92,14 +92,14 @@ frappe.ui.form.VehicleQuickEntryForm = class VehicleQuickEntryForm extends (
 		license_plate = (license_plate || "").trim();
 		if (!license_plate) return false;
 
-		const regex = /^[0-9]{2,} [A-Z]{3}$/;
+		const regex = /^[0-9]+ [A-Z]{2,}$/;
 		if (!regex.test(license_plate)) {
 			frappe.msgprint({
 				title: __("Invalid License Plate"),
 				indicator: "red",
 				message: __(
-					"License Plate must be like {0} (2 or more digits, a space, then 3 capital letters).",
-					["<b>12 ADB</b>"]
+					"License Plate must be like {0} (numbers, a space, then 2 or more capital letters).",
+					["<b>1324 ADB</b>"]
 				),
 			});
 			return false;
