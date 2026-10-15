@@ -13,26 +13,50 @@ frappe.ui.form.on("EIR", {
 		frm.set_query("container_number", () => ({
 			query: "fleeto.fleeto.doctype.eir.eir.container_number_query",
 		}));
-		frm.set_df_property(
-			"container_number",
-			"description",
-			__("Search by container, type, or yard. In yard → use OUT; Not in yard → use IN.")
-		);
+		if (frm.fields_dict.inbound_entry) {
+			frm.set_query("inbound_entry", () => ({
+				query: "fleeto.fleeto.doctype.eir.eir.inbound_entry_query",
+				filters: {
+					container_number: (frm.doc.container_number || "").trim(),
+				},
+			}));
+		}
+		if (frm.fields_dict.release_order) {
+			frm.set_query("release_order", () => ({
+				query: "fleeto.fleeto.doctype.release_order.release_order.release_order_query",
+				filters: {
+					container_type: (frm.doc.container_type || "").trim(),
+					line: (frm.doc.customer || "").trim(),
+				},
+			}));
+		}
 	},
 
 	onload(frm) {
 		frm._fleeto_from_waybill = Boolean(frm.doc.project_waybill);
 		frm._fleeto_prev_gate_type = frm.doc.gate_pass_type || null;
+		frm._fleeto_prev_condition = frm.doc.condition || null;
 		const container_field = frm.get_field("container_number");
 		if (container_field && container_field.df) {
 			container_field.df.ignore_link_validation = 1;
 		}
+		apply_pending_eir_defaults(frm);
 	},
 
 	refresh(frm) {
+		apply_eir_compact_layout(frm);
+		apply_pending_eir_defaults(frm);
+		toggle_container_number_help(frm);
 		toggle_waybill_field(frm);
 		toggle_gate_fields(frm);
+		toggle_condition_fields(frm);
+		setup_damage_add_button(frm);
+		setup_repair_button(frm);
+		set_default_inspected_by(frm);
+		render_inbound_view(frm);
+		render_release_order_view(frm);
 		frm._fleeto_prev_gate_type = frm.doc.gate_pass_type || frm._fleeto_prev_gate_type;
+		frm._fleeto_prev_condition = frm.doc.condition || frm._fleeto_prev_condition;
 		const container_field = frm.get_field("container_number");
 		if (container_field && container_field.df) {
 			container_field.df.ignore_link_validation = 1;
@@ -76,6 +100,9 @@ frappe.ui.form.on("EIR", {
 	},
 
 	gate_pass_type(frm) {
+		toggle_waybill_field(frm);
+		render_inbound_view(frm);
+		render_release_order_view(frm);
 		if (is_submitted(frm)) {
 			toggle_gate_fields(frm);
 			return;
@@ -83,6 +110,49 @@ frappe.ui.form.on("EIR", {
 		const previous_type = frm._fleeto_prev_gate_type;
 		frm._fleeto_prev_gate_type = frm.doc.gate_pass_type;
 		sync_gate_times(frm, { previous_type });
+	},
+
+	condition(frm) {
+		const next = (frm.doc.condition || "").trim();
+		const prev = (frm._fleeto_prev_condition || "").trim();
+		if (prev === "Damaged" && next === "Sound") {
+			frappe.msgprint({
+				title: __("Repair not verified"),
+				indicator: "orange",
+				message: __(
+					"Condition changed from Damaged to Sound. Create or complete a Container Repair to confirm the fix."
+				),
+			});
+		}
+		frm._fleeto_prev_condition = next;
+		toggle_condition_fields(frm);
+		setup_damage_add_button(frm);
+		setup_repair_button(frm);
+		if (next === "Damaged") {
+			open_damage_selection_dialog(frm);
+		}
+	},
+
+	validate(frm) {
+		if ((frm.doc.condition || "").trim() !== "Damaged") {
+			return;
+		}
+		const rows = (frm.doc.damage_details || []).filter((row) => {
+			return (
+				(row.location || "").trim() ||
+				(row.damage_type || "").trim() ||
+				(row.notes || "").trim() ||
+				(row.photo || "").trim()
+			);
+		});
+		if (!rows.length) {
+			frappe.validated = false;
+			frappe.msgprint({
+				title: __("Damage required"),
+				indicator: "red",
+				message: __("Add at least one damage line when Condition is Damaged."),
+			});
+		}
 	},
 
 	gate_out_time(frm) {
@@ -98,6 +168,7 @@ frappe.ui.form.on("EIR", {
 		const container = (frm.doc.container_number || "").trim();
 		if (!container) {
 			clear_container_suggestion(frm);
+			clear_inbound_view(frm);
 			return;
 		}
 		if (frm._fleeto_from_waybill && frm.doc.project_waybill) {
@@ -108,6 +179,32 @@ frappe.ui.form.on("EIR", {
 			return;
 		}
 		fetch_container_suggestion(frm);
+		maybe_link_inbound_entry(frm);
+		render_inbound_view(frm);
+	},
+
+	inbound_entry(frm) {
+		toggle_waybill_field(frm);
+		render_inbound_view(frm);
+		apply_inbound_container_size(frm);
+	},
+
+	release_order(frm) {
+		toggle_waybill_field(frm);
+		render_release_order_view(frm);
+		apply_release_order_defaults(frm);
+	},
+
+	container_type(frm) {
+		if (frm.fields_dict.release_order) {
+			frm.set_query("release_order", () => ({
+				query: "fleeto.fleeto.doctype.release_order.release_order.release_order_query",
+				filters: {
+					container_type: (frm.doc.container_type || "").trim(),
+					line: (frm.doc.customer || "").trim(),
+				},
+			}));
+		}
 	},
 
 	project_waybill(frm) {
@@ -158,6 +255,16 @@ frappe.ui.form.on("EIR", {
 
 function is_submitted(frm) {
 	return cint(frm.doc.docstatus) > 0;
+}
+
+function toggle_container_number_help(frm) {
+	frm.set_df_property(
+		"container_number",
+		"description",
+		is_submitted(frm)
+			? ""
+			: __("Search by container, type, or yard. In yard → use OUT; Not in yard → use IN.")
+	);
 }
 
 function is_manual_eir(frm) {
@@ -431,10 +538,350 @@ function run_in_to_out(frm) {
 	});
 }
 
+function apply_pending_eir_defaults(frm) {
+	const pending = frappe.fleeto_new_eir_defaults;
+	if (!pending || !frm.is_new() || frm._fleeto_applied_eir_defaults) {
+		return;
+	}
+	frm._fleeto_applied_eir_defaults = true;
+	frappe.fleeto_new_eir_defaults = null;
+	if (pending.gate_pass_type) {
+		frm.doc.gate_pass_type = pending.gate_pass_type;
+	}
+	if (pending.customer && !(frm.doc.customer || "").trim()) {
+		frm.doc.customer = pending.customer;
+	}
+	if (pending.yard && !(frm.doc.yard || "").trim()) {
+		frm.doc.yard = pending.yard;
+	}
+	if (pending.release_order && frm.fields_dict.release_order) {
+		frm.doc.release_order = pending.release_order;
+	}
+	["gate_pass_type", "customer", "yard", "release_order"].forEach((field) => {
+		if (frm.fields_dict[field]) {
+			frm.refresh_field(field);
+		}
+	});
+}
+
+function apply_eir_compact_layout(frm) {
+	frappe.dom.set_style(
+		`
+		[data-doctype="EIR"] .form-layout .form-column .frappe-control {
+			margin-bottom: 4px;
+		}
+		[data-doctype="EIR"] .form-layout .form-section {
+			margin: 0;
+			padding-top: 4px;
+			padding-bottom: 4px;
+		}
+		[data-doctype="EIR"] .form-layout .section-body {
+			padding-top: 2px;
+		}
+		[data-doctype="EIR"] .form-dashboard {
+			display: none;
+		}
+	`,
+		"fleeto-eir-compact"
+	);
+}
+
 function toggle_waybill_field(frm) {
 	const has_waybill = Boolean(frm.doc.project_waybill);
 	frm.set_df_property("project_waybill", "hidden", has_waybill ? 0 : 1);
 	frm.set_df_property("project_waybill", "read_only", 1);
+	if (frm.fields_dict.stock_entry_ref) {
+		frm.set_df_property(
+			"stock_entry_ref",
+			"hidden",
+			(frm.doc.stock_entry_ref || "").trim() ? 0 : 1
+		);
+	}
+	if (frm.fields_dict.inbound_entry) {
+		const is_in = frm.doc.gate_pass_type === "IN";
+		frm.set_df_property("inbound_entry", "hidden", is_in ? 0 : 1);
+		frm.set_df_property("inbound_entry", "read_only", is_submitted(frm) ? 1 : 0);
+	}
+	if (frm.fields_dict.release_order) {
+		const is_out = frm.doc.gate_pass_type === "OUT";
+		frm.set_df_property("release_order", "hidden", is_out ? 0 : 1);
+		frm.set_df_property("release_order", "read_only", is_submitted(frm) ? 1 : 0);
+	}
+}
+
+function clear_inbound_view(frm) {
+	const field = frm.fields_dict.inbound_entry;
+	if (field && field.$wrapper) {
+		field.$wrapper.find(".fleeto-inbound-view").remove();
+	}
+	frm._fleeto_inbound_view_key = null;
+}
+
+function render_inbound_view(frm) {
+	clear_inbound_view(frm);
+	if (!frm.fields_dict.inbound_entry || frm.doc.gate_pass_type !== "IN") {
+		return;
+	}
+	const inbound = (frm.doc.inbound_entry || "").trim();
+	if (!inbound) {
+		return;
+	}
+	const container = (frm.doc.container_number || "").trim();
+	const key = `${inbound}|${container}`;
+	frm._fleeto_inbound_view_key = key;
+	frappe.call({
+		method: "fleeto.fleeto.doctype.eir.eir.get_inbound_summary",
+		args: {
+			inbound_entry: inbound,
+			container_number: container,
+		},
+		callback(r) {
+			if (frm._fleeto_inbound_view_key !== key) {
+				return;
+			}
+			const data = r.message;
+			if (!data) {
+				return;
+			}
+			const field = frm.get_field("inbound_entry");
+			if (!field || !field.$wrapper) {
+				return;
+			}
+			field.$wrapper.find(".fleeto-inbound-view").remove();
+			field.$wrapper.append(build_inbound_view_html(data));
+		},
+	});
+}
+
+function build_inbound_view_html(data) {
+	const cells = [];
+	const push = (label, value) => {
+		if (value === null || value === undefined || value === "") {
+			return;
+		}
+		cells.push(
+			`<div style="min-width:0;">
+				<div class="fleeto-inbound-label" style="font-size:11px;line-height:1.2;color:var(--primary);font-weight:600;">${frappe.utils.escape_html(
+					label
+				)}</div>
+				<div style="font-size:12px;line-height:1.25;word-break:break-word;color:var(--text-color);">${frappe.utils.escape_html(
+					String(value)
+				)}</div>
+			</div>`
+		);
+	};
+
+	push(__("Project"), data.project);
+	push(__("Shiping Line"), data.line);
+	push(__("Agent"), data.agent);
+	push(__("Vessel"), data.vessel_name);
+	push(__("Voyage"), data.voyage);
+
+	if (data.eta) {
+		let eta_text = frappe.datetime.str_to_user(data.eta);
+		if (data.days_left !== null && data.days_left !== undefined) {
+			if (data.days_left < 0) {
+				eta_text += ` · ${__("Overdue {0}d", [Math.abs(data.days_left)])}`;
+			} else if (data.days_left === 0) {
+				eta_text += ` · ${__("Due today")}`;
+			} else {
+				eta_text += ` · ${__("{0}d left", [data.days_left])}`;
+			}
+		}
+		push(__("E.T.A"), eta_text);
+	}
+
+	push(__("Received"), data.received);
+	push(__("Remaining"), data.remaining);
+	if (data.container_status) {
+		push(__("Container"), data.container_status);
+	}
+
+	const open_link = `/app/inbound-entry/${encodeURIComponent(data.name)}`;
+	return `<div class="fleeto-inbound-view" style="margin-top:4px;padding:6px 8px;border:1px solid var(--border-color);border-radius:6px;background:var(--control-bg);">
+		<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+			<strong style="font-size:12px;color:var(--primary);">${__("Inbound")}</strong>
+			<a href="${open_link}" style="font-size:12px;">${__("Open")}</a>
+		</div>
+		<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;">
+			${cells.join("")}
+		</div>
+	</div>`;
+}
+
+function maybe_link_inbound_entry(frm) {
+	if (is_submitted(frm) || frm.doc.gate_pass_type !== "IN") {
+		return;
+	}
+	if ((frm.doc.inbound_entry || "").trim()) {
+		return;
+	}
+	const container = (frm.doc.container_number || "").trim();
+	if (!container) {
+		return;
+	}
+	frappe.call({
+		method: "fleeto.fleeto.doctype.eir.eir.find_inbound_for_container",
+		args: { container_number: container },
+		callback(r) {
+			const data = r.message;
+			if (!data || !data.inbound_entry) {
+				return;
+			}
+			if ((frm.doc.inbound_entry || "").trim()) {
+				return;
+			}
+			frm.set_value("inbound_entry", data.inbound_entry).then(() => {
+				if (data.size && !(frm.doc.container_type || "").trim()) {
+					frm.set_value("container_type", data.size);
+				}
+			});
+		},
+	});
+}
+
+function apply_inbound_container_size(frm) {
+	if (is_submitted(frm) || frm.doc.gate_pass_type !== "IN") {
+		return;
+	}
+	const inbound = (frm.doc.inbound_entry || "").trim();
+	const container = (frm.doc.container_number || "").trim();
+	if (!inbound || !container) {
+		return;
+	}
+	frappe.call({
+		method: "fleeto.fleeto.doctype.eir.eir.get_inbound_summary",
+		args: {
+			inbound_entry: inbound,
+			container_number: container,
+		},
+		callback(r) {
+			const size = ((r.message || {}).container_size || "").trim();
+			if (size && !(frm.doc.container_type || "").trim()) {
+				frm.set_value("container_type", size);
+			}
+		},
+	});
+}
+
+function clear_release_order_view(frm) {
+	const field = frm.fields_dict.release_order;
+	if (field && field.$wrapper) {
+		field.$wrapper.find(".fleeto-release-order-view").remove();
+	}
+	frm._fleeto_release_order_view_key = null;
+}
+
+function render_release_order_view(frm) {
+	clear_release_order_view(frm);
+	if (!frm.fields_dict.release_order || frm.doc.gate_pass_type !== "OUT") {
+		return;
+	}
+	const release_order = (frm.doc.release_order || "").trim();
+	if (!release_order) {
+		return;
+	}
+	const key = release_order;
+	frm._fleeto_release_order_view_key = key;
+	frappe.call({
+		method: "fleeto.fleeto.doctype.release_order.release_order.get_release_order_summary",
+		args: { release_order },
+		callback(r) {
+			if (frm._fleeto_release_order_view_key !== key) {
+				return;
+			}
+			const data = r.message;
+			if (!data) {
+				return;
+			}
+			const field = frm.get_field("release_order");
+			if (!field || !field.$wrapper) {
+				return;
+			}
+			field.$wrapper.find(".fleeto-release-order-view").remove();
+			field.$wrapper.append(build_release_order_view_html(data));
+		},
+	});
+}
+
+function build_release_order_view_html(data) {
+	const cells = [];
+	const push = (label, value) => {
+		if (value === null || value === undefined || value === "") {
+			return;
+		}
+		cells.push(
+			`<div style="min-width:0;">
+				<div class="fleeto-inbound-label" style="font-size:11px;line-height:1.2;color:var(--primary);font-weight:600;">${frappe.utils.escape_html(
+					label
+				)}</div>
+				<div style="font-size:12px;line-height:1.25;word-break:break-word;color:var(--text-color);">${frappe.utils.escape_html(
+					String(value)
+				)}</div>
+			</div>`
+		);
+	};
+
+	push(__("RelOrder No"), data.release_order_no);
+	push(__("Shiping Line"), data.line);
+	push(__("Shipper"), data.shipper);
+	push(__("Vessel"), data.vessel_name);
+	push(__("Voyage"), data.voyage);
+	if (data.fta) {
+		push(__("F.T.A"), frappe.datetime.str_to_user(data.fta));
+	}
+	push(__("Destination"), data.destination);
+	push(__("Booked"), data.booked);
+	push(__("Released"), data.released);
+	push(__("Balance"), data.balance);
+
+	const qty_lines = (data.quantities || [])
+		.map((row) => {
+			return `${row.size || "?"} · ${row.equipment_type || "BOX"}: ${cint(
+				row.released_qty
+			)}/${cint(row.booked_qty)}`;
+		})
+		.join(" · ");
+	if (qty_lines) {
+		push(__("Qty"), qty_lines);
+	}
+
+	const open_link = `/app/release-order/${encodeURIComponent(data.name)}`;
+	return `<div class="fleeto-release-order-view" style="margin-top:4px;padding:6px 8px;border:1px solid var(--border-color);border-radius:6px;background:var(--control-bg);">
+		<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+			<strong style="font-size:12px;color:var(--primary);">${__("Release Order")}</strong>
+			<a href="${open_link}" style="font-size:12px;">${__("Open")}</a>
+		</div>
+		<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;">
+			${cells.join("")}
+		</div>
+	</div>`;
+}
+
+function apply_release_order_defaults(frm) {
+	if (is_submitted(frm) || frm.doc.gate_pass_type !== "OUT") {
+		return;
+	}
+	const release_order = (frm.doc.release_order || "").trim();
+	if (!release_order) {
+		return;
+	}
+	frappe.call({
+		method: "fleeto.fleeto.doctype.release_order.release_order.get_release_order_summary",
+		args: { release_order },
+		callback(r) {
+			const data = r.message;
+			if (!data) {
+				return;
+			}
+			if (data.line && !(frm.doc.customer || "").trim()) {
+				frm.set_value("customer", data.line);
+			}
+			if (data.destination && !(frm.doc.yard || "").trim()) {
+				frm.set_value("yard", data.destination);
+			}
+		},
+	});
 }
 
 function toggle_gate_fields(frm) {
@@ -459,6 +906,251 @@ function toggle_gate_fields(frm) {
 		frm.set_df_property("yard", "label", __("Yard"));
 		frm.set_df_property("destination", "label", __("Destination"));
 	}
+}
+
+function set_default_inspected_by(frm) {
+	if (!frm.fields_dict.inspected_by) {
+		return;
+	}
+	if (frm.is_new() && !(frm.doc.inspected_by || "").trim()) {
+		frm.set_value("inspected_by", frappe.session.user);
+	}
+}
+
+const EIR_DAMAGE_LOCATIONS = [
+	"DOOR SIDE",
+	"RIGHT SIDE",
+	"FRONT SIDE",
+	"LEFT SIDE",
+	"ROOF / TOP",
+	"FLOOR",
+	"INTERIOR",
+	"UNDER SIDE",
+	"EXTERIOR",
+];
+
+const EIR_DAMAGE_TYPES = [
+	"BROKEN",
+	"LOOSE",
+	"CUT",
+	"DENT/BENT",
+	"DIRTY",
+	"FROZEN",
+	"HOLED",
+	"LEAK",
+	"RUSTY",
+	"LABELS",
+	"NAILS",
+	"MISSING",
+	"OIL STAINS",
+];
+
+function toggle_condition_fields(frm) {
+	if (!frm.fields_dict.condition) {
+		return;
+	}
+	const damaged = (frm.doc.condition || "").trim() === "Damaged";
+	if (frm.fields_dict.damage_details) {
+		frm.toggle_display("damage_details", damaged);
+		frm.set_df_property("damage_details", "cannot_add_rows", 1);
+	}
+}
+
+function setup_damage_add_button(frm) {
+	frm.remove_custom_button(__("Add Damage"));
+	if (!frm.fields_dict.damage_details) {
+		return;
+	}
+	if ((frm.doc.condition || "").trim() !== "Damaged") {
+		return;
+	}
+	frm.add_custom_button(__("Add Damage"), () => {
+		open_damage_selection_dialog(frm);
+	});
+}
+
+function setup_repair_button(frm) {
+	frm.remove_custom_button(__("Create Repair"));
+	frm.remove_custom_button(__("Open Repair"));
+	if (!frappe.model.can_read("Container Repair")) {
+		return;
+	}
+	const repair = (frm.doc.container_repair || "").trim();
+	if (repair) {
+		frm.add_custom_button(__("Open Repair"), () => {
+			frappe.set_route("Form", "Container Repair", repair);
+		});
+		return;
+	}
+	if ((frm.doc.condition || "").trim() !== "Damaged") {
+		return;
+	}
+	if (!frm.doc.name || frm.is_new()) {
+		return;
+	}
+	const rows = (frm.doc.damage_details || []).filter(
+		(row) => (row.location || "").trim() && (row.damage_type || "").trim()
+	);
+	if (!rows.length) {
+		return;
+	}
+	frm.add_custom_button(__("Create Repair"), () => {
+		frappe.call({
+			method: "fleeto.fleeto.doctype.container_repair.container_repair.create_from_eir",
+			args: { eir: frm.doc.name },
+			freeze: true,
+			callback(r) {
+				const data = r.message || {};
+				if (!data.name) {
+					return;
+				}
+				frm.reload_doc().then(() => {
+					frappe.set_route("Form", "Container Repair", data.name);
+				});
+			},
+		});
+	});
+}
+
+function open_damage_selection_dialog(frm, opts) {
+	opts = opts || {};
+	let selected_location = null;
+	let selected_type = null;
+
+	const option_btn = (value, group) =>
+		`<button type="button" class="btn btn-default fleeto-damage-opt" data-group="${group}" data-value="${frappe.utils.escape_html(
+			value
+		)}" style="display:block;width:100%;margin:0 0 6px;text-align:left;">
+			${frappe.utils.escape_html(value)}
+		</button>`;
+
+	const dialog = new frappe.ui.Dialog({
+		title: __("Damage Selection"),
+		size: "large",
+		fields: [
+			{
+				fieldname: "picker",
+				fieldtype: "HTML",
+			},
+			{
+				fieldname: "photo",
+				label: __("Photo"),
+				fieldtype: "Attach Image",
+			},
+			{
+				fieldname: "notes",
+				label: __("Notes"),
+				fieldtype: "Small Text",
+			},
+		],
+		primary_action_label: __("Add"),
+		primary_action(values) {
+			if (!selected_location || !selected_type) {
+				frappe.msgprint(__("Select Location and Damage Type."));
+				return;
+			}
+			const notes = ((values && values.notes) || "").trim();
+			const photo = ((values && values.photo) || "").trim();
+			const payload = {
+				location: selected_location,
+				damage_type: selected_type,
+				notes,
+				photo,
+			};
+			const add_row = () => {
+				if (opts.on_add) {
+					opts.on_add(payload);
+				} else {
+					frm.add_child("damage_details", payload);
+					frm.refresh_field("damage_details");
+					frappe.show_alert({
+						message: __("Added {0} · {1}", [selected_location, selected_type]),
+						indicator: "green",
+					});
+				}
+				selected_location = null;
+				selected_type = null;
+				dialog.set_value("photo", "");
+				dialog.set_value("notes", "");
+				paint();
+			};
+			const existing = (frm.doc.damage_details || []).some((row) => {
+				return (
+					(row.location || "").trim() === selected_location &&
+					(row.damage_type || "").trim() === selected_type
+				);
+			});
+			if (existing) {
+				frappe.confirm(
+					__("Damage already added: {0} · {1}. Add again?", [
+						selected_location,
+						selected_type,
+					]),
+					() => add_row()
+				);
+				return;
+			}
+			add_row();
+		},
+		secondary_action_label: __("Close"),
+		secondary_action() {
+			dialog.hide();
+		},
+	});
+
+	dialog.fields_dict.picker.$wrapper.html(`
+		<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+			<div>
+				<div style="background:#f8d7e3;padding:8px 10px;font-weight:600;margin-bottom:8px;">
+					${__("Location")}
+				</div>
+				<div class="fleeto-damage-locations">
+					${EIR_DAMAGE_LOCATIONS.map((v) => option_btn(v, "location")).join("")}
+				</div>
+			</div>
+			<div>
+				<div style="background:#f8d7e3;padding:8px 10px;font-weight:600;margin-bottom:8px;">
+					${__("Damage Type")}
+				</div>
+				<div class="fleeto-damage-types">
+					${EIR_DAMAGE_TYPES.map((v) => option_btn(v, "type")).join("")}
+				</div>
+			</div>
+		</div>
+		<p class="text-muted" style="margin-top:10px;margin-bottom:8px;">
+			${__("Select Location and Damage Type, optionally add Photo and Notes, then Add.")}
+		</p>
+	`);
+
+	const $wrap = dialog.fields_dict.picker.$wrapper;
+	const paint = () => {
+		$wrap.find(".fleeto-damage-opt").each(function () {
+			const $btn = $(this);
+			const group = $btn.data("group");
+			const value = $btn.data("value");
+			const active =
+				(group === "location" && value === selected_location) ||
+				(group === "type" && value === selected_type);
+			$btn.css({
+				background: active ? "#ffe566" : "",
+				"font-weight": active ? "600" : "",
+			});
+		});
+	};
+
+	$wrap.on("click", ".fleeto-damage-opt", function () {
+		const group = $(this).data("group");
+		const value = $(this).data("value");
+		if (group === "location") {
+			selected_location = value;
+		} else {
+			selected_type = value;
+		}
+		paint();
+	});
+
+	dialog.show();
+	dialog.$wrapper.find(".modal-dialog").css("max-width", "720px");
 }
 
 function same_value(a, b) {
