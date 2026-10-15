@@ -1,0 +1,324 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "autoname": "REP.YY.MM.####",
+ "creation": "2026-10-14 11:20:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_break_main",
+  "container_number",
+  "container_type",
+  "line",
+  "yard",
+  "column_break_refs",
+  "eir",
+  "purchase_order_number",
+  "mr_status",
+  "held_from",
+  "repair_date",
+  "days_held",
+  "section_break_shop",
+  "shop_code",
+  "shop_location",
+  "damage_cause_type",
+  "column_break_shop",
+  "currency",
+  "ordinary_hours_rate",
+  "repaired_by",
+  "section_break_items",
+  "items",
+  "section_break_costs",
+  "ordinary_hours",
+  "labour_cost",
+  "material_cost",
+  "column_break_costs",
+  "part_cost",
+  "total_cost",
+  "section_break_notes",
+  "remarks",
+  "amended_from"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_break_main",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "container_number",
+   "fieldtype": "Link",
+   "in_global_search": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Container Number",
+   "options": "Serial No",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "container_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Container Type",
+   "options": "\n20DC\n40DC\n20HC\n40HC"
+  },
+  {
+   "fieldname": "line",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Shiping Line",
+   "options": "Customer"
+  },
+  {
+   "fieldname": "yard",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Yard",
+   "options": "Warehouse"
+  },
+  {
+   "fieldname": "column_break_refs",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "eir",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "EIR",
+   "options": "EIR",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "purchase_order_number",
+   "fieldtype": "Data",
+   "label": "Purchase Order Number"
+  },
+  {
+   "allow_on_submit": 1,
+   "default": "Open",
+   "fieldname": "mr_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "M&R Status",
+   "options": "Open\nIn Progress\nCompleted\nInvoiced",
+   "reqd": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "held_from",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Held From"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "repair_date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Repair Date"
+  },
+  {
+   "allow_on_submit": 1,
+   "default": "0",
+   "fieldname": "days_held",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Days Held",
+   "non_negative": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_shop",
+   "fieldtype": "Section Break",
+   "label": "Shop"
+  },
+  {
+   "fieldname": "shop_code",
+   "fieldtype": "Data",
+   "label": "Shop Code"
+  },
+  {
+   "fieldname": "shop_location",
+   "fieldtype": "Data",
+   "label": "Shop Location"
+  },
+  {
+   "default": "WearAndTear",
+   "fieldname": "damage_cause_type",
+   "fieldtype": "Select",
+   "label": "Damage Cause Type",
+   "options": "WearAndTear\nCustomerDamage\nThirdParty\nOther"
+  },
+  {
+   "fieldname": "column_break_shop",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "SAR",
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency"
+  },
+  {
+   "default": "40",
+   "fieldname": "ordinary_hours_rate",
+   "fieldtype": "Currency",
+   "label": "Ordinary Hours Rate",
+   "non_negative": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "repaired_by",
+   "fieldtype": "Link",
+   "label": "Repaired By",
+   "options": "User"
+  },
+  {
+   "fieldname": "section_break_items",
+   "fieldtype": "Section Break",
+   "label": "Repair Items"
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Items",
+   "options": "Container Repair Item",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_break_costs",
+   "fieldtype": "Section Break",
+   "label": "Costs"
+  },
+  {
+   "default": "0",
+   "fieldname": "ordinary_hours",
+   "fieldtype": "Float",
+   "label": "Ordinary Hours",
+   "non_negative": 1,
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "labour_cost",
+   "fieldtype": "Currency",
+   "label": "Labour Cost",
+   "non_negative": 1,
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "material_cost",
+   "fieldtype": "Currency",
+   "label": "Material Cost",
+   "non_negative": 1,
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_costs",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "part_cost",
+   "fieldtype": "Currency",
+   "label": "Part Cost",
+   "non_negative": 1,
+   "options": "currency"
+  },
+  {
+   "default": "0",
+   "fieldname": "total_cost",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Total Cost",
+   "non_negative": 1,
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_notes",
+   "fieldtype": "Section Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Remarks"
+  },
+  {
+   "fieldname": "amended_from",
+   "fieldtype": "Link",
+   "label": "Amended From",
+   "no_copy": 1,
+   "options": "Container Repair",
+   "print_hide": 1,
+   "read_only": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "is_submittable": 1,
+ "links": [],
+ "modified": "2026-10-14 11:20:00.000000",
+ "modified_by": "Administrator",
+ "module": "fleeto",
+ "name": "Container Repair",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "submit": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Fleeto User",
+   "submit": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Fleeto Manager",
+   "share": 1,
+   "submit": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "search_fields": "container_number,line",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "container_number",
+ "track_changes": 1
+}

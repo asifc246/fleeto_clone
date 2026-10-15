@@ -30,12 +30,34 @@ class EIR(Document):
 		self._normalize_times_and_days()
 		self._drop_invalid_destination_link()
 		self._validate_destination_not_from_yard()
+		self._validate_condition_and_damage()
+		self._validate_release_order()
 
 	def _validate_destination_not_from_yard(self):
 		destination = (self.destination or "").strip()
 		yard = (self.yard or "").strip()
 		if destination and yard and destination == yard:
 			frappe.throw(_("Destination cannot be the same as From yard."))
+
+	def _validate_condition_and_damage(self):
+		if not self.meta.has_field("condition"):
+			return
+		condition = (self.get("condition") or "").strip() or "Sound"
+		self.condition = condition
+		if not (self.get("inspected_by") or "").strip():
+			self.inspected_by = frappe.session.user
+
+		if condition != "Damaged":
+			return
+
+		rows = self.get("damage_details") or []
+		if not rows:
+			frappe.throw(_("Add at least one damage line when Condition is Damaged."))
+		for row in rows:
+			if not (row.location or "").strip():
+				frappe.throw(_("Damage Location is required in row {0}.").format(row.idx))
+			if not (row.damage_type or "").strip():
+				frappe.throw(_("Damage Type is required in row {0}.").format(row.idx))
 
 	def before_submit(self):
 		self._normalize_times_and_days()
@@ -53,9 +75,70 @@ class EIR(Document):
 
 	def on_submit(self):
 		self.create_stock_entry()
+		self._sync_inbound_container_status("Received")
+		self._sync_release_order_counts()
 
 	def on_cancel(self):
 		self.cancel_stock_entry()
+		self._sync_inbound_container_status("Expected")
+		self._sync_release_order_counts()
+
+	def _sync_inbound_container_status(self, status: str):
+		if (self.gate_pass_type or "").strip() != "IN":
+			return
+		if not self.meta.has_field("inbound_entry") or not frappe.db.has_column("EIR", "inbound_entry"):
+			return
+		inbound = (self.get("inbound_entry") or "").strip()
+		container = (self.container_number or "").strip()
+		if not inbound or not container:
+			return
+		if not frappe.db.exists("DocType", "Inbound Container"):
+			return
+		row_name = frappe.db.get_value(
+			"Inbound Container",
+			{
+				"parent": inbound,
+				"parenttype": "Inbound Entry",
+				"container_number": container,
+			},
+			"name",
+		)
+		if not row_name:
+			return
+		frappe.db.set_value("Inbound Container", row_name, "status", status, update_modified=False)
+		from fleeto.fleeto.doctype.inbound_entry.inbound_entry import refresh_inbound_entry_counts
+
+		refresh_inbound_entry_counts(inbound)
+
+	def _validate_release_order(self):
+		if not self.meta.has_field("release_order") or not frappe.db.has_column("EIR", "release_order"):
+			return
+		release_order = (self.get("release_order") or "").strip()
+		gate = (self.gate_pass_type or "").strip()
+		if gate != "OUT":
+			self.release_order = None
+			return
+		if not release_order:
+			return
+		from fleeto.fleeto.doctype.release_order.release_order import assert_release_order_balance
+
+		assert_release_order_balance(
+			release_order,
+			(self.container_type or "").strip(),
+			exclude_eir=self.name,
+		)
+
+	def _sync_release_order_counts(self):
+		if not self.meta.has_field("release_order") or not frappe.db.has_column("EIR", "release_order"):
+			return
+		if (self.gate_pass_type or "").strip() != "OUT":
+			return
+		release_order = (self.get("release_order") or "").strip()
+		if not release_order:
+			return
+		from fleeto.fleeto.doctype.release_order.release_order import refresh_release_order_counts
+
+		refresh_release_order_counts(release_order)
 
 	def _normalize_times_and_days(self):
 		now = now_datetime()
@@ -871,6 +954,134 @@ def create_following_out(in_eir: str | None = None, destination: str | None = No
 	out_doc.remarks = _following_out_remark(in_doc.name)
 	out_doc.insert()
 	return out_doc.name
+
+
+@frappe.whitelist()
+def get_inbound_summary(
+	inbound_entry: str | None = None,
+	container_number: str | None = None,
+):
+	inbound_entry = (inbound_entry or "").strip()
+	container_number = (container_number or "").strip()
+	if not inbound_entry:
+		return None
+	if not frappe.db.exists("Inbound Entry", inbound_entry):
+		return None
+
+	doc = frappe.get_doc("Inbound Entry", inbound_entry)
+	from fleeto.fleeto.doctype.inbound_entry.inbound_entry import count_inbound_containers
+
+	counts = count_inbound_containers(doc.get("containers") or [])
+	container_status = None
+	container_size = None
+	for row in doc.get("containers") or []:
+		if (row.container_number or "").strip().upper() != container_number.upper():
+			continue
+		container_status = (row.status or "Expected").strip()
+		container_size = (row.size or "").strip() or None
+		break
+
+	eta = doc.eta
+	days_left = None
+	if eta:
+		days_left = date_diff(getdate(eta), getdate())
+
+	return {
+		"name": doc.name,
+		"project": doc.project,
+		"line": doc.line,
+		"agent": doc.agent,
+		"vessel_name": doc.vessel_name,
+		"voyage": doc.voyage,
+		"eta": eta,
+		"days_left": days_left,
+		"received": counts["received"],
+		"remaining": counts["remaining"],
+		"docstatus": cint(doc.docstatus),
+		"container_status": container_status,
+		"container_size": container_size,
+	}
+
+
+@frappe.whitelist()
+def find_inbound_for_container(container_number: str | None = None):
+	container_number = (container_number or "").strip()
+	if not container_number:
+		return None
+	if not frappe.db.exists("DocType", "Inbound Container"):
+		return None
+
+	row = frappe.db.sql(
+		"""
+		select ic.parent, ic.size, ic.status
+		from `tabInbound Container` ic
+		inner join `tabInbound Entry` ie on ie.name = ic.parent
+		where ic.parenttype = 'Inbound Entry'
+			and ic.container_number = %s
+			and ie.docstatus = 1
+		order by
+			case when ifnull(ic.status, 'Expected') = 'Expected' then 0 else 1 end,
+			ie.modified desc
+		limit 1
+		""",
+		(container_number,),
+		as_dict=True,
+	)
+	if not row:
+		return None
+	return {
+		"inbound_entry": row[0].parent,
+		"size": (row[0].size or "").strip() or None,
+		"status": (row[0].status or "Expected").strip(),
+	}
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def inbound_entry_query(doctype, txt, searchfield, start, page_len, filters):
+	filters = filters or {}
+	container = (filters.get("container_number") or "").strip()
+	txt = (txt or "").strip()
+	start = cint(start)
+	page_len = cint(page_len) or 20
+
+	conditions = ["ie.docstatus = 1"]
+	values = {}
+
+	if txt:
+		conditions.append(
+			"""(
+				ie.name like %(txt)s
+				or ifnull(ie.project, '') like %(txt)s
+				or ifnull(ie.line, '') like %(txt)s
+				or ifnull(ie.vessel_name, '') like %(txt)s
+				or ifnull(ie.voyage, '') like %(txt)s
+			)"""
+		)
+		values["txt"] = f"%{txt}%"
+
+	join_sql = ""
+	if container:
+		join_sql = """
+			inner join `tabInbound Container` ic
+				on ic.parent = ie.name
+				and ic.parenttype = 'Inbound Entry'
+				and ic.container_number = %(container)s
+		"""
+		values["container"] = container
+
+	where_sql = " and ".join(conditions)
+	return frappe.db.sql(
+		f"""
+		select ie.name, ie.project, ie.line, ie.vessel_name, ie.eta
+		from `tabInbound Entry` ie
+		{join_sql}
+		where {where_sql}
+		order by ie.modified desc
+		limit %(start)s, %(page_len)s
+		""",
+		{**values, "start": start, "page_len": page_len},
+	)
 
 
 @frappe.whitelist()

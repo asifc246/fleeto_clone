@@ -3045,7 +3045,7 @@ function show_multi_selection_dialog(
 						)}" style="width: 250px; height: 26px; font-size: 12px;">
 					</div>
 				</div>
-			`;
+            `;
 		} else {
 			// Container Mode Secondary Rows
 			secondary_rows_html = containers
