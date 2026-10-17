@@ -96,6 +96,89 @@ CONTAINER_WEIGHT_LIMITS_TONS = {
 #         )
 
 
+# def validate_sales_order_routes(doc, method=None):
+#     # --- 1. Route Validation & Status Update ---
+#     routes = doc.get("custom_route_details") or []
+#     doc.custom_total_routes = len(routes)
+
+#     # Populate loading from first route and offloading from last route
+#     if routes:
+#         first_route = routes[0]
+#         last_route = routes[-1]
+#         doc.custom_loading = (first_route.get("loading") or "").strip()
+#         doc.custom_off_loading = (last_route.get("off_loading") or "").strip()
+#     else:
+#         doc.custom_loading = None
+#         doc.custom_off_loading = None
+
+#     completed_routes = doc.custom_completed_routes or 0
+#     doc.custom_completed_routes = completed_routes
+
+#     if completed_routes == 0:
+#         doc.custom_document_status = "Pending"
+#     elif completed_routes < doc.custom_total_routes:
+#         doc.custom_document_status = "Work In Progress"
+#     else:
+#         doc.custom_document_status = "Delivered"
+
+#     # --- 2. Populate unique_name in custom_material_details ---
+#     materials = doc.get("custom_material_details") or []
+#     parent_prefix = doc.name or "NEW"
+
+#     for row in materials:
+#         customer = (row.customer_name or "NA").strip().replace(" ", "-")
+#         material = (row.material or "NA").strip().replace(" ", "-")
+#         row.unique_name = f"{parent_prefix}-{customer}-{material}-{row.idx}"
+
+#     # --- 3. Container Weight Validation (DC & HC for Full and Empty) ---
+#     current_project = doc.get("custom_booking_project")
+#     operation_type = doc.get("custom_operation_type")
+
+#     if current_project in TARGET_PROJECTS and operation_type in CONTAINER_WEIGHT_LIMITS_TONS:
+#         type_limits = CONTAINER_WEIGHT_LIMITS_TONS[operation_type]
+
+#         for row in doc.get("custom_containers") or []:
+#             ctype = row.get("container_type")
+#             weight = row.get("container_weight") or 0
+
+#             if ctype in type_limits:
+#                 max_tons = type_limits[ctype]
+#                 max_kg = max_tons * 1000
+#                 row.container_weight = max_kg
+
+#     # --- 4. Duplicate Booking Check ---
+#     if current_project in EXCLUDED_PROJECTS_FOR_DUPLICATE:
+#         return
+
+#     # Check required fields
+#     if not doc.custom_order_number_or_cro_number or not doc.custom_operation_type or not current_project:
+#         return
+
+#     duplicate_filters = {
+#         "name": ["!=", doc.name],
+#         "docstatus": ["!=", 2],
+#         "custom_booking_project": current_project,
+#         "custom_order_number_or_cro_number": doc.custom_order_number_or_cro_number,
+#         "custom_operation_type": doc.custom_operation_type,
+#     }
+
+#     duplicate_order = frappe.db.exists("Sales Order", duplicate_filters)
+
+#     if duplicate_order:
+#         frappe.throw(
+#             _(
+#                 "A Project Booking ({0}) already exists for Project <b>{1}</b> with CRO/Order Number <b>{2}</b> and Operation Type <b>{3}</b>."
+#             ).format(
+#                 duplicate_order,
+#                 current_project,
+#                 doc.custom_order_number_or_cro_number,
+#                 doc.custom_operation_type,
+#             ),
+#             title=_("Duplicate Booking Entry"),
+#         )
+
+
+
 def validate_sales_order_routes(doc, method=None):
     # --- 1. Route Validation & Status Update ---
     routes = doc.get("custom_route_details") or []
@@ -147,11 +230,20 @@ def validate_sales_order_routes(doc, method=None):
                 row.container_weight = max_kg
 
     # --- 4. Duplicate Booking Check ---
+    # Read the checkbox from the Single DocType "Fleeto Settings"
+    if not frappe.db.get_single_value("Fleeto Settings", "project_booking_duplicate_entry"):
+        return
+
     if current_project in EXCLUDED_PROJECTS_FOR_DUPLICATE:
         return
 
     # Check required fields
-    if not doc.custom_order_number_or_cro_number or not doc.custom_operation_type or not current_project:
+    cro_number = (doc.custom_order_number_or_cro_number or "").strip()
+    if not cro_number or not doc.custom_operation_type or not current_project:
+        return
+
+    # Skip duplicate validation if CRO/Order number contains only alphabets
+    if cro_number.isalpha():
         return
 
     duplicate_filters = {
