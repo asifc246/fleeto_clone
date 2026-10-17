@@ -11,7 +11,8 @@
   "section_break_customer_invoicing",
   "customer_invoice_account_mappings",
   "section_break_secl",
-  "waybill_route_container_filter"
+  "waybill_route_container_filter",
+  "project_booking_duplicate_entry"
  ],
  "fields": [
   {
@@ -60,12 +61,18 @@
    "fieldname": "waybill_route_container_filter",
    "fieldtype": "Check",
    "label": "Waybill Route Container Filter"
+  },
+  {
+   "default": "1",
+   "fieldname": "project_booking_duplicate_entry",
+   "fieldtype": "Check",
+   "label": "Project Booking Duplicate Entry"
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-09-21 09:50:00.000000",
+ "modified": "2026-10-17 10:40:00.673312",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleeto Settings",
