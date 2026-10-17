@@ -136,8 +136,7 @@ class ProjectWaybill(Document):
 
 	def _calculate_and_set_trip_totals(self):
 		"""Calculates total_trip_km, total_diesel_cost, total_trip_amount, and legs from child tables."""
-		if self.transporter:
-			self.total_trip_km = 0
+		if self.transporter and not self.is_internal_supplier:
 			self.total_diesel_cost = 0
 			self.total_trip_amount = 0
 			self.legs = 0
