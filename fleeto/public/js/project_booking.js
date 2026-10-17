@@ -407,26 +407,6 @@ if (frm.doc.docstatus === 1) {
         if (frm.doc.docstatus === 0) {
             generate_material_rows(frm);
         }
-    },
-    custom_order_number_or_cro_number: function(frm) {
-        if (!frm.doc.custom_order_number_or_cro_number) return;
-
-        frappe.db.get_value('Sales Order', {
-            custom_order_number_or_cro_number: frm.doc.custom_order_number_or_cro_number,
-            name: ['!=', frm.doc.name]
-        }, 'name').then(r => {
-            console.log(r)
-            if (r && r.message && r.message.name) {
-                frappe.msgprint({
-                    title: __('Duplicate Found'),
-                    indicator: 'red',
-                    message: __('Order / CRO Number {0} already exists in Sales Order {1}.', [
-                        frm.doc.custom_order_number_or_cro_number,
-                        r.message.name
-                    ])
-                });
-            }
-        });
     }
 });
 
