@@ -179,6 +179,96 @@ CONTAINER_WEIGHT_LIMITS_TONS = {
 
 
 
+# def validate_sales_order_routes(doc, method=None):
+#     # --- 1. Route Validation & Status Update ---
+#     routes = doc.get("custom_route_details") or []
+#     doc.custom_total_routes = len(routes)
+
+#     # Populate loading from first route and offloading from last route
+#     if routes:
+#         first_route = routes[0]
+#         last_route = routes[-1]
+#         doc.custom_loading = (first_route.get("loading") or "").strip()
+#         doc.custom_off_loading = (last_route.get("off_loading") or "").strip()
+#     else:
+#         doc.custom_loading = None
+#         doc.custom_off_loading = None
+
+#     completed_routes = doc.custom_completed_routes or 0
+#     doc.custom_completed_routes = completed_routes
+
+#     if completed_routes == 0:
+#         doc.custom_document_status = "Pending"
+#     elif completed_routes < doc.custom_total_routes:
+#         doc.custom_document_status = "Work In Progress"
+#     else:
+#         doc.custom_document_status = "Delivered"
+
+#     # --- 2. Populate unique_name in custom_material_details ---
+#     materials = doc.get("custom_material_details") or []
+#     parent_prefix = doc.name or "NEW"
+
+#     for row in materials:
+#         customer = (row.customer_name or "NA").strip().replace(" ", "-")
+#         material = (row.material or "NA").strip().replace(" ", "-")
+#         row.unique_name = f"{parent_prefix}-{customer}-{material}-{row.idx}"
+
+#     # --- 3. Container Weight Validation (DC & HC for Full and Empty) ---
+#     current_project = doc.get("custom_booking_project")
+#     operation_type = doc.get("custom_operation_type")
+
+#     if current_project in TARGET_PROJECTS and operation_type in CONTAINER_WEIGHT_LIMITS_TONS:
+#         type_limits = CONTAINER_WEIGHT_LIMITS_TONS[operation_type]
+
+#         for row in doc.get("custom_containers") or []:
+#             ctype = row.get("container_type")
+#             weight = row.get("container_weight") or 0
+
+#             if ctype in type_limits:
+#                 max_tons = type_limits[ctype]
+#                 max_kg = max_tons * 1000
+#                 row.container_weight = max_kg
+
+#     # --- 4. Duplicate Booking Check ---
+#     # Read the checkbox from the Single DocType "Fleeto Settings"
+#     if not frappe.db.get_single_value("Fleeto Settings", "project_booking_duplicate_entry"):
+#         return
+
+#     if current_project in EXCLUDED_PROJECTS_FOR_DUPLICATE:
+#         return
+
+#     # Check required fields
+#     cro_number = (doc.custom_order_number_or_cro_number or "").strip()
+#     if not cro_number or not doc.custom_operation_type or not current_project:
+#         return
+
+#     # Skip duplicate validation if CRO/Order number contains only alphabets
+#     if cro_number.isalpha():
+#         return
+
+#     duplicate_filters = {
+#         "name": ["!=", doc.name],
+#         "docstatus": ["!=", 2],
+#         "custom_booking_project": current_project,
+#         "custom_order_number_or_cro_number": doc.custom_order_number_or_cro_number,
+#         "custom_operation_type": doc.custom_operation_type,
+#     }
+
+#     duplicate_order = frappe.db.exists("Sales Order", duplicate_filters)
+
+#     if duplicate_order:
+#         frappe.throw(
+#             _(
+#                 "A Project Booking ({0}) already exists for Project <b>{1}</b> with CRO/Order Number <b>{2}</b> and Operation Type <b>{3}</b>."
+#             ).format(
+#                 duplicate_order,
+#                 current_project,
+#                 doc.custom_order_number_or_cro_number,
+#                 doc.custom_operation_type,
+#             ),
+#             title=_("Duplicate Booking Entry"),
+#         )
+
 def validate_sales_order_routes(doc, method=None):
     # --- 1. Route Validation & Status Update ---
     routes = doc.get("custom_route_details") or []
@@ -213,14 +303,17 @@ def validate_sales_order_routes(doc, method=None):
         material = (row.material or "NA").strip().replace(" ", "-")
         row.unique_name = f"{parent_prefix}-{customer}-{material}-{row.idx}"
 
-    # --- 3. Container Weight Validation (DC & HC for Full and Empty) ---
+    # --- 3. Container Weight Validation & Quantity Update ---
+    containers = doc.get("custom_containers") or []
+    doc.custom_container_qty = len(containers)
+
     current_project = doc.get("custom_booking_project")
     operation_type = doc.get("custom_operation_type")
 
     if current_project in TARGET_PROJECTS and operation_type in CONTAINER_WEIGHT_LIMITS_TONS:
         type_limits = CONTAINER_WEIGHT_LIMITS_TONS[operation_type]
 
-        for row in doc.get("custom_containers") or []:
+        for row in containers:
             ctype = row.get("container_type")
             weight = row.get("container_weight") or 0
 
@@ -315,15 +408,135 @@ def validate_sales_order_routes(doc, method=None):
 #                     update_modified=False,
 #                 )
 
+# def populate_empty_material_unique_names(doc, method=None):
+#     """Fills unique_name for custom_material_details rows after submit
+
+#     only if unset, and synchronizes custom_loading, custom_off_loading,
+#     and custom_total_routes from custom_route_details directly to DB.
+#     """
+#     # --- 1. Sync Route Endpoints and Route Count to Parent Doc ---
+#     routes = doc.get("custom_route_details") or []
+#     parent_updates = {}
+
+#     if routes:
+#         first_route = routes[0]
+#         last_route = routes[-1]
+
+#         target_loading = (
+#             getattr(first_route, "loading", None)
+#             or first_route.get("loading")
+#             or ""
+#         ).strip()
+#         target_off_loading = (
+#             getattr(last_route, "off_loading", None)
+#             or last_route.get("off_loading")
+#             or ""
+#         ).strip()
+#         target_total_routes = len(routes)
+
+#         current_loading = (
+#             getattr(doc, "custom_loading", None)
+#             or doc.get("custom_loading")
+#             or ""
+#         ).strip()
+#         current_off_loading = (
+#             getattr(doc, "custom_off_loading", None)
+#             or doc.get("custom_off_loading")
+#             or ""
+#         ).strip()
+#         current_total_routes = (
+#             getattr(doc, "custom_total_routes", None)
+#             or doc.get("custom_total_routes")
+#             or 0
+#         )
+
+#         # Update whenever values differ (fixes stale offloading like AJMAN -> AQABA)
+#         if current_loading != target_loading:
+#             doc.custom_loading = target_loading
+#             parent_updates["custom_loading"] = target_loading
+
+#         if current_off_loading != target_off_loading:
+#             doc.custom_off_loading = target_off_loading
+#             parent_updates["custom_off_loading"] = target_off_loading
+
+#         if current_total_routes != target_total_routes:
+#             doc.custom_total_routes = target_total_routes
+#             parent_updates["custom_total_routes"] = target_total_routes
+
+#     else:
+#         # Clear endpoints if all routes are removed
+#         if doc.get("custom_loading"):
+#             doc.custom_loading = None
+#             parent_updates["custom_loading"] = None
+
+#         if doc.get("custom_off_loading"):
+#             doc.custom_off_loading = None
+#             parent_updates["custom_off_loading"] = None
+
+#         if doc.get("custom_total_routes") != 0:
+#             doc.custom_total_routes = 0
+#             parent_updates["custom_total_routes"] = 0
+
+#     # Persist parent changes to DB (bypasses docstatus lock)
+#     if parent_updates and doc.name:
+#         frappe.db.set_value(
+#             doc.doctype,
+#             doc.name,
+#             parent_updates,
+#             update_modified=False,
+#         )
+
+#     # --- 2. Populate unique_name in custom_material_details ---
+#     materials = doc.get("custom_material_details") or []
+#     parent_prefix = doc.name or "NEW"
+
+#     for row in materials:
+#         current_val = (
+#             getattr(row, "unique_name", None) or row.get("unique_name") or ""
+#         ).strip()
+
+#         # Target only empty/unset rows
+#         if not current_val:
+#             customer = (
+#                 getattr(row, "customer_name", None)
+#                 or row.get("customer_name")
+#                 or "NA"
+#             ).strip().replace(" ", "-")
+
+#             material = (
+#                 getattr(row, "material", None)
+#                 or row.get("material")
+#                 or "NA"
+#             ).strip().replace(" ", "-")
+
+#             idx = getattr(row, "idx", None) or row.get("idx") or 1
+#             generated_name = f"{parent_prefix}-{customer}-{material}-{idx}"
+
+#             # 1. Update in-memory row
+#             row.unique_name = generated_name
+
+#             # 2. Persist directly to DB (bypasses submit lock)
+#             row_doctype = getattr(row, "doctype", None) or row.get("doctype")
+#             row_name = getattr(row, "name", None) or row.get("name")
+
+#             if row_doctype and row_name:
+#                 frappe.db.set_value(
+#                     row_doctype,
+#                     row_name,
+#                     "unique_name",
+#                     generated_name,
+#                     update_modified=False,
+#                 )
+
 def populate_empty_material_unique_names(doc, method=None):
     """Fills unique_name for custom_material_details rows after submit
-
     only if unset, and synchronizes custom_loading, custom_off_loading,
-    and custom_total_routes from custom_route_details directly to DB.
+    custom_total_routes, and custom_container_qty directly to DB.
     """
+    parent_updates = {}
+
     # --- 1. Sync Route Endpoints and Route Count to Parent Doc ---
     routes = doc.get("custom_route_details") or []
-    parent_updates = {}
 
     if routes:
         first_route = routes[0]
@@ -384,6 +597,19 @@ def populate_empty_material_unique_names(doc, method=None):
             doc.custom_total_routes = 0
             parent_updates["custom_total_routes"] = 0
 
+    # --- 2. Sync Container Quantity to Parent Doc ---
+    containers = doc.get("custom_containers") or []
+    target_container_qty = len(containers)
+    current_container_qty = (
+        getattr(doc, "custom_container_qty", None)
+        or doc.get("custom_container_qty")
+        or 0
+    )
+
+    if current_container_qty != target_container_qty:
+        doc.custom_container_qty = target_container_qty
+        parent_updates["custom_container_qty"] = target_container_qty
+
     # Persist parent changes to DB (bypasses docstatus lock)
     if parent_updates and doc.name:
         frappe.db.set_value(
@@ -393,7 +619,7 @@ def populate_empty_material_unique_names(doc, method=None):
             update_modified=False,
         )
 
-    # --- 2. Populate unique_name in custom_material_details ---
+    # --- 3. Populate unique_name in custom_material_details ---
     materials = doc.get("custom_material_details") or []
     parent_prefix = doc.name or "NEW"
 
