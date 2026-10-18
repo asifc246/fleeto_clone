@@ -937,6 +937,12 @@ def _export_period_label(filters):
 	return ""
 
 
+def _excel_date_format():
+	date_format = frappe.get_system_settings("date_format") or "yyyy-mm-dd"
+	time_format = frappe.get_system_settings("time_format") or "HH:mm:ss"
+	return date_format.replace("mm", "MM"), time_format
+
+
 def _make_manager_xlsx(
 	xlsx_data,
 	column_widths=None,
@@ -946,7 +952,7 @@ def _make_manager_xlsx(
 ):
 	import datetime
 
-	from frappe.utils.xlsxutils import ILLEGAL_CHARACTERS_RE, get_excel_date_format, handle_html
+	from frappe.utils.xlsxutils import ILLEGAL_CHARACTERS_RE, handle_html
 	from openpyxl import Workbook
 	from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 	from openpyxl.utils import get_column_letter
@@ -971,7 +977,7 @@ def _make_manager_xlsx(
 	left = Alignment(horizontal="left", vertical="center", wrap_text=True)
 
 	col_count = max((len(row) for row in xlsx_data), default=1)
-	date_format, time_format = get_excel_date_format()
+	date_format, time_format = _excel_date_format()
 
 	row_num = 1
 	title_text = report_title or _("Container Movement")
