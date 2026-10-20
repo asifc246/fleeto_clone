@@ -1,0 +1,73 @@
+{
+  "actions": [],
+  "allow_rename": 0,
+  "creation": "2026-10-19 10:00:00.000000",
+  "doctype": "DocType",
+  "editable_grid": 1,
+  "engine": "InnoDB",
+  "field_order": [
+    "container_number",
+    "project_waybill",
+    "customer",
+    "time_out",
+    "out_obd",
+    "vehicle_plate",
+    "transporter_name"
+  ],
+  "fields": [
+    {
+      "fieldname": "container_number",
+      "fieldtype": "Data",
+      "in_list_view": 1,
+      "label": "Container Number",
+      "read_only": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "project_waybill",
+      "fieldtype": "Link",
+      "in_list_view": 1,
+      "label": "Project Waybill",
+      "options": "Project Waybill",
+      "read_only": 1
+    },
+    {
+      "fieldname": "customer",
+      "fieldtype": "Link",
+      "in_list_view": 1,
+      "label": "Customer",
+      "options": "Customer",
+      "read_only": 1
+    },
+    {
+      "fieldname": "time_out",
+      "fieldtype": "Datetime",
+      "in_list_view": 1,
+      "label": "Time Out (Actual Exit)",
+      "read_only": 1
+    },
+    {
+      "fieldname": "out_obd",
+      "fieldtype": "Data",
+      "in_list_view": 1,
+      "label": "Out OBD",
+      "read_only": 1
+    },
+    {
+      "fieldname": "vehicle_plate",
+      "fieldtype": "Data",
+      "label": "Truck / Visit Visit No",
+      "read_only": 1
+    },
+    {
+      "fieldname": "transporter_name",
+      "fieldtype": "Data",
+      "label": "Transporter",
+      "read_only": 1
+    }
+  ],
+  "istable": 1,
+  "module": "fleeto",
+  "name": "Reconciled Matched Container",
+  "permissions": []
+}

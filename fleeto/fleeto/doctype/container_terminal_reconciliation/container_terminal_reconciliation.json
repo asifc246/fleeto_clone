@@ -1,0 +1,172 @@
+{
+  "actions": [],
+  "allow_rename": 0,
+  "autoname": "CTR-.YYYY.-.#####",
+  "creation": "2026-10-19 10:00:00.000000",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "section_break_basic",
+    "naming_series",
+    "posting_date",
+    "excel_file",
+    "column_break_meta",
+    "company",
+    "reconciliation_status",
+    "section_break_stats",
+    "total_departed_containers",
+    "column_break_stats1",
+    "total_matched_containers",
+    "column_break_stats2",
+    "total_unmatched_containers",
+    "section_break_matched",
+    "matched_containers",
+    "section_break_unmatched",
+    "unmatched_containers",
+    "amended_from"
+  ],
+  "fields": [
+    {
+      "fieldname": "section_break_basic",
+      "fieldtype": "Section Break",
+      "label": "Basic Information"
+    },
+    {
+      "fieldname": "naming_series",
+      "fieldtype": "Select",
+      "hidden": 1,
+      "label": "Naming Series",
+      "options": "CTR-.YYYY.-.#####"
+    },
+    {
+      "default": "Today",
+      "fieldname": "posting_date",
+      "fieldtype": "Date",
+      "label": "Posting Date",
+      "reqd": 1
+    },
+    {
+      "fieldname": "excel_file",
+      "fieldtype": "Attach",
+      "label": "Terminal Gate-Out File (Excel)",
+      "reqd": 1
+    },
+    {
+      "fieldname": "column_break_meta",
+      "fieldtype": "Column Break"
+    },
+    {
+      "fieldname": "company",
+      "fieldtype": "Link",
+      "label": "Company",
+      "options": "Company",
+      "reqd": 1
+    },
+    {
+      "default": "Pending",
+      "fieldname": "reconciliation_status",
+      "fieldtype": "Select",
+      "label": "Status",
+      "no_copy": 1,
+      "options": "Pending\nProcessed\nCompleted",
+      "read_only": 1
+    },
+    {
+      "fieldname": "section_break_stats",
+      "fieldtype": "Section Break",
+      "label": "Summary Statistics"
+    },
+    {
+      "fieldname": "total_departed_containers",
+      "fieldtype": "Int",
+      "label": "Total Departed in File",
+      "read_only": 1
+    },
+    {
+      "fieldname": "column_break_stats1",
+      "fieldtype": "Column Break"
+    },
+    {
+      "fieldname": "total_matched_containers",
+      "fieldtype": "Int",
+      "label": "Matched & Released",
+      "read_only": 1
+    },
+    {
+      "fieldname": "column_break_stats2",
+      "fieldtype": "Column Break"
+    },
+    {
+      "fieldname": "total_unmatched_containers",
+      "fieldtype": "Int",
+      "label": "Unmatched in System",
+      "read_only": 1
+    },
+    {
+      "fieldname": "section_break_matched",
+      "fieldtype": "Section Break",
+      "label": "Matched Containers (Ready for Invoicing)"
+    },
+    {
+      "fieldname": "matched_containers",
+      "fieldtype": "Table",
+      "label": "Matched Containers",
+      "options": "Reconciled Matched Container"
+    },
+    {
+      "fieldname": "section_break_unmatched",
+      "fieldtype": "Section Break",
+      "label": "Unmatched Containers (Departed in Terminal Only)"
+    },
+    {
+      "fieldname": "unmatched_containers",
+      "fieldtype": "Table",
+      "label": "Unmatched Containers",
+      "options": "Reconciled Unmatched Container"
+    },
+    {
+      "fieldname": "amended_from",
+      "fieldtype": "Link",
+      "label": "Amended From",
+      "no_copy": 1,
+      "options": "Container Terminal Reconciliation",
+      "print_hide": 1,
+      "read_only": 1
+    }
+  ],
+  "is_submittable": 1,
+  "module": "fleeto",
+  "name": "Container Terminal Reconciliation",
+  "naming_rule": "By \"Naming Series\" field",
+  "permissions": [
+    {
+      "create": 1,
+      "delete": 1,
+      "email": 1,
+      "export": 1,
+      "print": 1,
+      "read": 1,
+      "report": 1,
+      "role": "System Manager",
+      "share": 1,
+      "submit": 1,
+      "write": 1
+    },
+    {
+      "cancel": 1,
+      "create": 1,
+      "email": 1,
+      "export": 1,
+      "print": 1,
+      "read": 1,
+      "report": 1,
+      "role": "Fleeto Manager",
+      "share": 1,
+      "submit": 1,
+      "write": 1
+    }
+  ],
+  "sort_field": "modified",
+  "sort_order": "DESC",
+  "track_changes": 1
+}
