@@ -421,7 +421,7 @@ function build_pfd_dashboard(report) {
 			<div class="pfd-fleet-overview-cards" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:12px; margin-bottom:20px;"></div>
 
 			<p style="font-size:15px; font-weight:500; margin:0 0 2px;">${__("Own Fleet (Asset Trucks)")}</p>
-			<p style="font-size:12px; color:var(--text-muted); margin:0 0 12px;">${__("Vehicles marked as Own Asset (custom_is_asset = 1)")}</p>
+			<p style="font-size:12px; color:var(--text-muted); margin:0 0 12px;">${__("Vehicles marked as Own Asset")}</p>
 			<div class="pfd-own-fleet-cards" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:12px; margin-bottom:20px;"></div>
 
 			<p class="text-muted small">${__("Trip pipeline")}</p>
@@ -839,7 +839,7 @@ function setup_staging_and_invoice_buttons(report) {
 
 function setup_excel_export_button(report) {
 	report.page.add_inner_button(
-		__("Export Styled Excel"),
+		__("Export Excel"),
 		function () {
 			const filters = get_current_filters(report);
 			const url = frappe.urllib.get_full_url(
