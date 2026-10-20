@@ -1,7 +1,14 @@
+from urllib.parse import urlencode
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, date_diff, get_datetime, getdate, now_datetime
+from frappe.utils import cint, cstr, date_diff, flt, get_datetime, get_link_to_form, getdate, now_datetime
+
+from fleeto.fleeto.doctype.container_stay_tariff.container_stay_tariff import (
+	calculate_stay_charge,
+	find_stay_tariff,
+)
 
 
 class EIR(Document):
@@ -9,7 +16,12 @@ class EIR(Document):
 		self.container_number = (self.container_number or "").strip()
 		self._ensure_serial_for_new_container()
 		self._drop_invalid_destination_link()
+		self._prepare_out_tariff_link()
 		return super().insert(*args, **kwargs)
+
+	def save(self, *args, **kwargs):
+		self._prepare_out_tariff_link()
+		return super().save(*args, **kwargs)
 
 	def _drop_invalid_destination_link(self):
 		destination = (self.destination or "").strip()
@@ -31,6 +43,10 @@ class EIR(Document):
 		self._drop_invalid_destination_link()
 		self._validate_destination_not_from_yard()
 		self._validate_condition_and_damage()
+		self._lock_out_customer()
+		self._fill_project()
+		self._apply_stay_charge()
+		self._apply_waybill_lolo()
 		self._validate_release_order()
 
 	def _validate_destination_not_from_yard(self):
@@ -109,6 +125,239 @@ class EIR(Document):
 		from fleeto.fleeto.doctype.inbound_entry.inbound_entry import refresh_inbound_entry_counts
 
 		refresh_inbound_entry_counts(inbound)
+
+	def _lock_out_customer(self):
+		if (self.gate_pass_type or "").strip() != "OUT":
+			return
+		container = (self.container_number or "").strip()
+		yard = (self.yard or "").strip()
+		if not container or not yard:
+			return
+		row = self._last_in_row()
+		if not row:
+			return
+		customer = _customer_from_in_row(row)
+		if customer:
+			self.customer = customer
+
+	def _fill_project(self):
+		if not self.meta.has_field("project"):
+			return
+		if (self.get("project") or "").strip():
+			return
+		project = self._project_from_links()
+		if project:
+			self.project = project
+
+	def _last_in_row(self):
+		container = (self.container_number or "").strip()
+		yard = (self.yard or "").strip()
+		if not container or not yard:
+			return None
+		filters = {
+			"container_number": container,
+			"yard": yard,
+			"gate_pass_type": "IN",
+			"docstatus": 1,
+		}
+		if not self.is_new():
+			filters["name"] = ["!=", self.name]
+		fields = ["name", "gate_in_time", "customer"]
+		if frappe.db.has_column("EIR", "inbound_entry"):
+			fields.append("inbound_entry")
+		if frappe.db.has_column("EIR", "project"):
+			fields.append("project")
+		return frappe.db.get_value(
+			"EIR",
+			filters,
+			fields,
+			order_by="gate_in_time desc, creation desc",
+			as_dict=True,
+		)
+
+	def _prepare_out_tariff_link(self):
+		if not self.meta.has_field("stay_tariff_link"):
+			return
+		if (self.gate_pass_type or "").strip() != "OUT":
+			return
+		chosen = (self.get("stay_tariff_link") or "").strip()
+		live = bool(chosen and frappe.db.exists("Container Stay Tariff", {"name": chosen, "docstatus": 1}))
+		if cint(self.docstatus) == 1:
+			self.flags.chosen_stay_tariff = chosen if live else (self.stay_tariff or "")
+			self.stay_tariff_link = None
+			return
+		if chosen and not live:
+			self.stay_tariff_link = None
+
+	def _apply_stay_charge(self):
+		if not self.meta.has_field("stay_tariff"):
+			return
+		if (self.gate_pass_type or "").strip() != "OUT":
+			self._clear_stay_charge()
+			return
+		if cint(self.docstatus) == 1:
+			chosen = (self.flags.get("chosen_stay_tariff") or "").strip()
+			if chosen and frappe.db.exists("Container Stay Tariff", {"name": chosen, "docstatus": 1}):
+				self._write_stay_from_tariff(frappe.get_doc("Container Stay Tariff", chosen))
+			elif self.stay_tariff or self.get("stay_charges"):
+				return
+			else:
+				on_date = getdate(self.gate_in_time) if self.gate_in_time else getdate()
+				tariff = find_stay_tariff(
+					self.customer,
+					self.container_type,
+					self.yard,
+					on_date,
+					project=self._stay_tariff_project(),
+				)
+				if tariff:
+					self._write_stay_from_tariff(tariff)
+				else:
+					self._throw_missing_stay_tariff()
+			return
+		chosen = (
+			(self.get("stay_tariff_link") or "").strip() if self.meta.has_field("stay_tariff_link") else ""
+		)
+		if chosen:
+			tariff = frappe.get_doc("Container Stay Tariff", chosen)
+			if cint(tariff.docstatus) != 1:
+				frappe.throw(_("Select a submitted Stay Tariff."))
+		else:
+			on_date = getdate(self.gate_in_time) if self.gate_in_time else getdate()
+			tariff = find_stay_tariff(
+				self.customer,
+				self.container_type,
+				self.yard,
+				on_date,
+				project=self._stay_tariff_project(),
+			)
+		if not tariff:
+			self._throw_missing_stay_tariff()
+		self._write_stay_from_tariff(tariff)
+		if self.meta.has_field("stay_tariff_link"):
+			self.stay_tariff_link = tariff.name
+
+	def _throw_missing_stay_tariff(self):
+		customer = (self.customer or "").strip()
+		project = self._stay_tariff_project()
+		customer_label = get_link_to_form("Customer", customer) if customer else _("(no Customer)")
+		project_label = get_link_to_form("Project", project) if project else _("(no Project)")
+		params = {}
+		if customer:
+			params["customer"] = customer
+		if project:
+			params["project"] = project
+		container_type = (self.container_type or "").strip()
+		if container_type:
+			params["container_type"] = container_type
+		yard = (self.yard or "").strip()
+		if yard:
+			params["yard"] = yard
+		if self.gate_in_time:
+			params["valid_from"] = str(getdate(self.gate_in_time))
+		href = "/app/container-stay-tariff/new"
+		if params:
+			href = f"{href}?{urlencode(params)}"
+		create_label = _("Create Container Stay Tariff")
+		create_link = f'<a href="{href}">{create_label}</a>'
+		frappe.throw(
+			_("Please create a Container Stay Tariff for Customer {0} / Project {1}. {2}").format(
+				customer_label, project_label, create_link
+			),
+			title=_("Stay Tariff Required"),
+		)
+
+	def _stay_tariff_project(self):
+		if self.meta.has_field("project"):
+			project = (self.get("project") or "").strip()
+			if project:
+				return project
+		return self._project_from_links()
+
+	def _project_from_links(self):
+		waybill = (self.get("project_waybill") or "").strip()
+		if waybill and frappe.db.exists("Project Waybill", waybill):
+			return (frappe.db.get_value("Project Waybill", waybill, "project") or "").strip()
+		inbound = (self.get("inbound_entry") or "").strip()
+		if inbound and frappe.db.exists("DocType", "Inbound Entry"):
+			return (frappe.db.get_value("Inbound Entry", inbound, "project") or "").strip()
+		row = self._last_in_row() if (self.gate_pass_type or "").strip() == "OUT" else None
+		if row:
+			if (getattr(row, "project", None) or "").strip():
+				return (row.project or "").strip()
+			inbound = (getattr(row, "inbound_entry", None) or "").strip()
+			if inbound and frappe.db.exists("DocType", "Inbound Entry"):
+				return (frappe.db.get_value("Inbound Entry", inbound, "project") or "").strip()
+		return ""
+
+	def _write_stay_from_tariff(self, tariff):
+		lines, total = calculate_stay_charge(self.days_in_yard, tariff.slabs)
+		self.stay_tariff = tariff.name
+		self.stay_currency = tariff.currency
+		self.stay_charge_total = total
+		self._apply_lolo_charge(tariff)
+		self.set("stay_charges", [])
+		for line in lines:
+			self.append("stay_charges", line)
+
+	def _clear_stay_charge(self):
+		self.stay_tariff = None
+		if self.meta.has_field("stay_tariff_link"):
+			self.stay_tariff_link = None
+		self.stay_currency = None
+		self.stay_charge_total = 0
+		if (self.get("project_waybill") or "").strip() and (self.gate_pass_type or "").strip() == "OUT":
+			if not (self.meta.has_field("lolo_manual") and cint(self.get("lolo_manual"))):
+				self._set_lolo_charge(self._waybill_lolo_total())
+		else:
+			self._set_lolo_charge(0)
+			if self.meta.has_field("lolo_manual"):
+				self.lolo_manual = 0
+		self.set("stay_charges", [])
+
+	def _apply_lolo_charge(self, tariff):
+		if self.meta.has_field("lolo_manual") and cint(self.get("lolo_manual")):
+			amount = flt(self.get("lolo_charge"))
+			if amount < 0:
+				frappe.throw(_("LoLo cannot be negative."))
+			self._set_lolo_charge(amount)
+			return
+		if (self.get("project_waybill") or "").strip():
+			self._set_lolo_charge(self._waybill_lolo_total())
+			return
+		self._set_lolo_charge(tariff.get("lolo") if tariff else 0)
+
+	def _apply_waybill_lolo(self):
+		if (self.gate_pass_type or "").strip() != "OUT":
+			return
+		if not self.meta.has_field("lolo_charge"):
+			return
+		if not (self.get("project_waybill") or "").strip():
+			return
+		if self.meta.has_field("lolo_manual") and cint(self.get("lolo_manual")):
+			amount = flt(self.get("lolo_charge"))
+			if amount < 0:
+				frappe.throw(_("LoLo cannot be negative."))
+			self._set_lolo_charge(amount)
+			return
+		self._set_lolo_charge(self._waybill_lolo_total())
+
+	def _waybill_lolo_total(self, waybill: str | None = None) -> float:
+		waybill = (waybill or self.get("project_waybill") or "").strip()
+		if not waybill:
+			return 0.0
+		if not frappe.db.exists("DocType", "Route Details"):
+			return 0.0
+		rows = frappe.get_all(
+			"Route Details",
+			filters={"parent": waybill, "parenttype": "Project Waybill"},
+			fields=["lolo"],
+		)
+		return flt(sum(flt(row.lolo) for row in rows))
+
+	def _set_lolo_charge(self, amount):
+		if self.meta.has_field("lolo_charge"):
+			self.lolo_charge = flt(amount)
 
 	def _validate_release_order(self):
 		if not self.meta.has_field("release_order") or not frappe.db.has_column("EIR", "release_order"):
@@ -1106,17 +1355,159 @@ def get_last_gate_in(
 	if exclude and not exclude.startswith("new-"):
 		filters["name"] = ["!=", exclude]
 
-	gate_in_time = frappe.db.get_value(
+	fields = ["name", "gate_in_time", "customer"]
+	if frappe.db.has_column("EIR", "inbound_entry"):
+		fields.append("inbound_entry")
+	if frappe.db.has_column("EIR", "project"):
+		fields.append("project")
+	row = frappe.db.get_value(
 		"EIR",
 		filters,
-		"gate_in_time",
+		fields,
 		order_by="gate_in_time desc, creation desc",
+		as_dict=True,
 	)
-	if not gate_in_time:
+	if not row or not row.gate_in_time:
 		return None
 
 	out_dt = get_datetime(gate_out_time) if gate_out_time else now_datetime()
 	return {
-		"gate_in_time": gate_in_time,
-		"days_in_yard": max(0, date_diff(getdate(out_dt), getdate(gate_in_time))),
+		"gate_in_time": row.gate_in_time,
+		"days_in_yard": max(0, date_diff(getdate(out_dt), getdate(row.gate_in_time))),
+		"customer": _customer_from_in_row(row),
+		"project": _project_from_in_row(row),
 	}
+
+
+def _customer_from_in_row(row):
+	if not row:
+		return ""
+	customer = (row.get("customer") if hasattr(row, "get") else row.customer) or ""
+	customer = cstr(customer).strip()
+	if customer:
+		return customer
+	inbound = ""
+	if hasattr(row, "get"):
+		inbound = (row.get("inbound_entry") or "").strip()
+	else:
+		inbound = (getattr(row, "inbound_entry", None) or "").strip()
+	if not inbound or not frappe.db.exists("DocType", "Inbound Entry"):
+		return ""
+	line = (frappe.db.get_value("Inbound Entry", inbound, "line") or "").strip()
+	if line:
+		return line
+	return (frappe.db.get_value("Inbound Entry", inbound, "agent") or "").strip()
+
+
+def _project_from_in_row(row):
+	if not row:
+		return ""
+	if hasattr(row, "get"):
+		project = (row.get("project") or "").strip()
+		inbound = (row.get("inbound_entry") or "").strip()
+	else:
+		project = (getattr(row, "project", None) or "").strip()
+		inbound = (getattr(row, "inbound_entry", None) or "").strip()
+	if project:
+		return project
+	if not inbound or not frappe.db.exists("DocType", "Inbound Entry"):
+		return ""
+	return (frappe.db.get_value("Inbound Entry", inbound, "project") or "").strip()
+
+
+@frappe.whitelist()
+def suggest_stay_tariff(
+	customer: str | None = None,
+	container_type: str | None = None,
+	yard: str | None = None,
+	on_date: str | None = None,
+	project: str | None = None,
+	days_in_yard: int | None = None,
+	project_waybill: str | None = None,
+	inbound_entry: str | None = None,
+):
+	project = (project or "").strip()
+	if not project:
+		waybill = (project_waybill or "").strip()
+		if waybill and frappe.db.exists("Project Waybill", waybill):
+			project = (frappe.db.get_value("Project Waybill", waybill, "project") or "").strip()
+		elif (inbound_entry or "").strip() and frappe.db.exists("DocType", "Inbound Entry"):
+			project = (frappe.db.get_value("Inbound Entry", inbound_entry.strip(), "project") or "").strip()
+
+	on_date = getdate(on_date) if on_date else getdate()
+	tariff = find_stay_tariff(
+		customer,
+		container_type,
+		yard,
+		on_date,
+		project=project,
+	)
+	if not tariff:
+		return None
+	lines, total = calculate_stay_charge(cint(days_in_yard), tariff.slabs)
+	return {
+		"name": tariff.name,
+		"currency": tariff.currency,
+		"lolo": flt(tariff.lolo),
+		"stay_charge_total": total,
+		"lines": lines,
+	}
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def stay_tariff_query(doctype, txt, searchfield, start, page_len, filters):
+	filters = filters or {}
+	customer = (filters.get("customer") or "").strip()
+	project = (filters.get("project") or "").strip()
+	container_type = (filters.get("container_type") or "").strip()
+	yard = (filters.get("yard") or "").strip()
+	txt = (txt or "").strip()
+	start = cint(start)
+	page_len = cint(page_len) or 20
+
+	conditions = ["t.docstatus = 1"]
+	values = {}
+	if txt:
+		conditions.append(
+			"""(
+				t.name like %(txt)s
+				or ifnull(t.customer, '') like %(txt)s
+				or ifnull(t.project, '') like %(txt)s
+			)"""
+		)
+		values["txt"] = f"%{txt}%"
+	if customer:
+		conditions.append("(ifnull(t.customer, '') = '' or t.customer = %(customer)s)")
+		values["customer"] = customer
+	if project:
+		conditions.append("(ifnull(t.project, '') = '' or t.project = %(project)s)")
+		values["project"] = project
+	if container_type:
+		conditions.append("(ifnull(t.container_type, '') = '' or t.container_type = %(container_type)s)")
+		values["container_type"] = container_type
+	if yard:
+		conditions.append("(ifnull(t.yard, '') = '' or t.yard = %(yard)s)")
+		values["yard"] = yard
+
+	where_sql = " and ".join(conditions)
+	return frappe.db.sql(
+		f"""
+		select t.name, t.customer, t.project, t.container_type, t.yard
+		from `tabContainer Stay Tariff` t
+		where {where_sql}
+		order by
+			case when ifnull(t.customer, '') = %(customer_rank)s then 0 else 1 end,
+			case when ifnull(t.project, '') = %(project_rank)s then 0 else 1 end,
+			t.valid_from desc,
+			t.modified desc
+		limit %(start)s, %(page_len)s
+		""",
+		{
+			**values,
+			"customer_rank": customer,
+			"project_rank": project,
+			"start": start,
+			"page_len": page_len,
+		},
+	)

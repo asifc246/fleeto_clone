@@ -28,12 +28,21 @@
   "driver",
   "driver_name",
   "column_break_context",
+  "project",
   "project_waybill",
   "inbound_entry",
   "release_order",
   "container_repair",
   "stock_entry_ref",
   "remarks",
+  "section_break_stay",
+  "stay_tariff_link",
+  "stay_tariff",
+  "stay_currency",
+  "stay_charge_total",
+  "lolo_charge",
+  "lolo_manual",
+  "stay_charges",
   "section_break_condition",
   "damage_details"
  ],
@@ -184,6 +193,13 @@
    "fieldtype": "Column Break"
   },
   {
+   "description": "Copied to OUT for stay tariff when there is no Inbound or Project Waybill",
+   "fieldname": "project",
+   "fieldtype": "Link",
+   "label": "Project",
+   "options": "Project"
+  },
+  {
    "fieldname": "project_waybill",
    "fieldtype": "Link",
    "label": "Project Waybill",
@@ -228,6 +244,67 @@
    "fieldname": "remarks",
    "fieldtype": "Data",
    "label": "Remarks"
+  },
+  {
+   "depends_on": "eval:doc.gate_pass_type=='OUT'",
+   "fieldname": "section_break_stay",
+   "fieldtype": "Section Break",
+   "label": "Charges"
+  },
+  {
+   "depends_on": "eval:doc.gate_pass_type=='OUT' && doc.docstatus==0",
+   "description": "Change this while the OUT is draft. Submit stores the name and the amounts.",
+   "fieldname": "stay_tariff_link",
+   "fieldtype": "Link",
+   "label": "Stay Tariff",
+   "options": "Container Stay Tariff"
+  },
+  {
+   "depends_on": "eval:doc.gate_pass_type=='OUT' && doc.docstatus==1",
+   "fieldname": "stay_tariff",
+   "fieldtype": "Data",
+   "label": "Stay Tariff",
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:doc.gate_pass_type=='OUT'",
+   "fieldname": "stay_currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:doc.gate_pass_type=='OUT'",
+   "fieldname": "stay_charge_total",
+   "fieldtype": "Currency",
+   "label": "Stay Total",
+   "options": "stay_currency",
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:doc.gate_pass_type=='OUT'",
+   "description": "Filled from the tariff. You can change it while the OUT is draft.",
+   "fieldname": "lolo_charge",
+   "fieldtype": "Currency",
+   "label": "LoLo",
+   "options": "stay_currency"
+  },
+  {
+   "default": "0",
+   "fieldname": "lolo_manual",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "LoLo Manual",
+   "print_hide": 1
+  },
+  {
+   "depends_on": "eval:doc.gate_pass_type=='OUT'",
+   "fieldname": "stay_charges",
+   "fieldtype": "Table",
+   "label": "Stay Charges",
+   "options": "EIR Stay Charge",
+   "read_only": 1
   },
   {
    "depends_on": "eval:doc.condition=='Damaged'",

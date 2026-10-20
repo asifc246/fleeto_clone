@@ -30,6 +30,30 @@ frappe.ui.form.on("EIR", {
 				},
 			}));
 		}
+		if (frm.fields_dict.project) {
+			frm.set_query("project", () => {
+				const filters = {};
+				if (frm.doc.customer) {
+					filters.customer = frm.doc.customer;
+				}
+				return { filters };
+			});
+		}
+		if (frm.fields_dict.stay_tariff_link) {
+			frm.set_query("stay_tariff_link", () => ({
+				query: "fleeto.fleeto.doctype.eir.eir.stay_tariff_query",
+				filters: {
+					customer: (frm.doc.customer || "").trim(),
+					container_type: (frm.doc.container_type || "").trim(),
+					yard: (frm.doc.yard || "").trim(),
+					project: (frm.doc.project || "").trim(),
+				},
+			}));
+			const stay_df = frm.get_docfield("stay_tariff_link");
+			if (stay_df) {
+				stay_df.get_route_options_for_new_doc = () => stay_tariff_defaults_from_eir(frm);
+			}
+		}
 	},
 
 	onload(frm) {
@@ -67,6 +91,10 @@ frappe.ui.form.on("EIR", {
 		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm) && !frm.doc.gate_in_time) {
 			fetch_last_gate_in(frm);
 		}
+		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm)) {
+			suggest_stay_tariff(frm);
+			apply_waybill_lolo(frm);
+		}
 	},
 
 	after_save(frm) {
@@ -82,9 +110,54 @@ frappe.ui.form.on("EIR", {
 		}
 		render_recent_container_chips(frm);
 		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm)) {
+			frm._fleeto_tariff_manual = 0;
 			fetch_last_gate_in(frm);
+			suggest_stay_tariff(frm);
 		}
 		setup_out_to_in_button(frm);
+	},
+
+	customer(frm) {
+		if (frm.doc.project && frm.doc.customer) {
+			frappe.db.get_value("Project", frm.doc.project, "customer", (r) => {
+				if (r && r.customer && r.customer !== frm.doc.customer) {
+					frm.set_value("project", "");
+				}
+			});
+		}
+		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm)) {
+			frm._fleeto_tariff_manual = 0;
+			suggest_stay_tariff(frm);
+		}
+	},
+
+	project(frm) {
+		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm)) {
+			frm._fleeto_tariff_manual = 0;
+			suggest_stay_tariff(frm);
+		}
+	},
+
+	container_type(frm) {
+		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm)) {
+			frm._fleeto_tariff_manual = 0;
+			suggest_stay_tariff(frm);
+		}
+		if (frm.fields_dict.release_order) {
+			frm.set_query("release_order", () => ({
+				query: "fleeto.fleeto.doctype.release_order.release_order.release_order_query",
+				filters: {
+					container_type: (frm.doc.container_type || "").trim(),
+					line: (frm.doc.customer || "").trim(),
+				},
+			}));
+		}
+	},
+
+	days_in_yard(frm) {
+		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm)) {
+			suggest_stay_tariff(frm);
+		}
 	},
 
 	destination(frm) {
@@ -110,6 +183,39 @@ frappe.ui.form.on("EIR", {
 		const previous_type = frm._fleeto_prev_gate_type;
 		frm._fleeto_prev_gate_type = frm.doc.gate_pass_type;
 		sync_gate_times(frm, { previous_type });
+		if (frm.doc.gate_pass_type === "OUT") {
+			frm._fleeto_tariff_manual = 0;
+			fetch_last_gate_in(frm);
+			suggest_stay_tariff(frm);
+			apply_waybill_lolo(frm);
+		}
+	},
+
+	stay_tariff_link(frm) {
+		if (is_submitted(frm) || !frm.doc.stay_tariff_link) {
+			return;
+		}
+		if (!frm._fleeto_suggesting_tariff) {
+			frm._fleeto_tariff_manual = 1;
+		}
+		if ((frm.doc.project_waybill || "").trim()) {
+			apply_waybill_lolo(frm);
+			return;
+		}
+		frm.doc.lolo_manual = 0;
+		frappe.db.get_value("Container Stay Tariff", frm.doc.stay_tariff_link, "lolo", (r) => {
+			if (!r || frm.doc.lolo_manual) {
+				return;
+			}
+			frm.set_value("lolo_charge", r.lolo || 0);
+		});
+	},
+
+	lolo_charge(frm) {
+		if (is_submitted(frm) || frm._fleeto_applying_waybill_lolo) {
+			return;
+		}
+		frm.doc.lolo_manual = 1;
 	},
 
 	condition(frm) {
@@ -171,6 +277,9 @@ frappe.ui.form.on("EIR", {
 			clear_inbound_view(frm);
 			return;
 		}
+		if (frm.doc.gate_pass_type === "OUT") {
+			frm._fleeto_tariff_manual = 0;
+		}
 		if (frm._fleeto_from_waybill && frm.doc.project_waybill) {
 			clear_container_suggestion(frm);
 			if (frm.doc.gate_pass_type === "OUT") {
@@ -181,30 +290,28 @@ frappe.ui.form.on("EIR", {
 		fetch_container_suggestion(frm);
 		maybe_link_inbound_entry(frm);
 		render_inbound_view(frm);
+		if (frm.doc.gate_pass_type === "OUT") {
+			fetch_last_gate_in(frm);
+		}
 	},
 
 	inbound_entry(frm) {
 		toggle_waybill_field(frm);
 		render_inbound_view(frm);
 		apply_inbound_container_size(frm);
+		if (frm.doc.inbound_entry && !(frm.doc.project || "").trim()) {
+			frappe.db.get_value("Inbound Entry", frm.doc.inbound_entry, "project", (r) => {
+				if (r && r.project) {
+					frm.set_value("project", r.project);
+				}
+			});
+		}
 	},
 
 	release_order(frm) {
 		toggle_waybill_field(frm);
 		render_release_order_view(frm);
 		apply_release_order_defaults(frm);
-	},
-
-	container_type(frm) {
-		if (frm.fields_dict.release_order) {
-			frm.set_query("release_order", () => ({
-				query: "fleeto.fleeto.doctype.release_order.release_order.release_order_query",
-				filters: {
-					container_type: (frm.doc.container_type || "").trim(),
-					line: (frm.doc.customer || "").trim(),
-				},
-			}));
-		}
 	},
 
 	project_waybill(frm) {
@@ -249,9 +356,42 @@ frappe.ui.form.on("EIR", {
 			if (waybill_doc.driver && !frm.doc.driver) {
 				frm.set_value("driver", waybill_doc.driver);
 			}
+			if (waybill_doc.project && !(frm.doc.project || "").trim()) {
+				frm.set_value("project", waybill_doc.project);
+			}
+			apply_waybill_lolo(frm, waybill_doc);
 		});
 	},
 });
+
+function apply_waybill_lolo(frm, waybill_doc) {
+	if (!frm.fields_dict.lolo_charge) {
+		return;
+	}
+	if (frm.doc.gate_pass_type !== "OUT" || is_submitted(frm)) {
+		return;
+	}
+	if (!(frm.doc.project_waybill || "").trim()) {
+		return;
+	}
+	if (cint(frm.doc.lolo_manual) && !frm._fleeto_applying_waybill_lolo) {
+		return;
+	}
+	const fill = (doc) => {
+		const total = (doc.route_details || []).reduce((sum, row) => sum + flt(row.lolo), 0);
+		frm._fleeto_applying_waybill_lolo = 1;
+		frm.set_value("lolo_charge", total).then(() => {
+			frm._fleeto_applying_waybill_lolo = 0;
+		});
+	};
+	if (waybill_doc) {
+		fill(waybill_doc);
+		return;
+	}
+	frappe.model.with_doc("Project Waybill", frm.doc.project_waybill, () => {
+		fill(frappe.model.get_doc("Project Waybill", frm.doc.project_waybill));
+	});
+}
 
 function is_submitted(frm) {
 	return cint(frm.doc.docstatus) > 0;
@@ -896,6 +1036,9 @@ function toggle_gate_fields(frm) {
 	frm.set_df_property("gate_in_time", "read_only", is_out || locked ? 1 : 0);
 	frm.set_df_property("gate_out_time", "read_only", locked ? 1 : 0);
 	frm.set_df_property("days_in_yard", "read_only", 1);
+	if (frm.fields_dict.lolo_charge) {
+		frm.set_df_property("lolo_charge", "read_only", locked ? 1 : 0);
+	}
 
 	if (is_in) {
 		frm.set_df_property("yard", "label", __("To"));
@@ -1497,6 +1640,104 @@ function fetch_last_gate_in(frm) {
 			} else {
 				clear_if_set(frm, "days_in_yard", 0);
 			}
+			if (r.message.customer) {
+				set_if_changed(frm, "customer", r.message.customer);
+			}
+			if (r.message.project && !(frm.doc.project || "").trim()) {
+				set_if_changed(frm, "project", r.message.project);
+			}
+			suggest_stay_tariff(frm);
+		},
+	});
+}
+
+function stay_tariff_defaults_from_eir(frm) {
+	const opts = {};
+	if (frm.doc.customer) {
+		opts.customer = frm.doc.customer;
+	}
+	if (frm.doc.project) {
+		opts.project = frm.doc.project;
+	}
+	if (frm.doc.container_type) {
+		opts.container_type = frm.doc.container_type;
+	}
+	if (frm.doc.yard) {
+		opts.yard = frm.doc.yard;
+	}
+	opts.valid_from = frm.doc.gate_in_time
+		? String(frm.doc.gate_in_time).slice(0, 10)
+		: frappe.datetime.get_today();
+	return opts;
+}
+
+function suggest_stay_tariff(frm) {
+	if (!frm.fields_dict.stay_tariff_link) {
+		return;
+	}
+	if (frm.doc.gate_pass_type !== "OUT" || is_submitted(frm)) {
+		return;
+	}
+	if (frm._fleeto_tariff_manual && (frm.doc.stay_tariff_link || "").trim()) {
+		return;
+	}
+	const customer = (frm.doc.customer || "").trim();
+	const container_type = (frm.doc.container_type || "").trim();
+	const yard = (frm.doc.yard || "").trim();
+	const project = (frm.doc.project || "").trim();
+	if (!customer && !container_type && !yard) {
+		return;
+	}
+	const request_key = [
+		customer,
+		project,
+		container_type,
+		yard,
+		frm.doc.days_in_yard || 0,
+		frm.doc.project_waybill || "",
+		frm.doc.inbound_entry || "",
+		frm.doc.gate_in_time || "",
+	].join("::");
+	frm._fleeto_suggest_tariff_request = request_key;
+	frappe.call({
+		method: "fleeto.fleeto.doctype.eir.eir.suggest_stay_tariff",
+		args: {
+			customer,
+			container_type,
+			yard,
+			project,
+			on_date: frm.doc.gate_in_time || frappe.datetime.get_today(),
+			days_in_yard: frm.doc.days_in_yard || 0,
+			project_waybill: frm.doc.project_waybill || "",
+			inbound_entry: frm.doc.inbound_entry || "",
+		},
+		callback(r) {
+			if (frm._fleeto_suggest_tariff_request !== request_key) {
+				return;
+			}
+			if (frm.doc.gate_pass_type !== "OUT" || is_submitted(frm)) {
+				return;
+			}
+			if (frm._fleeto_tariff_manual && (frm.doc.stay_tariff_link || "").trim()) {
+				return;
+			}
+			const name = r.message && r.message.name;
+			if (!name) {
+				if ((frm.doc.stay_tariff_link || "").trim()) {
+					frm._fleeto_suggesting_tariff = 1;
+					frm.set_value("stay_tariff_link", "");
+					frm._fleeto_suggesting_tariff = 0;
+				}
+				return;
+			}
+			if ((frm.doc.stay_tariff_link || "").trim() === name) {
+				return;
+			}
+			frm._fleeto_suggesting_tariff = 1;
+			frm.set_value("stay_tariff_link", name).then(() => {
+				frm._fleeto_suggesting_tariff = 0;
+				frm._fleeto_tariff_manual = 0;
+			});
 		},
 	});
 }
