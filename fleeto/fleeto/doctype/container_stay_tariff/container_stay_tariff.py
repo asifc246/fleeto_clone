@@ -295,7 +295,9 @@ def get_eirs_using_tariff(
 		""",
 		as_dict=True,
 	)
+	limit = 100
 	matched = []
+	total = 0
 	today = getdate()
 	for row in open_eirs:
 		on_date = getdate(row.gate_in_time) if row.gate_in_time else today
@@ -309,6 +311,9 @@ def get_eirs_using_tariff(
 		)
 		if winner != sentinel:
 			continue
+		total += 1
+		if len(matched) >= limit:
+			continue
 		matched.append(
 			{
 				"name": row.name,
@@ -321,4 +326,4 @@ def get_eirs_using_tariff(
 				"days_in_yard": max(0, date_diff(today, on_date)),
 			}
 		)
-	return matched
+	return {"rows": matched, "total": total, "limit": limit}
