@@ -78,15 +78,35 @@ function load_using_eirs(frm) {
 			valid_from: frm.doc.valid_from,
 		},
 		callback(r) {
-			field.$wrapper.html(render_using_eirs(r.message || []));
+			field.$wrapper.html(render_using_eirs(normalize_using_eirs(r.message)));
 		},
 	});
 }
 
-function render_using_eirs(rows) {
-	if (!rows.length) {
+function normalize_using_eirs(message) {
+	if (Array.isArray(message)) {
+		return { rows: message, total: message.length, limit: message.length };
+	}
+	const rows = (message && message.rows) || [];
+	const total = (message && message.total) || rows.length;
+	const limit = (message && message.limit) || rows.length;
+	return { rows, total, limit };
+}
+
+function render_using_eirs(payload) {
+	const rows = payload.rows || [];
+	const total = payload.total || 0;
+	if (!total) {
 		return `<p class="text-muted">${__("No container in the yard will use this tariff.")}</p>`;
 	}
+	const shown = rows.length;
+	const summary =
+		shown < total
+			? __("Showing {0} of {1} containers in the yard that will use this tariff.", [
+					shown,
+					total,
+			  ])
+			: __("{0} containers in the yard will use this tariff.", [total]);
 	const body = rows
 		.map((row) => {
 			const link = frappe.utils.get_form_link("EIR", row.name, true);
@@ -102,19 +122,22 @@ function render_using_eirs(rows) {
 			</tr>`;
 		})
 		.join("");
-	return `<table class="table table-bordered">
-		<thead>
-			<tr>
-				<th>${__("EIR")}</th>
-				<th>${__("Container")}</th>
-				<th>${__("Customer")}</th>
-				<th>${__("Project")}</th>
-				<th>${__("Type")}</th>
-				<th>${__("Yard")}</th>
-				<th>${__("Gate In")}</th>
-				<th class="text-right">${__("Days in Yard")}</th>
-			</tr>
-		</thead>
-		<tbody>${body}</tbody>
-	</table>`;
+	return `<p class="text-muted" style="margin-bottom: 8px;">${summary}</p>
+		<div style="max-height: 320px; overflow: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px;">
+			<table class="table table-bordered" style="margin-bottom: 0;">
+				<thead style="position: sticky; top: 0; background: var(--fg-color, #fff); z-index: 1;">
+					<tr>
+						<th>${__("EIR")}</th>
+						<th>${__("Container")}</th>
+						<th>${__("Customer")}</th>
+						<th>${__("Project")}</th>
+						<th>${__("Type")}</th>
+						<th>${__("Yard")}</th>
+						<th>${__("Gate In")}</th>
+						<th class="text-right">${__("Days in Yard")}</th>
+					</tr>
+				</thead>
+				<tbody>${body}</tbody>
+			</table>
+		</div>`;
 }
