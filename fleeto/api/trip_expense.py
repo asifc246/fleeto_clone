@@ -1,7 +1,7 @@
 import frappe
 from erpnext.accounts.utils import get_currency_precision
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 
 def _normalize_expense_type(value: str) -> str:
@@ -269,6 +269,17 @@ def _get_way_bill_or_throw(way_bill_name: str):
 	return frappe.get_doc("Project Waybill", way_bill_name)
 
 
+def assert_waybill_allows_trip_expenses(way_bill):
+	if cint(getattr(way_bill, "outsource_transport", 0)):
+		frappe.throw(
+			_(
+				"Trip expenses and diesel cannot be created for Project Waybill {0} "
+				"because Outsource Transport is enabled."
+			).format(way_bill.name),
+			title=_("Outsource Transport"),
+		)
+
+
 def _lock_trip_expense_row(trip_expense_name: str):
 	frappe.db.sql(
 		"""
@@ -341,9 +352,9 @@ def _get_expense_claim_default_account(expense_type: str, company: str) -> str:
 	expense_type = _normalize_expense_type(expense_type)
 	if not frappe.db.exists("Expense Claim Type", expense_type):
 		frappe.throw(
-			_(
-				"Create Expense Claim Type {0} and set a default account for company {1}."
-			).format(expense_type, company),
+			_("Create Expense Claim Type {0} and set a default account for company {1}.").format(
+				expense_type, company
+			),
 			title=_("Expense Claim Type Missing"),
 		)
 
@@ -356,9 +367,7 @@ def _get_expense_claim_default_account(expense_type: str, company: str) -> str:
 		return account
 
 	frappe.throw(
-		_(
-			"Set a default account for Expense Claim Type {0} in company {1}."
-		).format(expense_type, company),
+		_("Set a default account for Expense Claim Type {0} in company {1}.").format(expense_type, company),
 		title=_("Expense Claim Account Missing"),
 	)
 
@@ -379,9 +388,9 @@ def get_expense_claim_payable_account(company: str, expense_type: str) -> str:
 				return mapped
 
 	frappe.throw(
-		_(
-			"Set a payable account for Expense Type {0} and company {1} in Fleeto Settings."
-		).format(expense_type, company),
+		_("Set a payable account for Expense Type {0} and company {1} in Fleeto Settings.").format(
+			expense_type, company
+		),
 		title=_("Payable Account Missing"),
 	)
 
@@ -446,6 +455,8 @@ def _create_expense_claim_from_way_bill(way_bill, amount, expense_type: str, rem
 			title=_("Cost Center Missing"),
 		)
 	description = (remarks or "").strip() or _get_way_bill_expense_remark(way_bill) or expense_type
+	vehicle = (way_bill.vehicle or "").strip()
+	vehicle_field = _get_vehicle_dimension_field()
 
 	claim = frappe.new_doc("Expense Claim")
 	claim.employee = employee
@@ -459,6 +470,8 @@ def _create_expense_claim_from_way_bill(way_bill, amount, expense_type: str, rem
 	if cost_center:
 		claim.cost_center = cost_center
 	claim.set(waybill_field, way_bill.name)
+	if vehicle_field and vehicle and claim.meta.has_field(vehicle_field):
+		claim.set(vehicle_field, vehicle)
 
 	row = claim.append("expenses", {})
 	row.expense_date = frappe.utils.today()
@@ -471,6 +484,9 @@ def _create_expense_claim_from_way_bill(way_bill, amount, expense_type: str, rem
 		row.project = project
 	if cost_center:
 		row.cost_center = cost_center
+	detail_meta = frappe.get_meta("Expense Claim Detail")
+	if vehicle_field and vehicle and detail_meta.has_field(vehicle_field):
+		row.set(vehicle_field, vehicle)
 
 	claim.flags.ignore_permissions = True
 	claim.insert()
@@ -544,7 +560,9 @@ def get_expense_claim_posted_total(way_bill_name: str, exclude_name: str | None 
 	filters = {field: way_bill_name, "docstatus": 1}
 	if exclude_name:
 		filters["name"] = ["!=", exclude_name]
-	return flt(sum(flt(value) for value in frappe.get_all("Expense Claim", filters=filters, pluck="grand_total")))
+	return flt(
+		sum(flt(value) for value in frappe.get_all("Expense Claim", filters=filters, pluck="grand_total"))
+	)
 
 
 def validate_expense_claim_trip_cap(doc, method=None):
@@ -555,6 +573,15 @@ def validate_expense_claim_trip_cap(doc, method=None):
 	way_bill_name = (doc.get(field) or "").strip()
 	if not way_bill_name or int(doc.docstatus or 0) == 2:
 		return
+
+	if cint(frappe.db.get_value("Project Waybill", way_bill_name, "outsource_transport")):
+		frappe.throw(
+			_(
+				"Expense Claim cannot be linked to Project Waybill {0} "
+				"because Outsource Transport is enabled."
+			).format(way_bill_name),
+			title=_("Outsource Transport"),
+		)
 
 	amount = sum(flt(row.sanctioned_amount or row.amount) for row in doc.get("expenses") or [])
 	from fleeto.api.driver_payment import validate_trip_expense_cap
@@ -741,6 +768,7 @@ def post_trip_expense(trip_expense_name: str):
 		return trip_expense
 
 	way_bill = _get_way_bill_or_throw(trip_expense.way_bill)
+	assert_waybill_allows_trip_expenses(way_bill)
 	if int(way_bill.docstatus or 0) != 1:
 		frappe.throw(
 			_("Project Waybill {0} must be submitted before posting Trip Expense.").format(way_bill.name),
@@ -845,6 +873,7 @@ def create_trip_expense_from_way_bill(way_bill_name: str, amount=None, expense_t
 	way_bill = _get_way_bill_or_throw(way_bill_name)
 	if not way_bill.has_permission("read"):
 		frappe.throw(_("You do not have permission to access this Project Waybill."))
+	assert_waybill_allows_trip_expenses(way_bill)
 
 	amount_value = frappe.utils.flt(amount)
 	if amount_value <= 0:

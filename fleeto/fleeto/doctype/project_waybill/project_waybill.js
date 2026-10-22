@@ -347,6 +347,7 @@ frappe.ui.form.on("Project Waybill", {
 		frm._fleeto_syncing_fleet = false;
 
 		set_fleet_queries(frm);
+		setup_trip_expense_actions(frm);
 	},
 
 	project(frm) {
@@ -1233,6 +1234,10 @@ function setup_trip_expense_actions(frm) {
 
 	if (frm.doc.docstatus !== 1) return;
 
+	if (cint(frm.doc.outsource_transport)) {
+		return;
+	}
+
 	frm.add_custom_button(
 		createLabel,
 		() => {
@@ -1472,6 +1477,10 @@ function prompt_advance_way_bill_status(frm, next_status) {
 }
 
 function handle_status_expense_prompts(frm, next_status) {
+	if (cint(frm.doc.outsource_transport)) {
+		advance_way_bill_status(frm, next_status);
+		return;
+	}
 	if (next_status === "Leave" && flt(frm.doc.total_diesel_cost) > 0) {
 		prompt_diesel_before_leave(frm, next_status);
 		return;
