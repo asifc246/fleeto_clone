@@ -167,15 +167,15 @@ def advance_way_bill_status(
 	if requested_status != expected_next:
 		frappe.throw(_("Next status must be {0}.").format(expected_next))
 
-	way_bill.status = requested_status
-	apply_way_bill_status_timestamps(way_bill, previous_status=current_status)
-	way_bill.save()
-
 	from fleeto.api.eir_automation import auto_create_eirs_for_waybill
 
 	created_eirs = auto_create_eirs_for_waybill(
 		way_bill, requested_status, remarks=(eir_remarks or "").strip() or None
 	)
+
+	way_bill.status = requested_status
+	apply_way_bill_status_timestamps(way_bill, previous_status=current_status)
+	way_bill.save()
 
 	return {
 		"status": way_bill.status,

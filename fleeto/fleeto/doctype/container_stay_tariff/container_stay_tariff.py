@@ -1,7 +1,9 @@
+from urllib.parse import urlencode
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, date_diff, flt, getdate
+from frappe.utils import cint, date_diff, flt, get_link_to_form, getdate
 
 
 def stay_tariff_match_key(row, customer, project, container_type, yard, on_date):
@@ -58,6 +60,48 @@ def find_stay_tariff(customer, container_type, yard, on_date, project=None):
 	if not best_name:
 		return None
 	return frappe.get_doc("Container Stay Tariff", best_name)
+
+
+def throw_missing_stay_tariff(
+	customer=None,
+	project=None,
+	container_type=None,
+	yard=None,
+	on_date=None,
+	container_number=None,
+):
+	customer = (customer or "").strip()
+	project = (project or "").strip()
+	container_type = (container_type or "").strip()
+	yard = (yard or "").strip()
+	container_number = (container_number or "").strip()
+	customer_label = get_link_to_form("Customer", customer) if customer else _("(no Customer)")
+	project_label = get_link_to_form("Project", project) if project else _("(no Project)")
+	params = {}
+	if customer:
+		params["customer"] = customer
+	if project:
+		params["project"] = project
+	if container_type:
+		params["container_type"] = container_type
+	if yard:
+		params["yard"] = yard
+	if on_date:
+		params["valid_from"] = str(getdate(on_date))
+	href = "/app/container-stay-tariff/new"
+	if params:
+		href = f"{href}?{urlencode(params)}"
+	create_label = _("Create Container Stay Tariff")
+	create_link = f'<a href="{href}">{create_label}</a>'
+	if container_number:
+		message = _("No Container Stay Tariff for container {0} (Customer {1} / Project {2}). {3}").format(
+			container_number, customer_label, project_label, create_link
+		)
+	else:
+		message = _("Please create a Container Stay Tariff for Customer {0} / Project {1}. {2}").format(
+			customer_label, project_label, create_link
+		)
+	frappe.throw(message, title=_("Stay Tariff Required"))
 
 
 def calculate_stay_charge(days, slabs):

@@ -1,7 +1,11 @@
 import frappe
 from frappe import _
-from frappe.utils import now_datetime
+from frappe.utils import getdate, now_datetime
 
+from fleeto.fleeto.doctype.container_stay_tariff.container_stay_tariff import (
+	find_stay_tariff,
+	throw_missing_stay_tariff,
+)
 from fleeto.fleeto.doctype.transport_location.transport_location import (
 	get_own_yard_warehouse,
 	is_own_yard_warehouse,
@@ -27,26 +31,47 @@ def auto_create_eirs_for_waybill(way_bill, status: str, remarks: str | None = No
 	route_warehouse = get_own_yard_warehouse(_resolve_location_for_status(way_bill, status))
 	eir_remarks = (remarks or "").strip() or None
 
+	pending = []
+	for row in containers:
+		container_number = (row.get("container_number") or "").strip()
+		container_type = (row.get("container_type") or "").strip()
+		if not container_type:
+			frappe.throw(
+				_("Container Type is required for container {0} before creating EIR.").format(
+					container_number
+				)
+			)
+
+		if _eir_already_exists(way_bill.name, container_number, gate_pass_type):
+			continue
+
+		warehouse = _resolve_warehouse_for_container(gate_pass_type, container_number, route_warehouse)
+		if not warehouse:
+			continue
+
+		if gate_pass_type == "OUT":
+			_assert_stay_tariff_available(way_bill, container_number, container_type, warehouse)
+
+		pending.append(
+			{
+				"container_number": container_number,
+				"container_type": container_type,
+				"warehouse": warehouse,
+			}
+		)
+
+	if not pending:
+		return []
+
 	created = []
 	prev_mute = frappe.flags.get("mute_messages")
-	frappe.flags.mute_messages = True
+	failed = None
 	try:
-		for row in containers:
-			container_number = (row.get("container_number") or "").strip()
-			container_type = (row.get("container_type") or "").strip()
-			if not container_type:
-				frappe.throw(
-					_("Container Type is required for container {0} before creating EIR.").format(
-						container_number
-					)
-				)
-
-			if _eir_already_exists(way_bill.name, container_number, gate_pass_type):
-				continue
-
-			warehouse = _resolve_warehouse_for_container(gate_pass_type, container_number, route_warehouse)
-			if not warehouse:
-				continue
+		frappe.flags.mute_messages = True
+		for item in pending:
+			container_number = item["container_number"]
+			container_type = item["container_type"]
+			warehouse = item["warehouse"]
 
 			_ensure_container_serial(container_number, container_type, way_bill.get("company"))
 
@@ -80,14 +105,44 @@ def auto_create_eirs_for_waybill(way_bill, status: str, remarks: str | None = No
 				eir.driver = way_bill.driver
 			eir.flags.ignore_permissions = True
 			eir.flags.mute_eir_messages = True
-			eir.insert()
-			eir.submit()
+			try:
+				eir.insert()
+				eir.submit()
+			except frappe.ValidationError as exc:
+				failed = exc
+				break
 			created.append(eir.name)
 	finally:
 		frappe.flags.mute_messages = prev_mute
-		frappe.clear_messages()
+		if failed is None:
+			frappe.clear_messages()
+
+	if failed is not None:
+		msg = failed.args[0] if failed.args else str(failed)
+		frappe.throw(msg, title=_("Cannot create EIR"))
 
 	return created
+
+
+def _assert_stay_tariff_available(way_bill, container_number, container_type, yard):
+	if not frappe.db.exists("DocType", "Container Stay Tariff"):
+		return
+	if not frappe.db.has_column("EIR", "stay_tariff"):
+		return
+	customer = (way_bill.get("customer") or "").strip()
+	project = (way_bill.get("project") or "").strip()
+	on_date = getdate()
+	tariff = find_stay_tariff(customer, container_type, yard, on_date, project=project)
+	if tariff:
+		return
+	throw_missing_stay_tariff(
+		customer=customer,
+		project=project,
+		container_type=container_type,
+		yard=yard,
+		on_date=on_date,
+		container_number=container_number,
+	)
 
 
 def _resolve_warehouse_for_container(
