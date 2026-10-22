@@ -7,7 +7,7 @@ import re
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, get_link_to_form
 
 from fleeto.api.project_route import get_project_route_billing_amounts
 from fleeto.api.project_waybill import apply_way_bill_status_timestamps, validate_way_bill_status_transition
@@ -35,6 +35,7 @@ class ProjectWaybill(Document):
 		self._sync_invoicing_status_from_project()
 		self._sync_route_billing_amounts()
 		self._validate_containers()
+		self._validate_container_renames_against_eir()
 		self.apply_auto_route_container_filter()
 		self._validate_duplicate_route_activities()
 
@@ -53,8 +54,51 @@ class ProjectWaybill(Document):
 		self.set_material_movement()
 
 	def before_update_after_submit(self):
+		self._validate_container_renames_against_eir()
 		validate_way_bill_status_transition(self)
 		apply_way_bill_status_timestamps(self)
+
+	def _validate_container_renames_against_eir(self):
+		if self.is_new() or not self.name:
+			return
+		saved = {
+			row.name: (row.container_number or "").strip()
+			for row in frappe.get_all(
+				"Waybill Container",
+				filters={"parent": self.name, "parenttype": "Project Waybill"},
+				fields=["name", "container_number"],
+			)
+		}
+		if not saved:
+			return
+		for row in self.get("containers") or []:
+			row_name = (row.name or "").strip()
+			if not row_name or row_name not in saved:
+				continue
+			old = saved[row_name]
+			new = (row.container_number or "").strip()
+			if not old or not new or old.upper() == new.upper():
+				continue
+			eirs = frappe.get_all(
+				"EIR",
+				filters={
+					"project_waybill": self.name,
+					"container_number": old,
+					"docstatus": ["<", 2],
+				},
+				fields=["name"],
+				order_by="creation asc",
+			)
+			if not eirs:
+				continue
+			links = ", ".join(get_link_to_form("EIR", eir.name) for eir in eirs)
+			frappe.throw(
+				_(
+					"Cannot change container {0} to {1} because EIR(s) already exist: {2}. "
+					"Cancel those EIRs first, or keep the original container number."
+				).format(old, new, links),
+				title=_("Container Linked to EIR"),
+			)
 
 	def on_submit(self):
 		if cint(self.outsource_transport):
