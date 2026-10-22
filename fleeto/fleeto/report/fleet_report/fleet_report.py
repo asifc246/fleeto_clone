@@ -108,7 +108,29 @@ def parse_multiselect_values(val):
 
 def get_columns(filters=None):
 	filters = filters or {}
-	hide_material = frappe.utils.cint(filters.get("hide_material_columns", 1))
+	cint = frappe.utils.cint
+
+	# NOTE: Frappe drops unchecked Check filters (value 0) before sending them to the server,
+	# so a Check filter must mean "show something" (absent == 0 == default), never
+	# "hide something" with a default of 1. Material columns are therefore driven by
+	# `show_material_columns`. They are also shown automatically when the Material or
+	# Material Movement filter is being used.
+	# Material columns are hidden by default. They show only when "Show Material Columns"
+	# is ticked, or when the Material / Material Movement filter is being used.
+	show_material = (
+		cint(filters.get("show_material_columns"))
+		or bool(filters.get("material"))
+		or bool(filters.get("material_movement"))
+	)
+	hide_material = 0 if show_material else 1
+
+	hide_to_type = cint(filters.get("hide_to_type"))
+	hide_shipping_line = cint(filters.get("hide_shipping_line"))
+	hide_vessel = cint(filters.get("hide_vessel"))
+	hide_voy = cint(filters.get("hide_voy"))
+	hide_pol = cint(filters.get("hide_pol"))
+	hide_plant = cint(filters.get("hide_plant"))
+	hide_vessel_dep = cint(filters.get("hide_vessel_departure_date"))
 
 	return [
 		{"label": _("Select"), "fieldname": "_select", "fieldtype": "Data", "width": 45, "sortable": False},
@@ -136,13 +158,13 @@ def get_columns(filters=None):
 		{"label": _("Pallet Qty"), "fieldname": "pallet_qty", "fieldtype": "Int", "width": 95, "hidden": hide_material},
 		{"label": _("Truck Qty"), "fieldname": "truck_qty", "fieldtype": "Int", "width": 90, "hidden": hide_material},
 		{"label": _("Material Details Breakdown"), "fieldname": "material_breakdown", "fieldtype": "Data", "width": 200, "hidden": hide_material},
-		{"label": _("To Type"), "fieldname": "to_type", "fieldtype": "Data", "width": 95},
-		{"label": _("Shipping Line"), "fieldname": "shipping_line", "fieldtype": "Data", "width": 115},
-		{"label": _("Vessel"), "fieldname": "vessel", "fieldtype": "Data", "width": 120},
-		{"label": _("Voyage (VOY)"), "fieldname": "voy", "fieldtype": "Data", "width": 105},
-		{"label": _("POL"), "fieldname": "pol", "fieldtype": "Data", "width": 135},
-		{"label": _("Plant"), "fieldname": "plant", "fieldtype": "Data", "width": 120},
-		{"label": _("Vessel Departure Date"), "fieldname": "vessel_departure_date", "fieldtype": "Date", "width": 135},
+		{"label": _("To Type"), "fieldname": "to_type", "fieldtype": "Data", "width": 95, "hidden": hide_to_type},
+		{"label": _("Shipping Line"), "fieldname": "shipping_line", "fieldtype": "Data", "width": 115, "hidden": hide_shipping_line},
+		{"label": _("Vessel"), "fieldname": "vessel", "fieldtype": "Data", "width": 120, "hidden": hide_vessel},
+		{"label": _("Voyage (VOY)"), "fieldname": "voy", "fieldtype": "Data", "width": 105, "hidden": hide_voy},
+		{"label": _("POL"), "fieldname": "pol", "fieldtype": "Data", "width": 135, "hidden": hide_pol},
+		{"label": _("Plant"), "fieldname": "plant", "fieldtype": "Data", "width": 120, "hidden": hide_plant},
+		{"label": _("Vessel Departure Date"), "fieldname": "vessel_departure_date", "fieldtype": "Date", "width": 135, "hidden": hide_vessel_dep},
 		{"label": _("Container Qty"), "fieldname": "container_qty", "fieldtype": "Int", "width": 95},
 		{"label": _("Container Number"), "fieldname": "container_number", "fieldtype": "Data", "width": 160},
 		{"label": _("Container Types"), "fieldname": "container_types", "fieldtype": "Data", "width": 120},
@@ -160,6 +182,7 @@ def get_columns(filters=None):
 		{"label": _("Fasah Number"), "fieldname": "fasah_number", "fieldtype": "Data", "width": 110},
 		{"label": _("Provided By"), "fieldname": "provided_by", "fieldtype": "Data", "width": 110},
 		{"label": _("Status"), "fieldname": "status", "fieldtype": "Data", "width": 90},
+		{"label": _("Invoicing Status"), "fieldname": "invoicing_status", "fieldtype": "Data", "width": 120},
 
 		{"label": _("Loading Arrival Time"), "fieldname": "loading_arrival_time", "fieldtype": "Datetime", "width": 150},
 		{"label": _("Loading Departure Time"), "fieldname": "loading_departure_time", "fieldtype": "Datetime", "width": 160},
@@ -174,6 +197,37 @@ def get_columns(filters=None):
 		{"label": _("Revenue"), "fieldname": "route_revenue", "fieldtype": "Currency", "width": 110},
 		{"label": _("LOLO Charge"), "fieldname": "route_lolo", "fieldtype": "Currency", "width": 110},
 	]
+
+
+def get_material_breakdown_expr():
+	"""Sub-select that joins every Waybill Material Details row into one text value.
+
+	Every part is wrapped in IFNULL: a single NULL qty / pallet_qty used to turn the whole
+	CONCAT into NULL, and GROUP_CONCAT drops NULLs, so the column came out empty.
+	Only fields that exist on the child doctype are used.
+	"""
+	if not frappe.db.table_exists("Waybill Material Details"):
+		return "NULL"
+
+	meta = frappe.get_meta("Waybill Material Details")
+	if not meta.has_field("material"):
+		return "NULL"
+
+	extras = []
+	if meta.has_field("qty"):
+		extras.append("CONCAT(ROUND(IFNULL(wmd.qty, 0), 2), ' Qty')")
+	if meta.has_field("pallet_qty"):
+		extras.append("CONCAT(IFNULL(wmd.pallet_qty, 0), ' Pallets')")
+
+	label = "IFNULL(wmd.material, '')"
+	if extras:
+		label = f"CONCAT({label}, ' (', CONCAT_WS(', ', {', '.join(extras)}), ')')"
+
+	return f"""(
+			SELECT GROUP_CONCAT({label} ORDER BY wmd.idx ASC SEPARATOR ' | ')
+			FROM `tabWaybill Material Details` wmd
+			WHERE wmd.parent = pw.name
+		)"""
 
 
 def get_data(filters):
@@ -224,6 +278,7 @@ def get_data(filters):
 	pol_expr = "pw.pol" if pw_meta.has_field("pol") else "NULL"
 	plant_expr = "pw.plant" if pw_meta.has_field("plant") else "NULL"
 	vessel_dep_expr = "pw.vessel_departure_date" if pw_meta.has_field("vessel_departure_date") else "NULL"
+	invoicing_status_expr = "pw.invoicing_status" if pw_meta.has_field("invoicing_status") else "NULL"
 
 	driver_iqama_expr = (
 		"pw.driver_iqama_number"
@@ -237,16 +292,13 @@ def get_data(filters):
 	has_vehicle_group = veh_meta.has_field("custom_vehicle_group")
 	vehicle_group_expr = "veh.custom_vehicle_group" if has_vehicle_group else "NULL"
 
-	has_material_details_table = frappe.db.table_exists("Waybill Material Details")
-	material_breakdown_expr = (
-		"""(
-			SELECT GROUP_CONCAT(CONCAT(wmd.material, ' (', wmd.qty, ' Qty, ', wmd.pallet_qty, ' Pallets)') SEPARATOR ' | ')
-			FROM `tabWaybill Material Details` wmd
-			WHERE wmd.parent = pw.name
-		)"""
-		if has_material_details_table
-		else "NULL"
-	)
+	material_breakdown_expr = get_material_breakdown_expr()
+
+	# GROUP_CONCAT is cut at 1024 characters by default, which silently truncates long breakdowns
+	try:
+		frappe.db.sql("SET SESSION group_concat_max_len = 1000000")
+	except Exception:
+		pass
 
 	has_wc = frappe.db.table_exists("Waybill Container")
 	wc_meta = frappe.get_meta("Waybill Container") if has_wc else None
@@ -407,6 +459,7 @@ def get_data(filters):
 			pw.fash AS fasah_number,
 			CASE WHEN pw.provided_by_customer = 1 THEN 'Customer' ELSE 'Company' END AS provided_by,
 			pw.status AS status,
+			{invoicing_status_expr} AS invoicing_status,
 			COALESCE(NULLIF(TRIM(CONCAT(IFNULL(creator.first_name, ''), ' ', IFNULL(creator.last_name, ''))), ''), pw.owner) AS created_by,
 			{user_location_expr} AS user_location,
 			pw.loading_arrival_time AS loading_arrival_time,
@@ -450,6 +503,7 @@ def get_data(filters):
 	for rd in route_details:
 		wb_legs[rd.parent].append(rd)
 
+	show_legs = frappe.utils.cint(filters.get("show_legs"))
 	expanded_rows = []
 	for parent_row in rows:
 		legs = wb_legs.get(parent_row.waybill_number, [])
@@ -467,6 +521,10 @@ def get_data(filters):
 			expanded_rows.append(parent_row)
 		else:
 			expanded_rows.append(parent_row)
+			if not show_legs:
+				# Legs hidden: the parent row already shows the joined route,
+				# total revenue and total LOLO for all legs.
+				continue
 			for idx, leg in enumerate(legs, 1):
 				child_row = dict(parent_row)
 				child_row.update({
@@ -630,12 +688,26 @@ def get_conditions(filters):
 		values["shipment_number"] = f"%{filters['shipment_number']}%"
 
 	if filters.get("material"):
-		conditions += " AND (pw.material LIKE %(material)s OR EXISTS (SELECT 1 FROM `tabWaybill Material Details` wmd WHERE wmd.parent = pw.name AND wmd.material LIKE %(material)s))"
-		values["material"] = f"%{filters['material']}%"
+		material_parts = []
+		if frappe.get_meta("Project Waybill").has_field("material"):
+			material_parts.append("pw.material LIKE %(material)s")
+		if frappe.db.table_exists("Waybill Material Details"):
+			material_parts.append(
+				"EXISTS (SELECT 1 FROM `tabWaybill Material Details` wmd "
+				"WHERE wmd.parent = pw.name AND wmd.material LIKE %(material)s)"
+			)
+		if material_parts:
+			conditions += " AND (" + " OR ".join(material_parts) + ")"
+			values["material"] = f"%{filters['material']}%"
 
-	if filters.get("material_movement"):
+	if filters.get("material_movement") and frappe.get_meta("Project Waybill").has_field("material_movement"):
 		conditions += " AND pw.material_movement = %(material_movement)s"
 		values["material_movement"] = filters["material_movement"]
+
+	invoicing_statuses = parse_multiselect_values(filters.get("invoicing_status"))
+	if invoicing_statuses:
+		conditions += " AND pw.invoicing_status IN %(filter_invoicing_statuses)s"
+		values["filter_invoicing_statuses"] = tuple(invoicing_statuses)
 
 	status_list = parse_multiselect_values(filters.get("status"))
 	if status_list:
@@ -681,19 +753,10 @@ def export_styled_excel(filters=None):
 		bottom=Side(style="thin", color="E2E8F0"),
 	)
 
-	hide_material = frappe.utils.cint(filters.get("hide_material_columns", 1))
-	material_fieldnames = {
-		"material_movement",
-		"material",
-		"weight",
-		"pallet_qty",
-		"truck_qty",
-		"material_breakdown",
-	}
-
+	# Skip the select column and every column hidden by the report filters
 	export_cols = [
 		c for c in columns
-		if c.get("fieldname") != "_select" and (not hide_material or c.get("fieldname") not in material_fieldnames)
+		if c.get("fieldname") != "_select" and not c.get("hidden")
 	]
 	headers = [c.get("label") for c in export_cols]
 
@@ -1133,8 +1196,13 @@ def create_sales_invoice_from_staged_batches(customer, project, batches):
 		rate = flt(batch.get("rate") or 0)
 		uom = (batch.get("uom") or "Nos").strip()
 		raw_waybills = batch.get("waybills") or []
+		mode = (batch.get("mode") or "Truck Based").strip()
 
-		if raw_waybills:
+		if mode == "Item Wise":
+			# Item Wise: qty is whatever the user entered while staging (default 1)
+			qty = flt(batch.get("qty")) or 1
+		elif raw_waybills:
+			# Truck Based: qty = number of unique trucks
 			vehicles_in_batch = frappe.db.sql(
 				"""
 				SELECT DISTINCT COALESCE(NULLIF(vehicle, ''), name)
