@@ -1,5 +1,3 @@
-from urllib.parse import urlencode
-
 import frappe
 from frappe import _
 from frappe.model.document import Document
@@ -8,6 +6,7 @@ from frappe.utils import cint, cstr, date_diff, flt, get_datetime, get_link_to_f
 from fleeto.fleeto.doctype.container_stay_tariff.container_stay_tariff import (
 	calculate_stay_charge,
 	find_stay_tariff,
+	throw_missing_stay_tariff,
 )
 
 
@@ -238,33 +237,13 @@ class EIR(Document):
 			self.stay_tariff_link = tariff.name
 
 	def _throw_missing_stay_tariff(self):
-		customer = (self.customer or "").strip()
-		project = self._stay_tariff_project()
-		customer_label = get_link_to_form("Customer", customer) if customer else _("(no Customer)")
-		project_label = get_link_to_form("Project", project) if project else _("(no Project)")
-		params = {}
-		if customer:
-			params["customer"] = customer
-		if project:
-			params["project"] = project
-		container_type = (self.container_type or "").strip()
-		if container_type:
-			params["container_type"] = container_type
-		yard = (self.yard or "").strip()
-		if yard:
-			params["yard"] = yard
-		if self.gate_in_time:
-			params["valid_from"] = str(getdate(self.gate_in_time))
-		href = "/app/container-stay-tariff/new"
-		if params:
-			href = f"{href}?{urlencode(params)}"
-		create_label = _("Create Container Stay Tariff")
-		create_link = f'<a href="{href}">{create_label}</a>'
-		frappe.throw(
-			_("Please create a Container Stay Tariff for Customer {0} / Project {1}. {2}").format(
-				customer_label, project_label, create_link
-			),
-			title=_("Stay Tariff Required"),
+		throw_missing_stay_tariff(
+			customer=self.customer,
+			project=self._stay_tariff_project(),
+			container_type=self.container_type,
+			yard=self.yard,
+			on_date=getdate(self.gate_in_time) if self.gate_in_time else getdate(),
+			container_number=self.container_number,
 		)
 
 	def _stay_tariff_project(self):
@@ -509,8 +488,6 @@ class EIR(Document):
 				)
 
 	def _related_movement_hint(self, yard=None) -> str:
-		from frappe.utils import get_link_to_form
-
 		container = (self.container_number or "").strip()
 		if not container:
 			return ""
