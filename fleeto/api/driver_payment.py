@@ -2,7 +2,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import flt, today
+from frappe.utils import cint, flt, today
 
 from fleeto.api.trip_expense import (
 	_apply_driver_dimension,
@@ -916,6 +916,13 @@ def get_diesel_payment_status(way_bill_name: str):
 		"message": "",
 	}
 
+	if cint(way_bill.outsource_transport):
+		status["diesel_required"] = False
+		status["can_pay_diesel"] = False
+		status["can_leave"] = True
+		status["message"] = _("Outsource Transport: diesel expenses are not allowed.")
+		return status
+
 	if diesel_amount <= 0:
 		status["can_pay_diesel"] = False
 		status["message"] = _("No diesel payment required.")
@@ -1323,86 +1330,75 @@ def create_driver_payment_entry(way_bill_names, posting_date: str | None = None)
 		"message": _("Payment Entry {0} submitted for driver payment.").format(payment_entry.name),
 	}
 
+
 def driver_mobile_number_fetch(doc, method=None):
-    # Guard against recursion
-    if frappe.flags.in_driver_sync or not doc.employee:
-        return
+	# Guard against recursion
+	if frappe.flags.in_driver_sync or not doc.employee:
+		return
 
-    # Fetch both cell_number and custom_salary_code in a single DB query
-    emp_data = frappe.db.get_value(
-        "Employee",
-        doc.employee,
-        ["cell_number", "custom_salary_code"],
-        as_dict=True
-    ) or {}
+	# Fetch both cell_number and custom_salary_code in a single DB query
+	emp_data = (
+		frappe.db.get_value("Employee", doc.employee, ["cell_number", "custom_salary_code"], as_dict=True)
+		or {}
+	)
 
-    emp_cell = emp_data.get("cell_number")
-    emp_salary_code = emp_data.get("custom_salary_code")
+	emp_cell = emp_data.get("cell_number")
+	emp_salary_code = emp_data.get("custom_salary_code")
 
-    # --- 1. Phone Number Logic ---
-    if emp_cell and not doc.custom_primary_phone_number:
-        doc.custom_primary_phone_number = emp_cell
+	# --- 1. Phone Number Logic ---
+	if emp_cell and not doc.custom_primary_phone_number:
+		doc.custom_primary_phone_number = emp_cell
 
-    # --- 2. Salary Code Logic ---
-    if emp_salary_code and not doc.custom_salary_code:
-        doc.custom_salary_code = emp_salary_code
+	# --- 2. Salary Code Logic ---
+	if emp_salary_code and not doc.custom_salary_code:
+		doc.custom_salary_code = emp_salary_code
 
-    # --- 3. Sync changes back to Employee if different ---
-    emp_updates = {}
+	# --- 3. Sync changes back to Employee if different ---
+	emp_updates = {}
 
-    if doc.custom_primary_phone_number and doc.custom_primary_phone_number != emp_cell:
-        emp_updates["cell_number"] = doc.custom_primary_phone_number
+	if doc.custom_primary_phone_number and doc.custom_primary_phone_number != emp_cell:
+		emp_updates["cell_number"] = doc.custom_primary_phone_number
 
-    if doc.custom_salary_code and doc.custom_salary_code != emp_salary_code:
-        emp_updates["custom_salary_code"] = doc.custom_salary_code
+	if doc.custom_salary_code and doc.custom_salary_code != emp_salary_code:
+		emp_updates["custom_salary_code"] = doc.custom_salary_code
 
-    if emp_updates:
-        frappe.flags.in_driver_sync = True
-        try:
-            frappe.db.set_value(
-                "Employee",
-                doc.employee,
-                emp_updates,
-                update_modified=True
-            )
-        finally:
-            frappe.flags.in_driver_sync = False
+	if emp_updates:
+		frappe.flags.in_driver_sync = True
+		try:
+			frappe.db.set_value("Employee", doc.employee, emp_updates, update_modified=True)
+		finally:
+			frappe.flags.in_driver_sync = False
 
 
 def employee_mobile_number_fetch(doc, method=None):
-    # Guard against recursion
-    if frappe.flags.in_driver_sync:
-        return
+	# Guard against recursion
+	if frappe.flags.in_driver_sync:
+		return
 
-    # Check if a Driver record is linked to this Employee
-    driver = frappe.db.get_value(
-        "Driver",
-        {"employee": doc.name},
-        ["name", "custom_primary_phone_number", "custom_salary_code"],
-        as_dict=True
-    )
+	# Check if a Driver record is linked to this Employee
+	driver = frappe.db.get_value(
+		"Driver",
+		{"employee": doc.name},
+		["name", "custom_primary_phone_number", "custom_salary_code"],
+		as_dict=True,
+	)
 
-    if not driver:
-        return
+	if not driver:
+		return
 
-    driver_updates = {}
+	driver_updates = {}
 
-    # Sync cell number if different
-    if doc.cell_number and doc.cell_number != driver.get("custom_primary_phone_number"):
-        driver_updates["custom_primary_phone_number"] = doc.cell_number
+	# Sync cell number if different
+	if doc.cell_number and doc.cell_number != driver.get("custom_primary_phone_number"):
+		driver_updates["custom_primary_phone_number"] = doc.cell_number
 
-    # Sync salary code if different
-    if doc.custom_salary_code and doc.custom_salary_code != driver.get("custom_salary_code"):
-        driver_updates["custom_salary_code"] = doc.custom_salary_code
+	# Sync salary code if different
+	if doc.custom_salary_code and doc.custom_salary_code != driver.get("custom_salary_code"):
+		driver_updates["custom_salary_code"] = doc.custom_salary_code
 
-    if driver_updates:
-        frappe.flags.in_driver_sync = True
-        try:
-            frappe.db.set_value(
-                "Driver",
-                driver["name"],
-                driver_updates,
-                update_modified=True
-            )
-        finally:
-            frappe.flags.in_driver_sync = False
+	if driver_updates:
+		frappe.flags.in_driver_sync = True
+		try:
+			frappe.db.set_value("Driver", driver["name"], driver_updates, update_modified=True)
+		finally:
+			frappe.flags.in_driver_sync = False

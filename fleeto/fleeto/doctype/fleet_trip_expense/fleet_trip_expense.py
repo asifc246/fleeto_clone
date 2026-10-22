@@ -4,16 +4,17 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 from fleeto.api.driver_payment import get_payment_entry_for_trip_expense, validate_trip_expense_cap
-from fleeto.api.trip_expense import get_expense_accrual_accounts
+from fleeto.api.trip_expense import assert_waybill_allows_trip_expenses, get_expense_accrual_accounts
 
 
 class FleetTripExpense(Document):
 	def validate(self):
 		self._validate_amount()
 		self._sync_from_way_bill()
+		self._validate_outsource_transport()
 		self._validate_expense_type_mapping()
 		self._validate_trip_expense_cap()
 		self._sync_payment_amounts()
@@ -54,6 +55,18 @@ class FleetTripExpense(Document):
 		self.driver = way_bill.driver
 		self.vehicle = way_bill.vehicle
 		self.project = way_bill.project
+
+	def _validate_outsource_transport(self):
+		if not self.way_bill:
+			return
+		assert_waybill_allows_trip_expenses(
+			frappe._dict(
+				name=self.way_bill,
+				outsource_transport=cint(
+					frappe.db.get_value("Project Waybill", self.way_bill, "outsource_transport")
+				),
+			)
+		)
 
 	def _validate_expense_type_mapping(self):
 		if not (self.company or "").strip():
