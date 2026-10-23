@@ -46,6 +46,41 @@ const SECONDARY_FILTERS = [
 	...HIDE_COLUMN_FILTERS.map((f) => f[0]),
 ];
 
+// ---------------------------------------------------------------------------
+// Hard reload once each time the report is opened (closest JS equivalent of Ctrl+Shift+R)
+// ---------------------------------------------------------------------------
+
+const HARD_RELOAD_KEY = "fleet_report_hard_reloaded";
+let hard_reload_route_bound = false;
+
+function hard_reload_once() {
+	if (!hard_reload_route_bound) {
+		hard_reload_route_bound = true;
+		// leaving the report re-arms the reload for the next time it's opened
+		frappe.router.on("change", () => {
+			const route = frappe.get_route();
+			if (!(route[0] === "query-report" && route[1] === "Fleet Report")) {
+				sessionStorage.removeItem(HARD_RELOAD_KEY);
+			}
+		});
+	}
+
+	if (sessionStorage.getItem(HARD_RELOAD_KEY)) return false;
+	sessionStorage.setItem(HARD_RELOAD_KEY, "1");
+
+	const tasks = [];
+	if (window.caches) {
+		tasks.push(caches.keys().then((ks) => Promise.all(ks.map((k) => caches.delete(k)))));
+	}
+	if (navigator.serviceWorker) {
+		tasks.push(
+			navigator.serviceWorker.getRegistrations().then((rs) => Promise.all(rs.map((r) => r.unregister())))
+		);
+	}
+	Promise.all(tasks).catch(() => {}).finally(() => window.location.reload());
+	return true;
+}
+
 frappe.query_reports["Fleet Report"] = {
 	// Order matters for the layout: the 11 primary filters come first (4 columns x 3 rows),
 	// "Paste Vehicles / Plates" sits on the right, then the collapsible filters follow.
@@ -411,6 +446,9 @@ frappe.query_reports["Fleet Report"] = {
 	},
 
 	onload: function (report) {
+		// Clear caches + reload once per open (see hard_reload_once)
+		if (hard_reload_once()) return;
+
 		report._selected_waybills = new Set();
 		report._staged_invoice_batches = [];
 
@@ -467,7 +505,7 @@ function get_current_filters(report) {
 			const field = report.page.fields_dict[k];
 			if (field && typeof field.get_value === "function") {
 				const val = field.get_value();
-				if (val !== undefined && val !== null && val !== "") {
+				if (val !== undefined && val !== null && val !== "" && !(Array.isArray(val) && !val.length)) {
 					filters[k] = val;
 				}
 			}
@@ -696,14 +734,21 @@ function build_pfd_dashboard(report) {
 			<p style="font-size:12px; color:var(--text-muted); margin:0 0 12px;">${__("Vehicles marked as Own Asset")}</p>
 			<div class="pfd-own-fleet-cards" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:12px; margin-bottom:20px;"></div>
 
-			<p class="text-muted small">${__("Trip pipeline")}</p>
-			<div class="pfd-pipeline" style="margin-bottom: 20px;"></div>
+			<div class="pfd-pipeline-row" style="display:flex; flex-wrap:wrap; align-items:flex-start; gap:24px; margin-bottom:20px;">
+	<div style="flex:1 1 360px; min-width:0;">
+		<p class="text-muted small">${__("Trip pipeline")}</p>
+		<div class="pfd-pipeline" style="margin-bottom:20px;"></div>
 
-			<p class="text-muted small">${__("Fleet utilization")}</p>
-			<div class="pfd-donut" style="display:flex; align-items:center; gap:24px; margin-bottom: 20px;"></div>
+		<p class="text-muted small">${__("Waybills by creator")}</p>
+		<div class="pfd-created-by" style="display:flex; flex-wrap:wrap; gap:10px;"></div>
+	</div>
+	<div style="flex:0 0 460px; max-width:100%;">
+		<p class="text-muted small">${__("Fleet utilization")}</p>
+		<div class="pfd-donut" style="display:flex; align-items:center; gap:32px; padding:16px 24px; border:1px solid var(--border-color); border-radius:12px;"></div>
+	</div>
+</div>
 
-			<p class="text-muted small">${__("Waybills by creator")}</p>
-			<div class="pfd-created-by" style="display:flex; flex-wrap:wrap; gap:10px; margin-bottom: 20px;"></div>
+			
 
 			<hr style="margin-bottom: 16px;">
 		</div>
@@ -729,9 +774,12 @@ function build_pfd_dashboard(report) {
 	refresh_pfd_dashboard(report);
 }
 
+let pfd_request_seq = 0;
+
 function refresh_pfd_dashboard(report) {
 	if (!report._pfd) return;
 	const filters = get_current_filters(report);
+	const seq = ++pfd_request_seq; // only the latest request may render
 
 	frappe.call({
 		method: PFD_METHOD,
@@ -742,15 +790,28 @@ function refresh_pfd_dashboard(report) {
 			"Cache-Control": "no-cache",
 		},
 		callback: (r) => {
+			if (seq !== pfd_request_seq) return; // stale response, ignore
 			if (!r.message) return;
 			const d = r.message;
-			render_pfd_trip_cards(report, d);
-			render_pfd_fleet_cards(report, d);
-			render_pfd_fleet_overview_cards(report, d);
-			render_pfd_own_fleet_cards(report, d);
-			render_pfd_pipeline(report, d);
-			render_pfd_donut(report, d);
-			render_pfd_created_by(report, d);
+			[
+				render_pfd_trip_cards,
+				render_pfd_fleet_cards,
+				render_pfd_fleet_overview_cards,
+				render_pfd_own_fleet_cards,
+				render_pfd_pipeline,
+				render_pfd_donut,
+				render_pfd_created_by,
+			].forEach((fn) => {
+				try {
+					fn(report, d);
+				} catch (e) {
+					console.error("Dashboard render failed:", fn.name, e);
+				}
+			});
+		},
+		error: () => {
+			if (seq !== pfd_request_seq) return;
+			console.error("Dashboard summary failed");
 		},
 	});
 }
@@ -961,43 +1022,96 @@ function render_pfd_pipeline(report, d) {
 	$p.append($strip);
 }
 
+// function render_pfd_donut(report, d) {
+// 	const $d = report._pfd.$donut;
+// 	const total = flt(d.active_trucks) + flt(d.available_trucks) || 1;
+// 	const active_pct = Math.round((flt(d.active_trucks) / total) * 100);
+// 	const available_pct = 100 - active_pct;
+
+// 	let $chartWrap = $d.find(".pfd-donut-canvas");
+// 	let $legend = $d.find(".pfd-donut-legend");
+
+// 	if (!$chartWrap.length) {
+// 		$d.empty();
+// 		$chartWrap = $('<div class="pfd-donut-canvas" style="width:140px; height:140px;"></div>');
+// 		$legend = $('<div class="pfd-donut-legend" style="display:flex; flex-direction:column; gap:8px; font-size:13px;"></div>');
+// 		$d.append($chartWrap).append($legend);
+// 	}
+
+// 	$legend.html(`
+// 		<span><span style="display:inline-block; width:10px; height:10px; border-radius:2px; background:#2a78d6; margin-right:8px;"></span>${__("Active")} — <b>${d.active_trucks}</b> (${active_pct}%)</span>
+// 		<span><span style="display:inline-block; width:10px; height:10px; border-radius:2px; background:#cbd5e1; margin-right:8px;"></span>${__("Available")} — <b>${d.available_trucks}</b> (${available_pct}%)</span>
+// 	`);
+
+// 	const chartData = {
+// 		labels: [__("Active"), __("Available")],
+// 		datasets: [{ values: [flt(d.active_trucks), flt(d.available_trucks)] }],
+// 	};
+
+// 	if (report._donut_chart_instance) {
+// 		report._donut_chart_instance.update(chartData);
+// 	} else {
+// 		report._donut_chart_instance = new frappe.Chart($chartWrap[0], {
+// 			data: chartData,
+// 			type: "donut",
+// 			height: 140,
+// 			colors: ["#2a78d6", "#cbd5e1"],
+// 			maxSlices: 2,
+// 		});
+// 	}
+// }
+
 function render_pfd_donut(report, d) {
 	const $d = report._pfd.$donut;
-	const total = flt(d.active_trucks) + flt(d.available_trucks) || 1;
-	const active_pct = Math.round((flt(d.active_trucks) / total) * 100);
-	const available_pct = 100 - active_pct;
+	const active = flt(d.active_trucks);
+	const available = flt(d.available_trucks);
+	const total = active + available;
+	const active_pct = total ? Math.round((active / total) * 100) : 0;
+	const available_pct = total ? 100 - active_pct : 0;
 
-	let $chartWrap = $d.find(".pfd-donut-canvas");
-	let $legend = $d.find(".pfd-donut-legend");
+	const R = 70;
+	const C = 2 * Math.PI * R; // ring circumference
 
-	if (!$chartWrap.length) {
-		$d.empty();
-		$chartWrap = $('<div class="pfd-donut-canvas" style="width:140px; height:140px;"></div>');
-		$legend = $('<div class="pfd-donut-legend" style="display:flex; flex-direction:column; gap:8px; font-size:13px;"></div>');
-		$d.append($chartWrap).append($legend);
+	// build the ring once, then only update values (keeps the fill animation smooth)
+	if (!$d.find(".pfd-ring").length) {
+		$d.html(`
+			<div class="pfd-ring" style="width:170px; height:170px; flex:none;">
+				<svg viewBox="0 0 180 180" width="170" height="170">
+					<circle cx="90" cy="90" r="${R}" fill="none" stroke="#e2e8f0" stroke-width="16"></circle>
+					<circle class="pfd-ring-fg" cx="90" cy="90" r="${R}" fill="none" stroke="#2a78d6"
+						stroke-width="16" stroke-linecap="round"
+						stroke-dasharray="0 ${C}" transform="rotate(-90 90 90)"
+						style="transition: stroke-dasharray .6s ease;"></circle>
+					<text class="pfd-ring-pct" x="90" y="92" text-anchor="middle" dominant-baseline="central"
+						style="font-size:34px; font-weight:600; fill:var(--text-color);">0%</text>
+					<text x="90" y="122" text-anchor="middle"
+						style="font-size:11px; fill:var(--text-muted);">${__("Utilization")}</text>
+				</svg>
+			</div>
+			<div class="pfd-donut-legend" style="display:flex; flex-direction:column; gap:14px; font-size:13px; min-width:0;"></div>
+		`);
 	}
 
-	$legend.html(`
-		<span><span style="display:inline-block; width:10px; height:10px; border-radius:2px; background:#2a78d6; margin-right:8px;"></span>${__("Active")} — <b>${d.active_trucks}</b> (${active_pct}%)</span>
-		<span><span style="display:inline-block; width:10px; height:10px; border-radius:2px; background:#cbd5e1; margin-right:8px;"></span>${__("Available")} — <b>${d.available_trucks}</b> (${available_pct}%)</span>
+	$d.find(".pfd-ring-fg").css("stroke-dasharray", `${(C * active_pct) / 100} ${C}`);
+	$d.find(".pfd-ring-pct").text(`${active_pct}%`);
+
+	$d.find(".pfd-donut-legend").html(`
+		<div>
+			<div style="display:flex; align-items:center; gap:8px;">
+				<span style="width:10px; height:10px; border-radius:50%; background:#2a78d6;"></span>
+				<span class="text-muted">${__("Active")}</span>
+			</div>
+			<div style="font-size:20px; font-weight:600; margin-left:18px;">${active} <span class="text-muted" style="font-size:12px; font-weight:400;">(${active_pct}%)</span></div>
+		</div>
+		<div>
+			<div style="display:flex; align-items:center; gap:8px;">
+				<span style="width:10px; height:10px; border-radius:50%; background:#cbd5e1;"></span>
+				<span class="text-muted">${__("Available")}</span>
+			</div>
+			<div style="font-size:20px; font-weight:600; margin-left:18px;">${available} <span class="text-muted" style="font-size:12px; font-weight:400;">(${available_pct}%)</span></div>
+		</div>
+		<div class="text-muted small">${__("Total trucks")}: <b>${total}</b></div>
 	`);
-
-	const chartData = {
-		labels: [__("Active"), __("Available")],
-		datasets: [{ values: [flt(d.active_trucks), flt(d.available_trucks)] }],
-	};
-
-	if (report._donut_chart_instance) {
-		report._donut_chart_instance.update(chartData);
-	} else {
-		report._donut_chart_instance = new frappe.Chart($chartWrap[0], {
-			data: chartData,
-			type: "donut",
-			height: 140,
-			colors: ["#2a78d6", "#cbd5e1"],
-			maxSlices: 2,
-		});
-	}
 }
 
 function render_pfd_created_by(report, d) {

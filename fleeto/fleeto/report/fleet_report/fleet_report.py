@@ -134,24 +134,24 @@ def get_columns(filters=None):
 
 	return [
 		{"label": _("Select"), "fieldname": "_select", "fieldtype": "Data", "width": 45, "sortable": False},
-		{"label": _("Date"), "fieldname": "posting_date", "fieldtype": "Date", "width": 95},
-		{"label": _("Waybill Number"), "fieldname": "waybill_number", "fieldtype": "Link", "options": "Project Waybill", "width": 130},
+		{"label": _("Date"), "fieldname": "posting_date", "fieldtype": "Date", "width": 110},
+		{"label": _("Waybill Number"), "fieldname": "waybill_number", "fieldtype": "Link", "options": "Project Waybill", "width": 150},
 		{"label": _("Created By"), "fieldname": "created_by", "fieldtype": "Data", "width": 130},
-		{"label": _("Location of User"), "fieldname": "user_location", "fieldtype": "Data", "width": 130},
-		{"label": _("Project"), "fieldname": "project", "fieldtype": "Link", "options": "Project", "width": 130},
-		{"label": _("Customer"), "fieldname": "customer", "fieldtype": "Link", "options": "Customer", "width": 130},
-		{"label": _("Order Number"), "fieldname": "customer_po", "fieldtype": "Data", "width": 110},
-		{"label": _("Booking Number"), "fieldname": "booking_number", "fieldtype": "Link", "options": "Sales Order", "width": 130},
-		{"label": _("Order Number / CR Number"), "fieldname": "order_cr_number", "fieldtype": "Data", "width": 150},
+		{"label": _("Location of User"), "fieldname": "user_location", "fieldtype": "Data", "width": 170},
+		{"label": _("Project"), "fieldname": "project", "fieldtype": "Link", "options": "Project", "width": 150},
+		{"label": _("Customer"), "fieldname": "customer", "fieldtype": "Link", "options": "Customer", "width": 150},
+		{"label": _("Order Number"), "fieldname": "customer_po", "fieldtype": "Data", "width": 220},
+		{"label": _("Booking Number"), "fieldname": "booking_number", "fieldtype": "Link", "options": "Sales Order", "width": 190},
+		# {"label": _("Order Number / CR Number"), "fieldname": "order_cr_number", "fieldtype": "Data", "width": 180},
 
-		{"label": _("Operation Type"), "fieldname": "operation_type", "fieldtype": "Data", "width": 130},
+		{"label": _("Operation Type"), "fieldname": "operation_type", "fieldtype": "Data", "width": 150},
 		{"label": _("Material Movement"), "fieldname": "material_movement", "fieldtype": "Data", "width": 130, "hidden": hide_material},
 		{"label": _("Delivery Number"), "fieldname": "delivery_number", "fieldtype": "Data", "width": 120},
 		{"label": _("Shipment Number"), "fieldname": "shipment_number", "fieldtype": "Data", "width": 120},
-		{"label": _("Route"), "fieldname": "route", "fieldtype": "Data", "width": 240},
-		{"label": _("Loading"), "fieldname": "loading_location", "fieldtype": "Data", "width": 160},
-		{"label": _("Off Loading"), "fieldname": "off_loading_location", "fieldtype": "Data", "width": 160},
-		{"label": _("Activity"), "fieldname": "activity", "fieldtype": "Data", "width": 140},
+		{"label": _("Route"), "fieldname": "route", "fieldtype": "Data", "width": 250},
+		{"label": _("Loading"), "fieldname": "loading_location", "fieldtype": "Data", "width": 190},
+		{"label": _("Off Loading"), "fieldname": "off_loading_location", "fieldtype": "Data", "width": 190},
+		{"label": _("Activity"), "fieldname": "activity", "fieldtype": "Data", "width": 180},
 
 		{"label": _("Material"), "fieldname": "material", "fieldtype": "Data", "width": 150, "hidden": hide_material},
 		{"label": _("Material Weight / Qty"), "fieldname": "weight", "fieldtype": "Float", "width": 110, "precision": 2, "hidden": hide_material},
@@ -169,20 +169,20 @@ def get_columns(filters=None):
 		{"label": _("Container Number"), "fieldname": "container_number", "fieldtype": "Data", "width": 160},
 		{"label": _("Container Types"), "fieldname": "container_types", "fieldtype": "Data", "width": 120},
 		{"label": _("Total Container Weight"), "fieldname": "container_weights", "fieldtype": "Float", "width": 120, "precision": 2},
-		{"label": _("Driver Name"), "fieldname": "driver_name", "fieldtype": "Data", "width": 140},
-		{"label": _("Contact Number"), "fieldname": "contact_number", "fieldtype": "Data", "width": 120},
-		{"label": _("Driver Iqama"), "fieldname": "driver_iqama_number", "fieldtype": "Data", "width": 120},
-		{"label": _("Truck Owner ID on Estimara"), "fieldname": "truck_owner_id", "fieldtype": "Data", "width": 130},
-		{"label": _("Truck Number"), "fieldname": "truck_number", "fieldtype": "Data", "width": 110},
+		{"label": _("Driver Name"), "fieldname": "driver_name", "fieldtype": "Data", "width": 180},
+		{"label": _("Contact Number"), "fieldname": "contact_number", "fieldtype": "Data", "width": 140},
+		{"label": _("Driver Iqama"), "fieldname": "driver_iqama_number", "fieldtype": "Data", "width": 150},
+		# {"label": _("Truck Owner ID on Estimara"), "fieldname": "truck_owner_id", "fieldtype": "Data", "width": 130},
+		{"label": _("Truck Number"), "fieldname": "truck_number", "fieldtype": "Data", "width": 150},
 		{"label": _("Vehicle Group"), "fieldname": "vehicle_group", "fieldtype": "Link", "options": "Vehicle Group", "width": 120},
-		{"label": _("Transporter"), "fieldname": "transporter_name", "fieldtype": "Data", "width": 140},
+		{"label": _("Transporter"), "fieldname": "transporter_name", "fieldtype": "Data", "width": 220},
 		{"label": _("Trailer Type"), "fieldname": "trailer_type", "fieldtype": "Data", "width": 110},
 		{"label": _("Assignment Type"), "fieldname": "assignment_type", "fieldtype": "Data", "width": 130},
 		{"label": _("Bayan Number"), "fieldname": "bayan_number", "fieldtype": "Data", "width": 110},
 		{"label": _("Fasah Number"), "fieldname": "fasah_number", "fieldtype": "Data", "width": 110},
 		{"label": _("Provided By"), "fieldname": "provided_by", "fieldtype": "Data", "width": 110},
-		{"label": _("Status"), "fieldname": "status", "fieldtype": "Data", "width": 90},
-		{"label": _("Invoicing Status"), "fieldname": "invoicing_status", "fieldtype": "Data", "width": 120},
+		{"label": _("Status"), "fieldname": "status", "fieldtype": "Data", "width": 130},
+		{"label": _("Invoicing Status"), "fieldname": "invoicing_status", "fieldtype": "Data", "width": 150},
 
 		{"label": _("Loading Arrival Time"), "fieldname": "loading_arrival_time", "fieldtype": "Datetime", "width": 150},
 		{"label": _("Loading Departure Time"), "fieldname": "loading_departure_time", "fieldtype": "Datetime", "width": 160},
@@ -705,7 +705,7 @@ def get_conditions(filters):
 		values["material_movement"] = filters["material_movement"]
 
 	invoicing_statuses = parse_multiselect_values(filters.get("invoicing_status"))
-	if invoicing_statuses:
+	if invoicing_statuses and frappe.get_meta("Project Waybill").has_field("invoicing_status"):
 		conditions += " AND pw.invoicing_status IN %(filter_invoicing_statuses)s"
 		values["filter_invoicing_statuses"] = tuple(invoicing_statuses)
 
