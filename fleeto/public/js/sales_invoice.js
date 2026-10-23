@@ -299,7 +299,7 @@ async function render_sales_invoice_pricing_ui(frm) {
 		off_loading: r.off_loading || ''
 	}));
 
-	const op_options = ['Full Container', 'Empty Container',"Liquid","Polymers","Plant_Live Loading"].map(o => `<option value="${o}">${o}</option>`).join('');
+	const op_options = ['Full Container', 'Empty Container'].map(o => `<option value="${o}">${o}</option>`).join('');
 	const act_options = [
 		'Empty Collection', 'Empty Delivery', 'Full Receive', 'Full Collection',
 		'Full Delivery', 'Port Shuttling', 'Pull Out', 'Damage Collection',
@@ -1928,7 +1928,14 @@ function get_trip_scan_payload(frm) {
 	try {
 		let p = typeof raw === 'string' ? JSON.parse(raw) : raw;
 		if (Array.isArray(p)) return { summary: null, rows: p };
-		return { summary: p.summary || null, rows: p.rows || [] };
+		let rows = p.rows || [];
+		let pool = (p.summary && p.summary.rejections) || [];
+		rows.forEach(r => {
+			if (r.rej_id !== undefined && r.closest_rejections === undefined) {
+				r.closest_rejections = pool[r.rej_id] || '';
+			}
+		});
+		return { summary: p.summary || null, rows: rows };
 	} catch (e) {
 		return null;
 	}
@@ -1966,6 +1973,46 @@ function show_trip_scan_dialog(frm) {
 	let $w = d.get_field('scan_html').$wrapper;
 	$w.html(build_trip_scan_html(payload));
 	bind_trip_scan_html($w);
+}
+
+/**
+ * Extra table row under a rule showing the legs it requires.
+ * Round Trip: numbered steps joined by arrows (the sequence, in order).
+ * Per Leg: one chip with the single leg criteria.
+ * Older saved scans have no `legs` on the rule, in that case nothing is shown.
+ */
+function build_rule_steps_row(r, esc) {
+	const legs = r.legs || [];
+	if (!legs.length) return '';
+
+	const is_rt = r.kind === 'Round Trip';
+
+	const chips = legs.map((l, i) => `
+		<span class="tsb-step">
+			${is_rt ? `<span class="tsb-step-no">${i + 1}</span>` : ''}
+			<span class="tsb-step-main">
+				<span class="tsb-step-route">${esc(l.route || __('any route'))}</span>
+				${(l.loading || l.off_loading) ? `<span class="tsb-step-where">${esc(l.loading)} → ${esc(l.off_loading)}</span>` : ''}
+			</span>
+			<span class="tsb-pill tsb-amber">${esc(l.container_type || 'ALL')}</span>
+			<span class="tsb-pill tsb-slate">${esc(l.operation_type || __('any operation'))}</span>
+			<span class="tsb-pill tsb-blue">${esc(l.activity || __('any activity'))}</span>
+		</span>
+	`).join(is_rt ? '<span class="tsb-arrow">→</span>' : '');
+
+	const label = is_rt
+		? __('Sequence: all {0} step(s) must be matched by different unused legs of the same container', [legs.length])
+		: __('Matches a single leg with these criteria');
+
+	return `
+		<tr class="tsb-seq-row">
+			<td></td>
+			<td colspan="7">
+				<div class="tsb-seq-label">${is_rt ? '<i class="fa fa-refresh"></i> ' : '<i class="fa fa-arrows-h"></i> '}${label}</div>
+				<div class="tsb-steps">${chips}</div>
+			</td>
+		</tr>
+	`;
 }
 
 function build_trip_scan_html(payload) {
@@ -2017,7 +2064,25 @@ function build_trip_scan_html(payload) {
 		alerts += `<div class="tsb-alert tsb-alert-amber"><i class="fa fa-exclamation-triangle"></i> <b>${__('Skipped (no Route Details)')}:</b> ${s.no_route_waybills.map(esc).join(', ')}</div>`;
 	}
 
-	// Rules table
+	if (s.rows_dropped) {
+		alerts += `<div class="tsb-alert tsb-alert-amber"><i class="fa fa-info-circle"></i> ${__('Large scan: {0} billed leg row(s) are not listed to keep the invoice light. All not-billed legs and all totals are complete.', [s.rows_dropped])}</div>`;
+	}
+
+	// How the scan works (collapsed by default)
+	const how_html = `
+		<details class="tsb-how">
+			<summary><i class="fa fa-question-circle"></i> ${__('How the scan works')}</summary>
+			<ol>
+				<li>${__('Every Route Details row of a waybill becomes a leg, one leg per container. Each container is scanned separately with all of its legs together.')}</li>
+				<li>${__('Round Trip rules run first, in priority order. A round trip is complete only when every step of its sequence is matched by a different unused leg. Matched legs are consumed and the same rule tries again until it can no longer complete.')}</li>
+				<li>${__('Per Leg rules run next, in priority order, on the legs still unused. Each leg is billed by the first rule that matches it.')}</li>
+				<li>${__('A leg matches a rule or step only if all checks pass: route, operation type, activity and container type (ALL accepts any size). Case, spaces and - _ / are ignored.')}</li>
+				<li>${__('A leg that no rule takes is Not Billed. The red lines show which check failed and the compared values.')}</li>
+			</ol>
+		</details>
+	`;
+
+	// Rules table (with the sequence legs under each rule)
 	const rules = s.rules || [];
 	const status_cls = { 'Applied': 'green', 'Not Applied': 'slate', 'Ignored': 'amber' };
 	let rules_html = '';
@@ -2025,7 +2090,7 @@ function build_trip_scan_html(payload) {
 		rules_html = `
 			<div class="tsb-section">
 				<div class="tsb-section-title"><i class="fa fa-sliders"></i> ${__('Result by Rule')} <span class="tsb-count">${rules.length}</span></div>
-				<div class="tsb-scroll" style="max-height:300px;">
+				<div class="tsb-scroll" style="max-height:420px;">
 					<table class="tsb-table">
 						<thead><tr>
 							<th>${__('Type')}</th><th class="tsb-c">${__('Priority')}</th><th>${__('Rule / Item')}</th>
@@ -2034,7 +2099,7 @@ function build_trip_scan_html(payload) {
 						</tr></thead>
 						<tbody>
 							${rules.map(r => `
-								<tr>
+								<tr class="tsb-rule-row">
 									<td><span class="tsb-pill tsb-${r.kind === 'Round Trip' ? 'blue' : 'slate'}">${esc(r.kind)}</span></td>
 									<td class="tsb-c"><b>${esc(r.priority)}</b></td>
 									<td class="tsb-wrap">${esc(r.label)}</td>
@@ -2044,6 +2109,7 @@ function build_trip_scan_html(payload) {
 									<td class="tsb-r"><b>${r.qty ? fmt_money(r.amount) : '-'}</b></td>
 									<td class="tsb-wrap tsb-muted">${(r.waybills || []).length ? r.waybills.map(esc).join(', ') : '-'}</td>
 								</tr>
+								${build_rule_steps_row(r, esc)}
 							`).join('')}
 						</tbody>
 						${s.invoice_total !== undefined ? `<tfoot><tr><td colspan="6" class="tsb-r"><b>${__('Total from rules')}</b></td><td class="tsb-r"><b>${fmt_money(s.invoice_total)}</b></td><td></td></tr></tfoot>` : ''}
@@ -2061,13 +2127,14 @@ function build_trip_scan_html(payload) {
 		groups.get(key).push(r);
 	});
 	const notes = s.container_notes || {};
+	const pool = s.rejections || [];
 
 	let group_html = '';
 	groups.forEach((list, key) => {
 		const g_unbilled = list.filter(r => r.status !== 'Billed').length;
 		const g_billed = list.length - g_unbilled;
 		const ctype = list[0].container_type || '';
-		const g_notes = notes[key] || [];
+		const g_notes = (notes[key] || []).map(n => (typeof n === 'number' ? (pool[n] || '') : n)).filter(Boolean);
 
 		group_html += `
 			<details class="tsb-group" ${g_unbilled ? 'open' : ''}>
@@ -2084,7 +2151,7 @@ function build_trip_scan_html(payload) {
 					<table class="tsb-table">
 						<thead><tr>
 							<th>${__('Status')}</th><th>${__('Waybill')}</th><th>${__('Booking')}</th>
-							<th>${__('Route')}</th><th>${__('Activity')}</th><th>${__('Operation')}</th><th>${__('Billed by / Why not')}</th>
+							<th>${__('Route')}</th><th>${__('Activity')}</th><th>${__('Operation')}</th><th>${__('Details')}</th>
 						</tr></thead>
 						<tbody>
 							${list.map(r => {
@@ -2161,6 +2228,12 @@ function build_trip_scan_html(payload) {
 			.tsb-alert { border-radius:8px; padding:8px 12px; margin-bottom:8px; font-size:12px; }
 			.tsb-alert-red { background:#fee2e2; color:#991b1b; border:1px solid #fecaca; }
 			.tsb-alert-amber { background:#fef3c7; color:#92400e; border:1px solid #fde68a; }
+			.tsb-how { background:var(--tsb-bg); border:1px solid var(--tsb-border); border-radius:10px; margin-bottom:12px; }
+			.tsb-how > summary { cursor:pointer; list-style:none; padding:9px 14px; font-weight:700; font-size:12.5px; display:flex; align-items:center; gap:7px; }
+			.tsb-how > summary::-webkit-details-marker { display:none; }
+			.tsb-how[open] > summary { border-bottom:1px solid var(--tsb-border); }
+			.tsb-how ol { margin:0; padding:10px 14px 10px 32px; color:var(--tsb-text); }
+			.tsb-how li { margin-bottom:5px; line-height:1.45; }
 			.tsb-section { background:var(--tsb-bg); border:1px solid var(--tsb-border); border-radius:10px; padding:12px; margin-bottom:12px; }
 			.tsb-section-title { font-weight:700; font-size:13px; margin-bottom:10px; display:flex; align-items:center; gap:7px; }
 			.tsb-count { background:var(--tsb-soft); border:1px solid var(--tsb-border); color:var(--tsb-muted); border-radius:20px; padding:0 8px; font-size:11px; font-weight:700; }
@@ -2179,6 +2252,17 @@ function build_trip_scan_html(payload) {
 			.tsb-pill.tsb-blue { background:#e0f0ff; color:#0057b8; border-color:#bfdbfe; }
 			.tsb-pill.tsb-amber { background:#fef3c7; color:#92400e; border-color:#fde68a; }
 			.tsb-pill.tsb-slate { background:#f1f5f9; color:#475569; border-color:#e2e8f0; }
+			.tsb-table tr.tsb-rule-row td { border-bottom:none; }
+			.tsb-table tr.tsb-seq-row:hover { background:transparent; }
+			.tsb-table tr.tsb-seq-row td { background:var(--tsb-soft); padding:6px 10px 10px; }
+			.tsb-seq-label { font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:.4px; color:var(--tsb-muted); margin-bottom:6px; }
+			.tsb-steps { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+			.tsb-step { display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap; background:var(--tsb-bg); border:1px solid var(--tsb-border); border-radius:8px; padding:4px 8px; }
+			.tsb-step-no { display:inline-flex; align-items:center; justify-content:center; min-width:20px; height:20px; border-radius:50%; background:#007fff; color:#fff; font-size:11px; font-weight:800; }
+			.tsb-step-main { display:flex; flex-direction:column; line-height:1.25; }
+			.tsb-step-route { font-weight:700; font-size:11.5px; }
+			.tsb-step-where { color:var(--tsb-muted); font-size:10.5px; }
+			.tsb-arrow { color:var(--tsb-muted); font-weight:800; font-size:15px; }
 			.tsb-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
 			.tsb-seg { display:inline-flex; border:1px solid var(--tsb-border); border-radius:8px; overflow:hidden; }
 			.tsb-seg button { border:none; background:var(--tsb-bg); color:var(--tsb-text); padding:6px 12px; font-weight:600; font-size:12px; cursor:pointer; }
@@ -2209,15 +2293,7 @@ function build_trip_scan_html(payload) {
 				${chips.length ? `<div class="tsb-chips">${chips.map(x => `<span>${x}</span>`).join('')}</div>` : ''}
 			</div>
 			<div class="tsb-kpis">${kpi_html}</div>
-			<div class="tsb-cover">
-				<div class="d-flex justify-content-between" style="font-weight:700;">
-					<span>${__('Billing coverage')}</span>
-					<span>${billed} / ${legs} ${__('legs')} &bull; ${pct}%</span>
-				</div>
-				<div class="tsb-bar"><div style="width:${pct}%;"></div></div>
-			</div>
 			${alerts}
-			${rules_html}
 			${legs_html}
 		</div>
 	`;

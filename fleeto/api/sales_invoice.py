@@ -11,6 +11,40 @@ PROJECT_ROUTE_TABLE_FIELD = "custom_fleeto_project_routes"
 CUSTOMER_ROUTE_TABLE_FIELD = "custom_fleeto_customer_routes"
 TRANSPORT_ROUTE_DOCTYPE = "Transport Route"
 
+# Size guards: these values are saved inside the Sales Invoice row, so keep them small
+MAX_SCAN_DATA_BYTES = 1_500_000  # structured leg rows
+MAX_BREAKDOWN_CHARS = 60_000  # text breakdown
+MAX_REJECTION_CHARS = 300  # one rejection reason
+MAX_REJECTIONS_PER_LEG = 5
+MAX_NOTE_CHARS = 400  # one round trip check note
+MAX_NOTES_PER_CONTAINER = 10
+MAX_CANDIDATES_SHOWN = 8  # legs listed under a failed round trip step
+
+
+def _pool_add(pool, index, text):
+	"""Store each distinct text once; return its position."""
+	if text not in index:
+		index[text] = len(pool)
+		pool.append(text)
+	return index[text]
+
+
+def _limit_scan_rows(rows, budget=MAX_SCAN_DATA_BYTES):
+	"""Keep rows under the size budget. Not-billed rows are kept first, billed rows are dropped last."""
+	sizes = [len(json.dumps(r)) for r in rows]
+	if sum(sizes) <= budget:
+		return rows, 0
+
+	order = sorted(range(len(rows)), key=lambda i: (rows[i].get("status") == "Billed", i))
+	keep, total = set(), 0
+	for i in order:
+		if total + sizes[i] > budget:
+			continue
+		keep.add(i)
+		total += sizes[i]
+	kept = [rows[i] for i in range(len(rows)) if i in keep]
+	return kept, len(rows) - len(kept)
+
 
 def on_submit_sales_invoice(doc, method=None):
 	"""Link Sales Invoice and set invoicing_status to 'Invoiced' on submitted Project Waybills."""
@@ -309,9 +343,12 @@ def get_or_create_service_item(item_name, uom="Nos", rate=0.0):
 	return item_doc.name
 
 
-def get_leg_mismatches(rule, executed_leg):
-	"""Return reasons why executed_leg fails the rule. Empty list = match."""
-	reasons = []
+def get_leg_checks(rule, executed_leg):
+	"""
+	Run every check of a rule against an executed leg.
+	Returns a list of (check_name, passed, text). `text` explains the failure when passed is False.
+	"""
+	checks = []
 
 	target_leg = (rule.get("leg") or "").strip().lower()
 	target_loading = (rule.get("loading") or "").strip().lower()
@@ -343,31 +380,52 @@ def get_leg_mismatches(rule, executed_leg):
 	else:
 		leg_match = True
 
-	if not leg_match:
-		rule_route = rule.get("leg") or f"{rule.get('loading') or ''}/{rule.get('off_loading') or ''}"
-		reasons.append(
-			f"route: rule '{rule_route}' vs leg '{executed_leg.get('leg') or ''}' ({ex_ld}/{ex_od})"
-		)
+	rule_route = rule.get("leg") or f"{rule.get('loading') or ''}/{rule.get('off_loading') or ''}"
+	if leg_match:
+		checks.append(("route", True, f"route: OK ('{rule_route or 'any'}')"))
+	else:
+		checks.append((
+			"route",
+			False,
+			f"route: rule '{rule_route}' vs leg '{executed_leg.get('leg') or ''}' ({ex_ld}/{ex_od})",
+		))
 
 	# Operation Type: case/space-insensitive ('EMPTY CONTAINER' == 'Empty Container')
 	if target_op and normalize_clean(target_op) != normalize_clean(ex_op):
-		reasons.append(
-			f"operation: rule '{rule.get('operation_type')}' vs leg '{executed_leg.get('operation_type') or '-'}'"
-		)
+		checks.append((
+			"operation",
+			False,
+			f"operation: rule '{rule.get('operation_type')}' vs leg '{executed_leg.get('operation_type') or '-'}'",
+		))
+	else:
+		checks.append(("operation", True, f"operation: OK ('{rule.get('operation_type') or 'any'}')"))
 
 	# Activity: case/space-insensitive
 	if target_act and normalize_clean(target_act) != normalize_clean(ex_act):
-		reasons.append(
-			f"activity: rule '{rule.get('activity')}' vs leg '{executed_leg.get('activity') or '-'}'"
-		)
+		checks.append((
+			"activity",
+			False,
+			f"activity: rule '{rule.get('activity')}' vs leg '{executed_leg.get('activity') or '-'}'",
+		))
+	else:
+		checks.append(("activity", True, f"activity: OK ('{rule.get('activity') or 'any'}')"))
 
 	# Container Type: 'ALL' matches all sizes, otherwise exact normalized match
 	if target_ctype not in ["all", ""] and ex_ctype and target_ctype != ex_ctype:
-		reasons.append(
-			f"container type: rule '{rule.get('container_type')}' vs leg '{executed_leg.get('container_type')}'"
-		)
+		checks.append((
+			"container type",
+			False,
+			f"container type: rule '{rule.get('container_type')}' vs leg '{executed_leg.get('container_type')}'",
+		))
+	else:
+		checks.append(("container type", True, f"container type: OK ('{rule.get('container_type') or 'ALL'}')"))
 
-	return reasons
+	return checks
+
+
+def get_leg_mismatches(rule, executed_leg):
+	"""Return reasons why executed_leg fails the rule. Empty list = match."""
+	return [text for _name, ok, text in get_leg_checks(rule, executed_leg) if not ok]
 
 
 def does_leg_match_criteria(rule, executed_leg):
@@ -381,15 +439,68 @@ def _fmt_leg(l):
 	)
 
 
-def _closest_rejections(rule_defs, kind, leg, limit=5):
-	"""For an unbilled leg: the rules that came closest to matching, with reasons."""
+def _fmt_rule_leg(l):
+	"""Readable description of what a rule (or one round trip step) requires."""
+	route = l.get("leg") or "any route"
+	loading = l.get("loading") or ""
+	off_loading = l.get("off_loading") or ""
+	where = f" [{loading} > {off_loading}]" if loading and off_loading else ""
+	return (
+		f"route '{route}'{where} | activity: {l.get('activity') or 'any'}"
+		f" | operation: {l.get('operation_type') or 'any'}"
+		f" | container: {l.get('container_type') or 'ALL'}"
+	)
+
+
+def _rule_leg_dict(l):
+	return {
+		"route": l.get("leg") or "",
+		"loading": l.get("loading") or "",
+		"off_loading": l.get("off_loading") or "",
+		"activity": l.get("activity") or "",
+		"operation_type": l.get("operation_type") or "",
+		"container_type": l.get("container_type") or "ALL",
+	}
+
+
+def _closest_rejections(rt_defs, pl_defs, leg, limit=5):
+	"""
+	For an unbilled leg: the rules (Round Trip and Per Leg) that came closest to matching, with reasons.
+	"""
 	scored = []
-	for d in rule_defs:
+
+	for d in pl_defs:
 		rule = d.get("rule")
 		if rule is None:
 			continue
 		reasons = get_leg_mismatches(rule, leg)
-		scored.append((len(reasons), f"{kind} P{d['priority']} '{d['label']}': " + "; ".join(reasons)))
+		if reasons:
+			scored.append((len(reasons), f"PL P{d['priority']} '{d['label']}': " + "; ".join(reasons)))
+		else:
+			scored.append((0, f"PL P{d['priority']} '{d['label']}': leg fits this rule"))
+
+	for d in rt_defs:
+		seq = d.get("legs") or []
+		if not seq:
+			continue
+		best_step, best_reasons = None, None
+		for n, step_rule in enumerate(seq, 1):
+			reasons = get_leg_mismatches(step_rule, leg)
+			if best_reasons is None or len(reasons) < len(best_reasons):
+				best_step, best_reasons = n, reasons
+		if not best_reasons:
+			scored.append((
+				0,
+				f"RT P{d['priority']} '{d['label']}': leg fits sequence step {best_step}/{len(seq)}, "
+				"but it was not part of a completed sequence on this container (see round trip checks)",
+			))
+		else:
+			scored.append((
+				len(best_reasons),
+				f"RT P{d['priority']} '{d['label']}': closest is step {best_step}/{len(seq)} - "
+				+ "; ".join(best_reasons),
+			))
+
 	scored.sort(key=lambda x: x[0])
 	return [s[1] for s in scored[:limit]]
 
@@ -740,43 +851,59 @@ def get_items_from_waybills_ui(
 
 	# 3. PRIORITY EXECUTION (with scan trace)
 	stats = {"containers": 0, "legs": 0, "billed": 0, "unbilled": 0}
-	detail = []
+	detail_blocks = []  # (has_unbilled, text) one per container
 	unbilled_summary = []
 	scan_rows = []  # structured rows for the Trip Scan Breakdown report
 	container_notes = defaultdict(list)  # container label -> round trip check notes
 
 	for c_no, legs in container_legs.items():
 		used = {}  # leg idx -> description of what consumed it
+		block = []
+		container_unbilled = 0
 		stats["containers"] += 1
 		stats["legs"] += len(legs)
 
 		c_type = legs[0].get("container_type") or "no type"
 		c_label = "No container (bulk)" if c_no.startswith("BULK_") else c_no
 		c_wbs = sorted({l["waybill"] for l in legs})
-		detail.append(
+		block.append(
 			f"\nCONTAINER {c_label} ({c_type}) | Waybills: {', '.join(c_wbs)} | Legs: {len(legs)}"
 		)
+		block.append("  Legs found on this container:")
+		for i, l in enumerate(legs, 1):
+			block.append(f"    Leg {i} [{l['waybill']}]: {_fmt_leg(l)}")
 
 		# Step A: Match Round Trips
+		if rt_defs:
+			block.append("  STEP A - ROUND TRIPS (priority order, legs are consumed once matched)")
+		else:
+			block.append("  STEP A - ROUND TRIPS: none configured")
+
 		for rt in rt_defs:
 			target_sequence = rt["legs"]
 			seq_len = len(target_sequence)
 			tag = f"RT P{rt['priority']} '{rt['label']}'"
 			if not seq_len:
+				block.append(f"    {tag}: skipped - no legs defined in its sequence")
 				continue
 
+			block.append(f"    {tag} - sequence needs {seq_len} leg(s)")
 			cycles = 0
 			while True:
 				available = [i for i in range(len(legs)) if i not in used]
 				if len(available) < seq_len:
 					status = "REJECTED" if not cycles else f"stopped after {cycles} cycle(s)"
 					note = f"{tag}: {status} - only {len(available)} unused leg(s), sequence needs {seq_len}"
-					detail.append(f"  - {note}")
+					block.append(
+						f"      Cycle {cycles + 1}: {'REJECTED' if not cycles else 'no further cycle'}"
+						f" - only {len(available)} unused leg(s) left, the sequence needs {seq_len}"
+					)
 					container_notes[c_label].append(note)
 					break
 
 				matched = []
 				fail = None
+				step_log = []
 				for step, t_rule in enumerate(target_sequence, 1):
 					hit = None
 					for a_idx in available:
@@ -787,10 +914,15 @@ def get_items_from_waybills_ui(
 						fail = (step, t_rule)
 						break
 					matched.append(hit)
+					step_log.append(
+						f"        Step {step}/{seq_len} OK -> Leg {hit + 1} [{legs[hit]['waybill']}]"
+					)
 
 				if fail is None:
 					cycles += 1
 					rt["qty"] += 1
+					block.append(f"      Cycle {cycles}: MATCHED - all {seq_len} step(s) found, legs consumed")
+					block.extend(step_log)
 					for step, idx in enumerate(matched, 1):
 						used[idx] = f"{tag} (cycle {cycles}, step {step}/{seq_len})"
 						rt["waybills"].add(legs[idx]["waybill"])
@@ -804,36 +936,67 @@ def get_items_from_waybills_ui(
 							best = rs
 					why = "; ".join(best) if best else "no unused legs left"
 					status = "REJECTED" if not cycles else f"stopped after {cycles} cycle(s)"
-					note = f"{tag}: {status} - sequence step {step}/{seq_len} has no matching unused leg (closest: {why})"
-					detail.append(f"  - {note}")
+					note = (
+						f"{tag}: {status} - sequence step {step}/{seq_len} ({_fmt_rule_leg(t_rule)}) "
+						f"has no matching unused leg (closest: {why})"
+					)
 					container_notes[c_label].append(note)
+
+					block.append(
+						f"      Cycle {cycles + 1}: {'REJECTED' if not cycles else 'no further cycle'}"
+						f" at step {step}/{seq_len}"
+					)
+					block.extend(step_log)
+					block.append(f"        Step {step}/{seq_len} FAILED - needs: {_fmt_rule_leg(t_rule)}")
+					if cands:
+						block.append("        Unused legs checked against this step:")
+						for i in cands[:MAX_CANDIDATES_SHOWN]:
+							rs = get_leg_mismatches(t_rule, legs[i])
+							block.append(f"          Leg {i + 1}: x " + "; ".join(rs))
+						if len(cands) > MAX_CANDIDATES_SHOWN:
+							block.append(f"          ... and {len(cands) - MAX_CANDIDATES_SHOWN} more leg(s)")
+					else:
+						block.append("        No unused legs left to try.")
 					break
 
+			if cycles:
+				block.append(f"      => {tag} applied {cycles} time(s) on this container")
+
 		# Step B: Match Per Leg for remaining unconsumed legs
+		if pl_defs:
+			block.append("  STEP B - PER LEG (only legs not used by a round trip, priority order)")
+		else:
+			block.append("  STEP B - PER LEG: none configured")
 		for pl in pl_defs:
 			tag = f"PL P{pl['priority']} '{pl['label']}'"
+			took = []
 			for idx, leg in enumerate(legs):
 				if idx not in used and does_leg_match_criteria(pl["rule"], leg):
 					used[idx] = tag
 					pl["qty"] += 1
 					pl["waybills"].add(leg["waybill"])
+					took.append(idx + 1)
+			if took:
+				block.append(f"    {tag}: took Leg {', '.join(str(t) for t in took)}")
 
 		# Per-leg verdicts
+		block.append("  LEG VERDICTS")
 		for idx, leg in enumerate(legs):
-			head = f"  Leg {idx + 1} [{leg['waybill']}]: {_fmt_leg(leg)}"
+			head = f"    Leg {idx + 1} [{leg['waybill']}]: {_fmt_leg(leg)}"
 			rej = []
 			if idx in used:
 				stats["billed"] += 1
-				detail.append(f"{head}\n      BILLED by {used[idx]}")
+				block.append(f"{head}\n        BILLED by {used[idx]}")
 			else:
 				stats["unbilled"] += 1
-				if pl_defs:
-					rej = _closest_rejections(pl_defs, "PL", leg)
-					rej_txt = "\n".join(f"         x {x}" for x in rej)
+				container_unbilled += 1
+				if pl_defs or rt_defs:
+					rej = _closest_rejections(rt_defs, pl_defs, leg, limit=MAX_REJECTIONS_PER_LEG)
+					rej_txt = "\n".join(f"           x {x}" for x in rej)
 				else:
-					rej_txt = "         x no Per Leg rules configured"
-				detail.append(
-					f"{head}\n      NOT BILLED - no rule took this leg. Closest per-leg rejections:\n{rej_txt}"
+					rej_txt = "           x no Round Trip or Per Leg rules configured"
+				block.append(
+					f"{head}\n        NOT BILLED - no rule took this leg. Closest rejections:\n{rej_txt}"
 				)
 				unbilled_summary.append(f"  {leg['waybill']} | {c_label} | {_fmt_leg(leg)}")
 
@@ -849,8 +1012,14 @@ def get_items_from_waybills_ui(
 				"operation_type": leg["operation_type"],
 				"status": "Billed" if idx in used else "Not Billed",
 				"applied_rule": used.get(idx, ""),
-				"closest_rejections": " | ".join(rej) if rej else ("" if idx in used else "No Per Leg rules configured"),
+				"closest_rejections": (
+					" | ".join(x[:MAX_REJECTION_CHARS] for x in rej[:MAX_REJECTIONS_PER_LEG])
+					if rej
+					else ("" if idx in used else "No rules configured")
+				),
 			})
+
+		detail_blocks.append((container_unbilled > 0, "\n".join(block)))
 
 	def format_wb_display(wb_id):
 		b_no = wb_booking_map.get(wb_id)
@@ -925,6 +1094,19 @@ def get_items_from_waybills_ui(
 		f" | POs: {', '.join(parse_order_numbers(order_numbers)) or '-'}"
 	)
 	out.append("")
+	out.append("== HOW THE SCAN WORKS ==")
+	out.append("1. Every Route Details row of a waybill becomes a LEG, one leg per container")
+	out.append("   (2 containers x 3 route rows = 6 legs). Waybills without containers are scanned as one bulk target.")
+	out.append("2. Each container is scanned separately, with all of its legs together.")
+	out.append("3. STEP A - Round Trip rules run first, in priority order. A round trip is complete only when")
+	out.append("   EVERY step of its sequence is matched by a different unused leg. Matched legs are consumed,")
+	out.append("   then the same rule tries again (another cycle) until it can no longer complete.")
+	out.append("4. STEP B - Per Leg rules run next, in priority order, on the legs still unused.")
+	out.append("   Each leg is billed by the first rule that matches it.")
+	out.append("5. A leg matches a rule/step only if ALL checks pass: route, operation type, activity, container type")
+	out.append("   (container type 'ALL' accepts any size). Comparison ignores case, spaces, '-', '_' and '/'.")
+	out.append("6. A leg that no rule takes is NOT BILLED. 'x' lines show which check failed and the compared values.")
+	out.append("")
 	out.append("== COUNTS ==")
 	out.append(
 		f"Waybills scanned: {len(waybills)} | found: {len(wb_found)} | missing: {len(wb_missing)}"
@@ -945,7 +1127,7 @@ def get_items_from_waybills_ui(
 		out.append(f"Waybills skipped (no Route Details): {', '.join(wb_no_routes)}")
 
 	out.append("")
-	out.append("== RESULT BY RULE (priority order) ==")
+	out.append("== RESULT BY RULE (priority order, with the legs each rule requires) ==")
 	for kind, defs in (("RT", rt_defs), ("PL", pl_defs)):
 		for d in defs:
 			if kind == "RT" and not d["legs"]:
@@ -957,20 +1139,50 @@ def get_items_from_waybills_ui(
 					f" = {flt(d['qty']) * flt(d['rate'])} | Waybills: {', '.join(sorted(d['waybills']))}"
 				)
 			else:
-				out.append(f"[{kind} P{d['priority']}] {d['label']}: NOT APPLIED - 0 matches")
+				out.append(
+					f"[{kind} P{d['priority']}] {d['label']}: NOT APPLIED - 0 matches"
+					f" (see NOT BILLED LEGS and the container detail for the reasons)"
+				)
+
+			if kind == "RT":
+				out.append(f"      Sequence - {len(d['legs'])} leg(s), all must be matched in this order:")
+				for n, s_leg in enumerate(d["legs"], 1):
+					out.append(f"        {n}. {_fmt_rule_leg(s_leg)}")
+			else:
+				out.append(f"      Matches a single leg where: {_fmt_rule_leg(d['rule'])}")
 
 	if unbilled_summary:
 		out.append("")
 		out.append(f"== NOT BILLED LEGS ({len(unbilled_summary)}) ==")
 		out.extend(unbilled_summary)
 
-	out.append("")
-	out.append("== DETAIL PER CONTAINER ==")
-	out.extend(detail)
+	head_text = "\n".join(out)
+	detail_header = ["", "== DETAIL PER CONTAINER (how each container was scanned and why legs were rejected) =="]
+	scan_breakdown = head_text + "\n" + "\n".join(detail_header + [b for _flag, b in detail_blocks])
 
-	scan_breakdown = "\n".join(out)
-	if len(scan_breakdown) > 200000:
-		scan_breakdown = scan_breakdown[:200000] + "\n... (truncated)"
+	if len(scan_breakdown) > MAX_BREAKDOWN_CHARS:
+		# Keep the summary; fill the rest with container detail, containers with not-billed legs first.
+		if len(head_text) >= MAX_BREAKDOWN_CHARS:
+			scan_breakdown = (
+				head_text[:MAX_BREAKDOWN_CHARS]
+				+ "\n... (truncated: see Trip Scan Summary / Report)"
+			)
+		else:
+			budget = MAX_BREAKDOWN_CHARS - len(head_text) - 400
+			kept, used_chars, omitted = [], 0, 0
+			for _flag, text in sorted(detail_blocks, key=lambda x: not x[0]):
+				if used_chars + len(text) + 1 > budget:
+					omitted += 1
+					continue
+				kept.append(text)
+				used_chars += len(text) + 1
+			scan_breakdown = (
+				head_text
+				+ "\n"
+				+ "\n".join(detail_header + kept)
+				+ f"\n\n... ({omitted} container(s) not shown to keep the invoice light; "
+				"containers with not-billed legs are listed first. Full detail: Trip Scan Summary / Report)"
+			)
 
 	# 7. STRUCTURED SUMMARY (drives the HTML breakdown on the invoice)
 	rules_summary = []
@@ -982,6 +1194,12 @@ def get_items_from_waybills_ui(
 				rule_status = "Applied"
 			else:
 				rule_status = "Not Applied"
+
+			if kind == "Round Trip":
+				rule_legs = [_rule_leg_dict(x) for x in d["legs"]]
+			else:
+				rule_legs = [_rule_leg_dict(d["rule"])]
+
 			rules_summary.append({
 				"kind": kind,
 				"priority": d["priority"],
@@ -992,7 +1210,20 @@ def get_items_from_waybills_ui(
 				"uom": d["uom"],
 				"amount": flt(d["qty"]) * flt(d["rate"]),
 				"waybills": sorted(d["waybills"]),
+				"legs": rule_legs,
 			})
+
+	# Compact: store every distinct reason text once and point to it by position
+	rej_pool, rej_index = [], {}
+	for row in scan_rows:
+		text = row.pop("closest_rejections", "")
+		if text:
+			row["rej_id"] = _pool_add(rej_pool, rej_index, text)
+	compact_notes = {
+		k: [_pool_add(rej_pool, rej_index, n[:MAX_NOTE_CHARS]) for n in v[:MAX_NOTES_PER_CONTAINER]]
+		for k, v in container_notes.items()
+	}
+	scan_rows, rows_dropped = _limit_scan_rows(scan_rows)
 
 	scan_summary = {
 		"project": project,
@@ -1022,7 +1253,9 @@ def get_items_from_waybills_ui(
 		"missing_waybills": wb_missing,
 		"no_route_waybills": wb_no_routes,
 		"rules": rules_summary,
-		"container_notes": dict(container_notes),
+		"container_notes": compact_notes,
+		"rejections": rej_pool,
+		"rows_dropped": rows_dropped,
 		"invoice_total": sum(flt(i["qty"]) * flt(i["rate"]) for i in output_items),
 	}
 
