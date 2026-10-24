@@ -2748,6 +2748,54 @@ function get_form_grid_records(frm, table_fieldname, default_records = null) {
 	return JSON.parse(JSON.stringify(base_records));
 }
 
+// ===== added: row limit helpers (Fleeto Settings) =====
+async function get_waybill_row_limits() {
+	try {
+		const r = await frappe.call({
+			method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_row_limits",
+		});
+		return r.message || { container_limits: {}, route_max_rows: 0 };
+	} catch (e) {
+		return { container_limits: {}, route_max_rows: 0 };
+	}
+}
+
+// Returns an error message string, or null if the selection is within limits
+function get_row_limit_error(limits, route_count, container_types) {
+	limits = limits || { container_limits: {}, route_max_rows: 0 };
+	const max_routes = cint(limits.route_max_rows);
+
+	if (max_routes > 0 && route_count > max_routes) {
+		return __("You selected {0} routes, but only {1} route(s) are allowed per Waybill.", [
+			route_count,
+			max_routes,
+		]);
+	}
+
+	if (container_types.length && limits.container_limits) {
+		const applicable = {};
+		container_types.forEach((t) => {
+			const key = String(t || "20DC")
+				.trim()
+				.toUpperCase();
+			if (limits.container_limits[key]) applicable[key] = limits.container_limits[key];
+		});
+		const keys = Object.keys(applicable);
+		if (keys.length) {
+			const strictest = keys.reduce((a, b) => (applicable[a] <= applicable[b] ? a : b));
+			const allowed = applicable[strictest];
+			if (container_types.length > allowed) {
+				return __(
+					"You selected {0} container(s), but only {1} allowed when container type {2} is used.",
+					[container_types.length, allowed, strictest]
+				);
+			}
+		}
+	}
+	return null;
+}
+// ===== end added =====
+
 let CURRENT_SELECTION_DIALOG = null;
 
 function show_multi_selection_dialog(
@@ -3223,6 +3271,30 @@ function show_multi_selection_dialog(
 					);
 					return;
 				}
+
+				// ===== added: row limit validation (Fleeto Settings) =====
+				const selected_container_types = is_material_mode
+					? []
+					: containers
+							.filter((c, idx) =>
+								selected_secondary_ids.includes(String(c.name || idx))
+							)
+							.map((c) => c.container_type);
+
+				const limit_error = get_row_limit_error(
+					frm._row_limits,
+					selected_route_ids.length,
+					selected_container_types
+				);
+				if (limit_error) {
+					frappe.msgprint({
+						title: __("Row Limit Exceeded"),
+						indicator: "red",
+						message: limit_error,
+					});
+					return;
+				}
+				// ===== end added =====
 
 				let selected_activity = "";
 				if (is_material_mode) {
@@ -4004,6 +4076,7 @@ async function handle_route_and_container_filtering(
 		}
 	}
 
+	frm._row_limits = await get_waybill_row_limits(); // added
 	frm._filter_dialog_active = true;
 
 	return show_multi_selection_dialog(
