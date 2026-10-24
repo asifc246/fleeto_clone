@@ -1,0 +1,41 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-10-24 14:47:55.656241",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "container_type",
+  "max_rows"
+ ],
+ "fields": [
+  {
+   "fieldname": "container_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Container Type",
+   "options": "\n20DC\n40DC\n20HC\n40HC"
+  },
+  {
+   "fieldname": "max_rows",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Max Rows"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-10-24 14:50:08.862479",
+ "modified_by": "Administrator",
+ "module": "fleeto",
+ "name": "Fleeto Container Row Limit",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

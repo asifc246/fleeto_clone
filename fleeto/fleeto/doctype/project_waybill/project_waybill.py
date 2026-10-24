@@ -37,6 +37,7 @@ class ProjectWaybill(Document):
 		self._validate_containers()
 		self._validate_container_renames_against_eir()
 		self.apply_auto_route_container_filter()
+		self._validate_row_limits()  # added
 		self._validate_duplicate_route_activities()
 
 		# Always calculate route and fuel totals on backend validation
@@ -55,6 +56,7 @@ class ProjectWaybill(Document):
 
 	def before_update_after_submit(self):
 		self._validate_container_renames_against_eir()
+		self._validate_row_limits()  # added
 		validate_way_bill_status_transition(self)
 		apply_way_bill_status_timestamps(self)
 
@@ -393,6 +395,38 @@ class ProjectWaybill(Document):
 			frappe.throw(
 				_("Number of containers ({0}) cannot exceed Container Qty ({1}).").format(len(rows), qty),
 				title=_("Container Limit"),
+			)
+
+	def _validate_row_limits(self):  # added
+		limits = get_row_limits()
+		container_limits = limits["container_limits"]
+		max_routes = limits["route_max_rows"]
+
+		# ---- Containers ----
+		rows = self.get("containers") or []
+		if rows and container_limits:
+			types = {(r.get("container_type") or "20DC").strip().upper() for r in rows}
+			applicable = {t: container_limits[t] for t in types if t in container_limits}
+			if applicable:
+				strictest_type = min(applicable, key=applicable.get)
+				allowed = applicable[strictest_type]
+				if len(rows) > allowed:
+					frappe.throw(
+						_(
+							"Containers: only {0} row(s) allowed when container type {1} is used "
+							"(Fleeto Settings). Found {2} rows."
+						).format(allowed, strictest_type, len(rows)),
+						title=_("Container Row Limit"),
+					)
+
+		# ---- Route Details ----
+		route_rows = self.get("route_details") or []
+		if max_routes > 0 and len(route_rows) > max_routes:
+			frappe.throw(
+				_("Route Details: maximum {0} row(s) allowed (Fleeto Settings). Found {1} rows.").format(
+					max_routes, len(route_rows)
+				),
+				title=_("Route Details Row Limit"),
 			)
 
 	def _validate_truck_driver_assign(self):
@@ -1148,6 +1182,22 @@ class ProjectWaybill(Document):
 
 		elif not has_in and not has_out:
 			self.material_movement = ""
+
+
+@frappe.whitelist()  # added
+def get_row_limits():
+	"""Row limits from Fleeto Settings (used by validate and the selection dialog)."""
+	settings = frappe.get_cached_doc("Fleeto Settings")
+	container_limits = {}
+	for row in settings.get("container_row_limits") or []:
+		c_type = (row.container_type or "").strip().upper()
+		if c_type and cint(row.max_rows) > 0:
+			container_limits[c_type] = cint(row.max_rows)
+
+	return {
+		"container_limits": container_limits,
+		"route_max_rows": cint(settings.get("route_details_max_rows")),
+	}
 
 
 def normalize_str(val):
