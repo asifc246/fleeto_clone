@@ -1,0 +1,74 @@
+{
+  "actions": [],
+  "allow_rename": 0,
+  "creation": "2026-10-24 10:00:00.000000",
+  "doctype": "DocType",
+  "editable_grid": 1,
+  "engine": "InnoDB",
+  "field_order": [
+    "container_number",
+    "project_waybill",
+    "customer",
+    "time_in",
+    "dwell_days",
+    "vehicle_plate",
+    "yard_status"
+  ],
+  "fields": [
+    {
+      "fieldname": "container_number",
+      "fieldtype": "Data",
+      "in_list_view": 1,
+      "label": "Container Number",
+      "read_only": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "project_waybill",
+      "fieldtype": "Link",
+      "in_list_view": 1,
+      "label": "Project Waybill",
+      "options": "Project Waybill",
+      "read_only": 1
+    },
+    {
+      "fieldname": "customer",
+      "fieldtype": "Link",
+      "in_list_view": 1,
+      "label": "Customer",
+      "options": "Customer",
+      "read_only": 1
+    },
+    {
+      "fieldname": "time_in",
+      "fieldtype": "Datetime",
+      "in_list_view": 1,
+      "label": "Gate-In Time",
+      "read_only": 1
+    },
+    {
+      "fieldname": "dwell_days",
+      "fieldtype": "Int",
+      "in_list_view": 1,
+      "label": "Dwell Days (أيام بالساحة)",
+      "read_only": 1
+    },
+    {
+      "fieldname": "vehicle_plate",
+      "fieldtype": "Data",
+      "label": "Vehicle Plate",
+      "read_only": 1
+    },
+    {
+      "default": "In Yard",
+      "fieldname": "yard_status",
+      "fieldtype": "Data",
+      "label": "Status",
+      "read_only": 1
+    }
+  ],
+  "istable": 1,
+  "module": "fleeto",
+  "name": "Reconciled Pending Container",
+  "permissions": []
+}

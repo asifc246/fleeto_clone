@@ -1,0 +1,74 @@
+{
+  "actions": [],
+  "allow_rename": 0,
+  "creation": "2026-10-24 10:00:00.000000",
+  "doctype": "DocType",
+  "editable_grid": 1,
+  "engine": "InnoDB",
+  "field_order": [
+    "container_number",
+    "project_waybill",
+    "customer",
+    "time_out",
+    "out_obd",
+    "vehicle_plate",
+    "vessel_loading_status"
+  ],
+  "fields": [
+    {
+      "fieldname": "container_number",
+      "fieldtype": "Data",
+      "in_list_view": 1,
+      "label": "Container Number",
+      "read_only": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "project_waybill",
+      "fieldtype": "Link",
+      "in_list_view": 1,
+      "label": "Project Waybill",
+      "options": "Project Waybill",
+      "read_only": 1
+    },
+    {
+      "fieldname": "customer",
+      "fieldtype": "Link",
+      "in_list_view": 1,
+      "label": "Customer",
+      "options": "Customer",
+      "read_only": 1
+    },
+    {
+      "fieldname": "time_out",
+      "fieldtype": "Datetime",
+      "in_list_view": 1,
+      "label": "Vessel Loading Time (Time Out)",
+      "read_only": 1
+    },
+    {
+      "fieldname": "out_obd",
+      "fieldtype": "Data",
+      "in_list_view": 1,
+      "label": "Out OBD",
+      "read_only": 1
+    },
+    {
+      "fieldname": "vehicle_plate",
+      "fieldtype": "Data",
+      "label": "Vehicle Plate",
+      "read_only": 1
+    },
+    {
+      "default": "Direct to Sea",
+      "fieldname": "vessel_loading_status",
+      "fieldtype": "Data",
+      "label": "Movement Type",
+      "read_only": 1
+    }
+  ],
+  "istable": 1,
+  "module": "fleeto",
+  "name": "Reconciled Direct Sea Container",
+  "permissions": []
+}
