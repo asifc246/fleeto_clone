@@ -1,6 +1,6 @@
 import frappe
 from frappe import _
-from frappe.utils import now_datetime
+from frappe.utils import cint, now_datetime
 
 WAY_BILL_STATUS_ORDER = ("Create", "Loading", "Leave", "Arrive", "Delivered")
 WAY_BILL_CANCELED_STATUS = "Canceled"
@@ -142,7 +142,11 @@ def _update_way_bill_duration_kpis(way_bill) -> None:
 
 @frappe.whitelist()
 def advance_way_bill_status(
-	way_bill_name: str, new_status: str | None = None, eir_remarks: str | None = None
+	way_bill_name: str,
+	new_status: str | None = None,
+	eir_remarks: str | None = None,
+	pod_attachment: str | None = None,
+	continue_without_pod: int | None = None,
 ):
 	if not way_bill_name:
 		frappe.throw(_("Project Waybill name is required."))
@@ -173,12 +177,42 @@ def advance_way_bill_status(
 		way_bill, requested_status, remarks=(eir_remarks or "").strip() or None
 	)
 
+	uploaded_pod = (pod_attachment or "").strip()
+	if requested_status == "Delivered":
+		if uploaded_pod:
+			way_bill.pod_attachment = uploaded_pod
+			way_bill.pod_skipped_by = None
+			way_bill.pod_skipped_on = None
+		elif cint(continue_without_pod):
+			way_bill.pod_skipped_by = frappe.session.user
+			way_bill.pod_skipped_on = now_datetime()
+
 	way_bill.status = requested_status
 	apply_way_bill_status_timestamps(way_bill, previous_status=current_status)
 	way_bill.save()
+
+	if requested_status == "Delivered" and uploaded_pod:
+		_link_pod_file(way_bill.name, uploaded_pod)
 
 	return {
 		"status": way_bill.status,
 		"next_status": get_next_way_bill_status(way_bill.status),
 		"created_eirs": created_eirs,
 	}
+
+
+def _link_pod_file(way_bill_name: str, file_url: str) -> None:
+	file_name = frappe.db.get_value("File", {"file_url": file_url}, "name")
+	if not file_name:
+		return
+
+	frappe.db.set_value(
+		"File",
+		file_name,
+		{
+			"attached_to_doctype": "Project Waybill",
+			"attached_to_name": way_bill_name,
+			"attached_to_field": "pod_attachment",
+		},
+		update_modified=False,
+	)

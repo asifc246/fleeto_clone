@@ -62,6 +62,33 @@ def find_stay_tariff(customer, container_type, yard, on_date, project=None):
 	return frappe.get_doc("Container Stay Tariff", best_name)
 
 
+def get_out_stay_tariff_date(container_number=None, yard=None, gate_in_time=None, exclude_eir=None):
+	if gate_in_time:
+		return getdate(gate_in_time)
+
+	container = (container_number or "").strip()
+	yard = (yard or "").strip()
+	if container and yard and frappe.db.exists("DocType", "EIR"):
+		filters = {
+			"container_number": container,
+			"yard": yard,
+			"gate_pass_type": "IN",
+			"docstatus": 1,
+		}
+		if exclude_eir:
+			filters["name"] = ["!=", exclude_eir]
+		in_time = frappe.db.get_value(
+			"EIR",
+			filters,
+			"gate_in_time",
+			order_by="gate_in_time desc, creation desc",
+		)
+		if in_time:
+			return getdate(in_time)
+
+	return getdate()
+
+
 def throw_missing_stay_tariff(
 	customer=None,
 	project=None,

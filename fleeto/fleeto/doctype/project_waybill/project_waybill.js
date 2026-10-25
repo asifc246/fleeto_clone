@@ -139,6 +139,8 @@ frappe.ui.form.on("Project Waybill", {
 			lock_submitted_child_rows(frm, "containers");
 			lock_submitted_child_rows(frm, "route_details"); // replace with your actual fieldname
 		}
+
+		show_missing_pod_issue(frm);
 	},
 
 	validate(frm) {
@@ -1467,12 +1469,91 @@ function cancel_waybill_with_reason(frm) {
 }
 
 function prompt_advance_way_bill_status(frm, next_status) {
+	if (next_status === "Delivered") {
+		prompt_pod_before_delivered(frm, next_status);
+		return;
+	}
+
 	const current_status = (frm.doc.status || "Create").trim();
 	frappe.confirm(
 		__("Change Project Waybill status from {0} to {1}?", [current_status, next_status]),
 		() => {
 			handle_status_expense_prompts(frm, next_status);
 		}
+	);
+}
+
+function prompt_pod_before_delivered(frm, next_status) {
+	const dialog = new frappe.ui.Dialog({
+		title: __("Proof of Delivery (POD)"),
+		fields: [
+			{
+				fieldname: "pod_note",
+				fieldtype: "HTML",
+				options: `<p class="text-muted">${__(
+					"Upload the Proof of Delivery, or continue without it."
+				)}</p>`,
+			},
+			{
+				fieldname: "pod_attachment",
+				label: __("Proof of Delivery (POD)"),
+				fieldtype: "Attach",
+				default: frm.doc.pod_attachment || "",
+			},
+		],
+		primary_action_label: __("Upload POD"),
+		primary_action(values) {
+			const pod_attachment = (values.pod_attachment || "").trim();
+			if (!pod_attachment) {
+				frappe.msgprint(
+					__("Please upload the Proof of Delivery, or continue without it.")
+				);
+				return;
+			}
+			dialog.hide();
+			advance_way_bill_status(frm, next_status, {
+				pod_attachment,
+			});
+		},
+	});
+
+	dialog.set_secondary_action_label(__("Continue without POD"));
+	dialog.set_secondary_action(() => {
+		dialog.hide();
+		advance_way_bill_status(frm, next_status, {
+			continue_without_pod: 1,
+		});
+	});
+	dialog.show();
+}
+
+function show_missing_pod_issue(frm) {
+	if (frm.is_new() || !frm.dashboard) {
+		return;
+	}
+
+	frm.dashboard.clear_headline();
+	const status = (frm.doc.status || "").trim();
+	if (status !== "Delivered" || (frm.doc.pod_attachment || "").trim()) {
+		return;
+	}
+
+	frm.dashboard.add_indicator(__("this doc does not have POD"), "red");
+	const skipped_by = (frm.doc.pod_skipped_by || "").trim();
+	const skipped_on = frm.doc.pod_skipped_on
+		? frappe.datetime.str_to_user(frm.doc.pod_skipped_on)
+		: "";
+	let detail = "";
+	if (skipped_by) {
+		detail = skipped_on
+			? __("Skipped by {0} on {1}", [frappe.utils.escape_html(skipped_by), skipped_on])
+			: __("Skipped by {0}", [frappe.utils.escape_html(skipped_by)]);
+	}
+	frm.dashboard.set_headline(
+		`<div style="margin-top:4px;"><strong>${__("this doc does not have POD")}</strong>${
+			detail ? `<div class="text-muted" style="margin-top:4px;">${detail}</div>` : ""
+		}</div>`,
+		"red"
 	);
 }
 
@@ -1626,13 +1707,22 @@ function create_trip_expense_then_advance(frm, next_status, payload) {
 	});
 }
 
-function advance_way_bill_status(frm, next_status) {
+function advance_way_bill_status(frm, next_status, options) {
+	const opts = options || {};
+	const args = {
+		way_bill_name: frm.doc.name,
+		new_status: next_status,
+	};
+	if ((opts.pod_attachment || "").trim()) {
+		args.pod_attachment = opts.pod_attachment;
+	}
+	if (cint(opts.continue_without_pod)) {
+		args.continue_without_pod = 1;
+	}
+
 	frappe.call({
 		method: "fleeto.api.project_waybill.advance_way_bill_status",
-		args: {
-			way_bill_name: frm.doc.name,
-			new_status: next_status,
-		},
+		args,
 		freeze: true,
 		callback(r) {
 			frappe.show_alert({

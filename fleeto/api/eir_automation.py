@@ -1,9 +1,10 @@
 import frappe
 from frappe import _
-from frappe.utils import getdate, now_datetime
+from frappe.utils import now_datetime
 
 from fleeto.fleeto.doctype.container_stay_tariff.container_stay_tariff import (
 	find_stay_tariff,
+	get_out_stay_tariff_date,
 	throw_missing_stay_tariff,
 )
 from fleeto.fleeto.doctype.transport_location.transport_location import (
@@ -131,7 +132,7 @@ def _assert_stay_tariff_available(way_bill, container_number, container_type, ya
 		return
 	customer = (way_bill.get("customer") or "").strip()
 	project = (way_bill.get("project") or "").strip()
-	on_date = getdate()
+	on_date = get_out_stay_tariff_date(container_number=container_number, yard=yard)
 	tariff = find_stay_tariff(customer, container_type, yard, on_date, project=project)
 	if tariff:
 		return
