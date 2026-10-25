@@ -7,7 +7,7 @@ import re
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, flt, get_link_to_form
+from frappe.utils import cint, flt, get_link_to_form, now_datetime
 
 from fleeto.api.project_route import get_project_route_billing_amounts
 from fleeto.api.project_waybill import apply_way_bill_status_timestamps, validate_way_bill_status_transition
@@ -39,6 +39,7 @@ class ProjectWaybill(Document):
 		self.apply_auto_route_container_filter()
 		self._validate_row_limits()  # added
 		self._validate_duplicate_route_activities()
+		self._sync_pod_skip_fields()
 
 		# Always calculate route and fuel totals on backend validation
 		self._calculate_and_set_trip_totals()
@@ -57,8 +58,26 @@ class ProjectWaybill(Document):
 	def before_update_after_submit(self):
 		self._validate_container_renames_against_eir()
 		self._validate_row_limits()  # added
+		self._sync_pod_skip_fields()
 		validate_way_bill_status_transition(self)
 		apply_way_bill_status_timestamps(self)
+
+	def _sync_pod_skip_fields(self):
+		has_pod = bool((self.pod_attachment or "").strip())
+		if has_pod:
+			self.pod_skipped_by = None
+			self.pod_skipped_on = None
+			return
+
+		if self.is_new() or (self.pod_skipped_by or "").strip():
+			return
+
+		previous = self.get_doc_before_save()
+		if not previous or not (previous.pod_attachment or "").strip():
+			return
+
+		self.pod_skipped_by = frappe.session.user
+		self.pod_skipped_on = now_datetime()
 
 	def _validate_container_renames_against_eir(self):
 		if self.is_new() or not self.name:

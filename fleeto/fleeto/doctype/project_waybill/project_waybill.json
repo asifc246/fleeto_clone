@@ -104,8 +104,10 @@
   "column_break_lhhd",
   "actual_loading_duration",
   "actual_delivery_duration",
-  "pod_attachment",
   "tab_2_tab",
+  "pod_attachment",
+  "pod_skipped_by",
+  "pod_skipped_on",
   "bayan",
   "bayan_document_no",
   "column_break_jtcp",
@@ -314,9 +316,27 @@
    "no_copy": 1
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "pod_attachment",
    "fieldtype": "Attach",
    "label": "Proof of Delivery (POD)"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "pod_skipped_by",
+   "fieldtype": "Link",
+   "label": "POD Skipped By",
+   "no_copy": 1,
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "pod_skipped_on",
+   "fieldtype": "Datetime",
+   "label": "POD Skipped On",
+   "no_copy": 1,
+   "read_only": 1
   },
   {
    "collapsible": 1,

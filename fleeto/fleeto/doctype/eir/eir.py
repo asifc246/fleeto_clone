@@ -6,6 +6,7 @@ from frappe.utils import cint, cstr, date_diff, flt, get_datetime, get_link_to_f
 from fleeto.fleeto.doctype.container_stay_tariff.container_stay_tariff import (
 	calculate_stay_charge,
 	find_stay_tariff,
+	get_out_stay_tariff_date,
 	throw_missing_stay_tariff,
 )
 
@@ -201,7 +202,7 @@ class EIR(Document):
 			elif self.stay_tariff or self.get("stay_charges"):
 				return
 			else:
-				on_date = getdate(self.gate_in_time) if self.gate_in_time else getdate()
+				on_date = self._out_stay_tariff_date()
 				tariff = find_stay_tariff(
 					self.customer,
 					self.container_type,
@@ -222,7 +223,7 @@ class EIR(Document):
 			if cint(tariff.docstatus) != 1:
 				frappe.throw(_("Select a submitted Stay Tariff."))
 		else:
-			on_date = getdate(self.gate_in_time) if self.gate_in_time else getdate()
+			on_date = self._out_stay_tariff_date()
 			tariff = find_stay_tariff(
 				self.customer,
 				self.container_type,
@@ -236,13 +237,21 @@ class EIR(Document):
 		if self.meta.has_field("stay_tariff_link"):
 			self.stay_tariff_link = tariff.name
 
+	def _out_stay_tariff_date(self):
+		return get_out_stay_tariff_date(
+			container_number=self.container_number,
+			yard=self.yard,
+			gate_in_time=self.gate_in_time,
+			exclude_eir=None if self.is_new() else self.name,
+		)
+
 	def _throw_missing_stay_tariff(self):
 		throw_missing_stay_tariff(
 			customer=self.customer,
 			project=self._stay_tariff_project(),
 			container_type=self.container_type,
 			yard=self.yard,
-			on_date=getdate(self.gate_in_time) if self.gate_in_time else getdate(),
+			on_date=self._out_stay_tariff_date(),
 			container_number=self.container_number,
 		)
 
