@@ -6,11 +6,17 @@ from frappe.utils import (
 	cint,
 	cstr,
 	date_diff,
+	flt,
 	format_datetime,
 	formatdate,
 	get_datetime,
 	getdate,
 	now_datetime,
+)
+
+from fleeto.fleeto.doctype.container_stay_tariff.container_stay_tariff import (
+	calculate_stay_charge,
+	pick_stay_tariff_name,
 )
 
 STATUS_IN_YARD = "In Yard"
@@ -213,6 +219,12 @@ def get_columns():
 			"width": 70,
 		},
 		{
+			"label": _("Storage Price"),
+			"fieldname": "storage_price",
+			"fieldtype": "Currency",
+			"width": 120,
+		},
+		{
 			"label": _("OUT EIR"),
 			"fieldname": "out_eir",
 			"fieldtype": "Link",
@@ -244,6 +256,10 @@ def get_data(filters):
 	if filters.get("yard"):
 		conditions.append("e.yard = %(yard)s")
 		values["yard"] = filters.yard
+
+	if filters.get("terminal"):
+		conditions.append("ifnull(w.yard, '') = %(terminal)s")
+		values["terminal"] = filters.terminal
 
 	if filters.get("project_waybill"):
 		conditions.append("e.project_waybill = %(project_waybill)s")
@@ -496,12 +512,66 @@ def get_data(filters):
 		data = _latest_row_per_container(data)
 
 	_mark_latest_legs(data)
+	_apply_storage_prices(data)
 
 	data.sort(
 		key=lambda r: (r.get("in_time") or r.get("out_time") or get_datetime("1900-01-01"),),
 		reverse=True,
 	)
 	return data
+
+
+def _apply_storage_prices(rows):
+	if not rows:
+		return
+	if not frappe.db.exists("DocType", "Container Stay Tariff"):
+		for row in rows:
+			row["storage_price"] = 0
+		return
+
+	tariffs = frappe.get_all(
+		"Container Stay Tariff",
+		filters={"docstatus": 1},
+		fields=["name", "customer", "project", "container_type", "yard", "valid_from"],
+	)
+	slabs_by_tariff = {}
+
+	def slabs_for(tariff_name):
+		if tariff_name not in slabs_by_tariff:
+			slabs_by_tariff[tariff_name] = frappe.get_all(
+				"Container Stay Slab",
+				filters={"parent": tariff_name, "parenttype": "Container Stay Tariff"},
+				fields=["from_day", "to_day", "rate"],
+				order_by="from_day asc",
+			)
+		return slabs_by_tariff[tariff_name]
+
+	for row in rows:
+		days = cint(row.get("dwell_days"))
+		if days < 1:
+			row["storage_price"] = 0
+			continue
+
+		yard = (
+			cstr(row.get("current_yard") or "").strip()
+			or cstr(row.get("in_yard") or "").strip()
+			or cstr(row.get("out_yard") or "").strip()
+		)
+		on_date = getdate(row.get("in_time")) if row.get("in_time") else getdate()
+		tariff_name = pick_stay_tariff_name(
+			tariffs,
+			row.get("customer"),
+			row.get("project"),
+			row.get("container_type"),
+			yard,
+			on_date,
+		)
+		if not tariff_name:
+			row["storage_price"] = 0
+			continue
+
+		_, total = calculate_stay_charge(days, slabs_for(tariff_name))
+		row["storage_price"] = flt(total)
 
 
 def _row_activity(row):
