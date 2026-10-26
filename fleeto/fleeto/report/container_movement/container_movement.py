@@ -547,6 +547,10 @@ def _apply_storage_prices(rows):
 		return slabs_by_tariff[tariff_name]
 
 	for row in rows:
+		if row.get("current_status") == STATUS_IN_TRANSIT:
+			row["storage_price"] = None
+			continue
+
 		days = cint(row.get("dwell_days"))
 		if days < 1:
 			row["storage_price"] = 0
