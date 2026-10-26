@@ -146,7 +146,7 @@ def advance_way_bill_status(
 	new_status: str | None = None,
 	eir_remarks: str | None = None,
 	pod_attachment: str | None = None,
-	continue_without_pod: int | None = None,
+	pod_received: int | None = None,
 ):
 	if not way_bill_name:
 		frappe.throw(_("Project Waybill name is required."))
@@ -178,12 +178,19 @@ def advance_way_bill_status(
 	)
 
 	uploaded_pod = (pod_attachment or "").strip()
-	if requested_status == "Delivered":
+	if requested_status == "Delivered" and pod_received is not None:
+		received = cint(pod_received)
+		way_bill.pod_received = received
 		if uploaded_pod:
 			way_bill.pod_attachment = uploaded_pod
+		if received:
+			way_bill.pod_received_by = frappe.session.user
+			way_bill.pod_received_on = now_datetime()
 			way_bill.pod_skipped_by = None
 			way_bill.pod_skipped_on = None
-		elif cint(continue_without_pod):
+		else:
+			way_bill.pod_received_by = None
+			way_bill.pod_received_on = None
 			way_bill.pod_skipped_by = frappe.session.user
 			way_bill.pod_skipped_on = now_datetime()
 

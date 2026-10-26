@@ -105,6 +105,9 @@
   "actual_loading_duration",
   "actual_delivery_duration",
   "tab_2_tab",
+  "pod_received",
+  "pod_received_by",
+  "pod_received_on",
   "pod_attachment",
   "pod_skipped_by",
   "pod_skipped_on",
@@ -317,12 +320,40 @@
   },
   {
    "allow_on_submit": 1,
+   "default": "0",
+   "fieldname": "pod_received",
+   "fieldtype": "Check",
+   "label": "POD Received",
+   "no_copy": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "depends_on": "eval:doc.pod_received",
+   "fieldname": "pod_received_by",
+   "fieldtype": "Link",
+   "label": "POD Received By",
+   "no_copy": 1,
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "depends_on": "eval:doc.pod_received",
+   "fieldname": "pod_received_on",
+   "fieldtype": "Datetime",
+   "label": "POD Received On",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
    "fieldname": "pod_attachment",
    "fieldtype": "Attach",
    "label": "Proof of Delivery (POD)"
   },
   {
    "allow_on_submit": 1,
+   "depends_on": "eval:!doc.pod_received",
    "fieldname": "pod_skipped_by",
    "fieldtype": "Link",
    "label": "POD Skipped By",
@@ -332,6 +363,7 @@
   },
   {
    "allow_on_submit": 1,
+   "depends_on": "eval:!doc.pod_received",
    "fieldname": "pod_skipped_on",
    "fieldtype": "Datetime",
    "label": "POD Skipped On",

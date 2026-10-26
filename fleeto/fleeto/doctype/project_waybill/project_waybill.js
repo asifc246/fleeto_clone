@@ -1491,7 +1491,7 @@ function prompt_pod_before_delivered(frm, next_status) {
 				fieldname: "pod_note",
 				fieldtype: "HTML",
 				options: `<p class="text-muted">${__(
-					"Upload the Proof of Delivery, or continue without it."
+					"Was the POD received? You can upload the file now or later."
 				)}</p>`,
 			},
 			{
@@ -1501,27 +1501,23 @@ function prompt_pod_before_delivered(frm, next_status) {
 				default: frm.doc.pod_attachment || "",
 			},
 		],
-		primary_action_label: __("Upload POD"),
+		primary_action_label: __("POD Received"),
 		primary_action(values) {
-			const pod_attachment = (values.pod_attachment || "").trim();
-			if (!pod_attachment) {
-				frappe.msgprint(
-					__("Please upload the Proof of Delivery, or continue without it.")
-				);
-				return;
-			}
 			dialog.hide();
 			advance_way_bill_status(frm, next_status, {
-				pod_attachment,
+				pod_received: 1,
+				pod_attachment: (values.pod_attachment || "").trim(),
 			});
 		},
 	});
 
-	dialog.set_secondary_action_label(__("Continue without POD"));
+	dialog.set_secondary_action_label(__("POD Not Received"));
 	dialog.set_secondary_action(() => {
+		const pod_attachment = (dialog.get_value("pod_attachment") || "").trim();
 		dialog.hide();
 		advance_way_bill_status(frm, next_status, {
-			continue_without_pod: 1,
+			pod_received: 0,
+			pod_attachment,
 		});
 	});
 	dialog.show();
@@ -1534,11 +1530,11 @@ function show_missing_pod_issue(frm) {
 
 	frm.dashboard.clear_headline();
 	const status = (frm.doc.status || "").trim();
-	if (status !== "Delivered" || (frm.doc.pod_attachment || "").trim()) {
+	if (status !== "Delivered" || cint(frm.doc.pod_received)) {
 		return;
 	}
 
-	frm.dashboard.add_indicator(__("this doc does not have POD"), "red");
+	frm.dashboard.add_indicator(__("POD not received"), "red");
 	const skipped_by = (frm.doc.pod_skipped_by || "").trim();
 	const skipped_on = frm.doc.pod_skipped_on
 		? frappe.datetime.str_to_user(frm.doc.pod_skipped_on)
@@ -1546,11 +1542,11 @@ function show_missing_pod_issue(frm) {
 	let detail = "";
 	if (skipped_by) {
 		detail = skipped_on
-			? __("Skipped by {0} on {1}", [frappe.utils.escape_html(skipped_by), skipped_on])
-			: __("Skipped by {0}", [frappe.utils.escape_html(skipped_by)]);
+			? __("Marked by {0} on {1}", [frappe.utils.escape_html(skipped_by), skipped_on])
+			: __("Marked by {0}", [frappe.utils.escape_html(skipped_by)]);
 	}
 	frm.dashboard.set_headline(
-		`<div style="margin-top:4px;"><strong>${__("this doc does not have POD")}</strong>${
+		`<div style="margin-top:4px;"><strong>${__("POD not received")}</strong>${
 			detail ? `<div class="text-muted" style="margin-top:4px;">${detail}</div>` : ""
 		}</div>`,
 		"red"
@@ -1716,8 +1712,8 @@ function advance_way_bill_status(frm, next_status, options) {
 	if ((opts.pod_attachment || "").trim()) {
 		args.pod_attachment = opts.pod_attachment;
 	}
-	if (cint(opts.continue_without_pod)) {
-		args.continue_without_pod = 1;
+	if (opts.pod_received === 0 || opts.pod_received === 1) {
+		args.pod_received = opts.pod_received;
 	}
 
 	frappe.call({
