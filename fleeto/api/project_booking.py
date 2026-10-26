@@ -661,6 +661,25 @@ def populate_empty_material_unique_names(doc, method=None):
                     update_modified=False,
                 )
 
+    if doc.custom_plant:
+    # Find all Project Waybills linked to this Sales Order (draft, submitted, etc.)
+        waybills = frappe.get_all(
+            "Project Waybill",
+            filters={"booking_number": doc.name},
+            pluck="name"
+        )
+
+        for waybill_name in waybills:
+            # Directly updates the DB row without triggering document save validations
+            frappe.db.set_value(
+                "Project Waybill",
+                waybill_name,
+                "plant",
+                doc.custom_plant,
+                update_modified=True
+            )
+        
+
 # def _calculate_route_amounts(km: float, fuel_average: float, diesel_price: float) -> dict:
 #     km = flt(km)
 #     fuel_average = flt(fuel_average)

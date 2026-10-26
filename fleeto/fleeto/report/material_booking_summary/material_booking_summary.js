@@ -4243,6 +4243,13 @@ function create_waybill_in_background(sales_order_id, selected_activity, context
         pallet_qty: cint(res_so.custom_pallet_qty || 0),
         operation_type: res_so.custom_operation_type ? res_so.custom_operation_type.toUpperCase() : "FULL CONTAINER",
         shipment_number: res_so.custom_shipment_number || "",
+        to_type: res_so.custom_to_type || "",
+        shipping_line: res_so.custom_shipping_line || "",
+        vessel: res_so.custom_vessel,
+        voy: res_so.custom_voy || "",
+        pol: res_so.custom_pol || "",
+        plant: res_so.custom_plant || "",
+        vessel_departure_date: res_so.custom_vessel_departure_date || "",
 
         vehicle: context.vehicle || "",
         driver: context.driver || "",
