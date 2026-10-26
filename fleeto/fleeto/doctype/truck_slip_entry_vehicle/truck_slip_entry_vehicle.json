@@ -1,0 +1,79 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-10-25 14:00:00.000000",
+ "custom": 0,
+ "docstatus": 0,
+ "doctype": "DocType",
+ "document_type": "",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "fields": [
+  {
+   "fieldname": "vehicle",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Vehicle",
+   "options": "Vehicle",
+   "reqd": 1
+  },
+  {
+   "fieldname": "license_plate",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "License Plate",
+   "read_only": 1
+  },
+  {
+   "fieldname": "working_days",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Active Days",
+   "read_only": 1
+  },
+  {
+   "fieldname": "total_trips",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Trips",
+   "read_only": 1
+  },
+  {
+   "fieldname": "base_monthly_rent",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Monthly Rent",
+   "options": "Currency"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_external",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "External / Outsource",
+   "read_only": 1
+  },
+  {
+   "fieldname": "truck_slip",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Generated Truck Slip",
+   "options": "Truck Slip",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-10-25 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Fleeto",
+ "name": "Truck Slip Entry Vehicle",
+ "owner": "Administrator",
+ "permissions": [],
+ "quick_entry": 0,
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "track_changes": 0
+}
