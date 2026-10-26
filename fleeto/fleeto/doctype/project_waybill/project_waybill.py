@@ -39,7 +39,7 @@ class ProjectWaybill(Document):
 		self.apply_auto_route_container_filter()
 		self._validate_row_limits()  # added
 		self._validate_duplicate_route_activities()
-		self._sync_pod_skip_fields()
+		self._sync_pod_audit_fields()
 
 		# Always calculate route and fuel totals on backend validation
 		self._calculate_and_set_trip_totals()
@@ -58,26 +58,28 @@ class ProjectWaybill(Document):
 	def before_update_after_submit(self):
 		self._validate_container_renames_against_eir()
 		self._validate_row_limits()  # added
-		self._sync_pod_skip_fields()
+		self._sync_pod_audit_fields()
 		validate_way_bill_status_transition(self)
 		apply_way_bill_status_timestamps(self)
 
-	def _sync_pod_skip_fields(self):
-		has_pod = bool((self.pod_attachment or "").strip())
-		if has_pod:
+	def _sync_pod_audit_fields(self):
+		previous = None if self.is_new() else self.get_doc_before_save()
+		was_received = cint(previous.pod_received) if previous else 0
+		is_received = cint(self.pod_received)
+
+		if is_received:
 			self.pod_skipped_by = None
 			self.pod_skipped_on = None
+			if not was_received:
+				self.pod_received_by = frappe.session.user
+				self.pod_received_on = now_datetime()
 			return
 
-		if self.is_new() or (self.pod_skipped_by or "").strip():
-			return
-
-		previous = self.get_doc_before_save()
-		if not previous or not (previous.pod_attachment or "").strip():
-			return
-
-		self.pod_skipped_by = frappe.session.user
-		self.pod_skipped_on = now_datetime()
+		self.pod_received_by = None
+		self.pod_received_on = None
+		if was_received:
+			self.pod_skipped_by = frappe.session.user
+			self.pod_skipped_on = now_datetime()
 
 	def _validate_container_renames_against_eir(self):
 		if self.is_new() or not self.name:
