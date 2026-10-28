@@ -99,7 +99,8 @@ class TruckSlip(Document):
 
         # تحديث عدادات العمليات
         self.total_trips = len(self.waybills)
-        self.total_working_days = len(unique_dates)
+        if not self.total_working_days:
+            self.total_working_days = len(unique_dates)
 
         # احتساب وتحديث الإجماليات
         self.calculate_all()
@@ -167,7 +168,7 @@ class TruckSlip(Document):
 
 @frappe.whitelist()
 def make_sales_invoice(source_name, target_doc=None):
-    """تحويل مستند Truck Slip فردي إلى مسودة Sales Invoice"""
+    """تحويل مستند Truck Slip فردي إلى مسودة Sales Invoice مطابقة لنموذج بيرين وتعبئة البعد المحاسبي"""
 
     def set_missing_values(source, target):
         target.is_pos = 0
@@ -183,22 +184,51 @@ def make_sales_invoice(source_name, target_doc=None):
         )
         cost_center = frappe.get_cached_value("Company", source.company, "cost_center")
 
-        target.append(
-            "items",
-            {
-                "item_name": f"إيجار وتشغيل الشاحنة {source.vehicle}",
-                "description": (
-                    f"مستحقات الشاحنة {source.vehicle} للمشروع {source.project} "
-                    f"عن الفترة من {source.start_date} إلى {source.end_date}\n"
-                    f"الإيجار الأساسي: {source.base_monthly_rent} | الإضافات: {source.total_addition} | الخصومات: {source.total_deduction}"
-                ),
-                "qty": 1,
-                "rate": source.net_amount,
-                "amount": source.net_amount,
-                "income_account": income_account,
-                "cost_center": cost_center,
-            },
+        days_count = flt(source.total_working_days) if flt(source.total_working_days) > 0 else 30.0
+        truck_label = source.license_plate or source.vehicle
+
+        if days_count == 30.0:
+            daily_rate = flt(flt(source.net_amount) / 30.0, 2)
+            item_amount = flt(source.net_amount)
+        else:
+            daily_rate = flt(flt(source.net_amount) / days_count, 2)
+            item_amount = flt(source.net_amount)
+
+        item_row = {
+            "item_name": "اجور نقل شهري",
+            "description": (
+                f"اجور نقل شهري - شاحنة رقم: {truck_label}\n"
+                f"المشروع: {source.project} عن الفترة من {source.start_date} إلى {source.end_date}"
+            ),
+            "qty": days_count,
+            "rate": daily_rate,
+            "amount": item_amount,
+            "income_account": income_account,
+            "cost_center": cost_center,
+            "vehicle": source.vehicle,  # تعبئة البعد المحاسبي للمركبة
+        }
+
+        if frappe.db.has_column("Sales Invoice Item", "custom_truck_no"):
+            item_row["custom_truck_no"] = truck_label
+
+        target.append("items", item_row)
+
+        # إضافة ضريبة القيمة المضافة 15% تلقائياً
+        vat_account = frappe.db.get_value(
+            "Account",
+            {"company": source.company, "account_type": "Tax", "account_name": ["like", "%ضريبة%"]},
+            "name",
         )
+        if vat_account:
+            target.append(
+                "taxes",
+                {
+                    "charge_type": "On Net Total",
+                    "account_head": vat_account,
+                    "description": "ضريبة القيمة المضافة 15%",
+                    "rate": 15.0,
+                },
+            )
 
     doclist = get_mapped_doc(
         "Truck Slip",
@@ -224,7 +254,7 @@ def make_sales_invoice(source_name, target_doc=None):
 
 @frappe.whitelist()
 def create_bulk_sales_invoice(truck_slips):
-    """إنشاء فاتورة مبيعات مجمعة لعدة Truck Slips معتمدة مع ضبط الحسابات الافتراضية"""
+    """توليد فاتورة المبيعات الضريبية المجمعة مطابقة لنموذج بيرين مع البعد المحاسبي وضريبة 15%"""
     if isinstance(truck_slips, str):
         truck_slips = json.loads(truck_slips)
 
@@ -244,8 +274,7 @@ def create_bulk_sales_invoice(truck_slips):
             "currency",
             "net_amount",
             "base_monthly_rent",
-            "total_addition",
-            "total_deduction",
+            "total_working_days",
             "start_date",
             "end_date",
             "sales_invoice",
@@ -255,52 +284,17 @@ def create_bulk_sales_invoice(truck_slips):
     if not slips:
         frappe.throw(_("لم يتم العثور على مسيرات معتمدة صالحة للفوترة."))
 
-    already_billed = [s.name for s in slips if s.sales_invoice]
-    if already_billed:
-        frappe.throw(
-            _("المسيرات التالية تم ربطها بفواتير مسبقاً: {0}").format(
-                ", ".join(already_billed)
-            )
-        )
-
     first_slip = slips[0]
     customer = first_slip.customer
     company = first_slip.company
-    currency = first_slip.currency
+    currency = first_slip.currency or "SAR"
     project = first_slip.project
 
-    for s in slips:
-        if s.customer != customer:
-            frappe.throw(
-                _("يجب أن تتبع جميع المسيرات المحددة نفس العميل ({0})").format(
-                    customer
-                )
-            )
-        if s.company != company:
-            frappe.throw(
-                _("يجب أن تتبع جميع المسيرات نفس الشركة ({0})").format(
-                    company
-                )
-            )
-
     # جلب الحسابات الافتراضية للشركة
-    default_income_account = frappe.get_cached_value(
-        "Company", company, "default_income_account"
+    income_account = frappe.get_cached_value("Company", company, "default_income_account") or frappe.db.get_value(
+        "Account", {"company": company, "root_type": "Income", "is_group": 0}, "name"
     )
-    default_cost_center = frappe.get_cached_value("Company", company, "cost_center")
-
-    if not default_income_account:
-        default_income_account = frappe.db.get_value(
-            "Account",
-            {"company": company, "root_type": "Income", "is_group": 0},
-            "name",
-        )
-        if not default_income_account:
-            frappe.throw(
-                _(
-                    "يرجى تحديد حساب الإيرادات الافتراضي (Default Income Account) في بطاقة الشركة {0}"
-                ).format(company)
-            )
+    cost_center = frappe.get_cached_value("Company", company, "cost_center")
 
     invoice = frappe.new_doc("Sales Invoice")
     invoice.customer = customer
@@ -308,38 +302,61 @@ def create_bulk_sales_invoice(truck_slips):
     invoice.currency = currency
     invoice.project = project
     invoice.posting_date = first_slip.end_date or frappe.utils.today()
-    invoice.remarks = (
-        f"فاتورة مجمعة لمسيرات الشاحنات للمشروع {project} "
-        f"عن الفترة {first_slip.start_date} إلى {first_slip.end_date}"
-    )
+    invoice.remarks = f"اجور نقل شهري للمشروع {project} عن الفترة {first_slip.start_date} إلى {first_slip.end_date}"
 
+    has_custom_truck_col = frappe.db.has_column("Sales Invoice Item", "custom_truck_no")
+
+    # إضافة كل شاحنة كبند منفصل في الفاتورة بنفس صياغة الفاتورة المرفقة
     for s in slips:
-        vehicle_display = (
-            f"{s.vehicle} ({s.license_plate})"
-            if s.license_plate
-            else s.vehicle
-        )
-        desc = (
-            f"مستحقات الشاحنة: {vehicle_display}\n"
-            f"المسير: {s.name}\n"
-            f"الإيجار الأساسي: {s.base_monthly_rent} | إضافات: {s.total_addition} | خصومات: {s.total_deduction}"
-        )
+        days_count = flt(s.total_working_days) if flt(s.total_working_days) > 0 else 30.0
+
+        if days_count == 30.0:
+            daily_rate = flt(flt(s.base_monthly_rent) / 30.0, 2)
+            item_amount = flt(s.base_monthly_rent)
+        else:
+            daily_rate = flt(flt(s.base_monthly_rent) / 30.0, 2)
+            item_amount = flt(daily_rate * days_count, 2)
+
+        truck_label = s.license_plate or s.vehicle
+
+        item_data = {
+            "item_name": "اجور نقل شهري",
+            "description": f"اجور نقل شهري - شاحنة رقم: {truck_label}",
+            "qty": days_count,
+            "rate": daily_rate,
+            "amount": item_amount,
+            "income_account": income_account,
+            "cost_center": cost_center,
+            "vehicle": s.vehicle,  # تعبئة البعد المحاسبي للشاحنة
+        }
+
+        if has_custom_truck_col:
+            item_data["custom_truck_no"] = truck_label
+
+        invoice.append("items", item_data)
+
+    # إضافة ضريبة القيمة المضافة 15% تلقائياً
+    vat_account = frappe.db.get_value(
+        "Account",
+        {"company": company, "account_type": "Tax", "account_name": ["like", "%ضريبة%"]},
+        "name",
+    )
+    if vat_account:
         invoice.append(
-            "items",
+            "taxes",
             {
-                "item_name": f"إيجار وتشغيل الشاحنة {vehicle_display}",
-                "description": desc,
-                "qty": 1,
-                "rate": s.net_amount,
-                "amount": s.net_amount,
-                "income_account": default_income_account,
-                "cost_center": default_cost_center,
+                "charge_type": "On Net Total",
+                "account_head": vat_account,
+                "description": "ضريبة القيمة المضافة 15%",
+                "rate": 15.0,
             },
         )
 
     invoice.set_missing_values()
+    invoice.calculate_taxes_and_totals()
     invoice.insert()
 
+    # تحديث المسيرات برقم الفاتورة وحالتها
     slip_names = [s.name for s in slips]
     frappe.db.set_value(
         "Truck Slip",
@@ -347,20 +364,5 @@ def create_bulk_sales_invoice(truck_slips):
         {"sales_invoice": invoice.name, "status": "Billed"},
         update_modified=False,
     )
-
-    # تحديث حقول البوالص المرتبطة
-    waybills = frappe.get_all(
-        "Truck Slip Waybill", filters={"parent": ["in", slip_names]}, pluck="waybill"
-    )
-    if waybills:
-        frappe.db.set_value(
-            "Project Waybill",
-            {"name": ["in", waybills]},
-            {
-                "invoicing_status": "Billed",
-                "sales_invoice": invoice.name,
-            },
-            update_modified=False,
-        )
 
     return invoice.name

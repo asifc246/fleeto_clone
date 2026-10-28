@@ -14,11 +14,11 @@ class TruckSlipEntry(Document):
 
     @frappe.whitelist()
     def get_vehicles(self):
-        """فصل الشاحنات في الجداول وحفظها مع مراعاة خيار التسعير المحدد"""
+        """فصل الشاحنات وتحديد أيام العمل: 30 يوماً للمخصصة، والأيام الفعلية للمؤقتة والخارجية"""
         if not self.project or not self.start_date or not self.end_date:
             frappe.throw(_("Please select Project, Start Date, and End Date first."))
 
-        # 1. جلب قائمة السيارات المخصصة المعتمدة في بطاقة المشروع
+        # 1. جلب سيارات المشروع الرسمية من جدول Assigned Trucks
         proj_doc = frappe.get_doc("Project", self.project)
         assigned_table_field = None
         for f in proj_doc.meta.fields:
@@ -88,30 +88,57 @@ class TruckSlipEntry(Document):
             ) or {}
             license_plate = veh_info.get("license_plate") or veh
 
-            # تحديد الإيجار: إما السعر الموحد أو من بطاقة المركبة
+            # الإيجار الأساسي الكامل
             if pricing_rule == "Uniform Rate for All" and uniform_rate > 0:
-                base_rent = uniform_rate
+                full_monthly_rate = uniform_rate
             else:
-                base_rent = flt(veh_info.get("custom_monthly_rate"))
+                full_monthly_rate = flt(veh_info.get("custom_monthly_rate"))
 
-            row_data = {
-                "vehicle": veh,
-                "license_plate": license_plate,
-                "working_days": stat.working_days,
-                "total_trips": stat.total_trips,
-                "base_monthly_rent": base_rent,
-                "truck_slip": slip_exists or None,
-            }
-
+            # التعديل الجوهري: تحديد أيام العمل وحساب الإيجار النسبي
+            # أ) إذا كانت سيارة نقل خارجي Outsource
             if stat.is_outsource == 1:
-                row_data["is_external"] = 1
-                self.append("outsource_vehicles", row_data)
+                active_days = stat.working_days
+                calculated_rent = flt((full_monthly_rate / 30.0) * active_days, 2) if full_monthly_rate else 0.0
+
+                self.append("outsource_vehicles", {
+                    "vehicle": veh,
+                    "license_plate": license_plate,
+                    "working_days": active_days,
+                    "total_trips": stat.total_trips,
+                    "base_monthly_rent": calculated_rent,
+                    "is_external": 1,
+                    "truck_slip": slip_exists or None,
+                })
+
+            # ب) إذا كانت مخصصة للمشروع (Dedicated) -> شهر كامل 30 يوماً
             elif veh in dedicated_vehicles_list:
-                row_data["is_external"] = 0
-                self.append("dedicated_vehicles", row_data)
+                active_days = 30
+                calculated_rent = full_monthly_rate
+
+                self.append("dedicated_vehicles", {
+                    "vehicle": veh,
+                    "license_plate": license_plate,
+                    "working_days": active_days,
+                    "total_trips": stat.total_trips,
+                    "base_monthly_rent": calculated_rent,
+                    "is_external": 0,
+                    "truck_slip": slip_exists or None,
+                })
+
+            # ج) سيارة داخلية فزعة / مؤقتة -> حسب أيام التشغيل الفعلية
             else:
-                row_data["is_external"] = 1
-                self.append("internal_support_vehicles", row_data)
+                active_days = stat.working_days
+                calculated_rent = flt((full_monthly_rate / 30.0) * active_days, 2) if full_monthly_rate else 0.0
+
+                self.append("internal_support_vehicles", {
+                    "vehicle": veh,
+                    "license_plate": license_plate,
+                    "working_days": active_days,
+                    "total_trips": stat.total_trips,
+                    "base_monthly_rent": calculated_rent,
+                    "is_external": 1,
+                    "truck_slip": slip_exists or None,
+                })
 
             added_vehicles.add(veh)
 
@@ -119,7 +146,7 @@ class TruckSlipEntry(Document):
             self.save()
 
         frappe.msgprint(
-            _("Found: {0} Dedicated, {1} Internal Support, and {2} Outsource vehicles.").format(
+            _("Found: {0} Dedicated (30 days), {1} Internal Support, and {2} Outsource vehicles.").format(
                 len(self.dedicated_vehicles),
                 len(self.internal_support_vehicles),
                 len(self.outsource_vehicles),
@@ -128,21 +155,28 @@ class TruckSlipEntry(Document):
 
     @frappe.whitelist()
     def apply_uniform_rate(self):
-        """تطبيق السعر الموحد على جميع الشاحنات في الجداول الثلاثة بضغطة زر"""
+        """تطبيق السعر الموحد وإعادة احتساب النسب حسب أيام كل شاحنة"""
         rate = flt(getattr(self, "uniform_monthly_rate", 0))
         if rate <= 0:
             frappe.throw(_("Please enter a valid Uniform Monthly Rate greater than zero."))
 
-        for table_field in ["dedicated_vehicles", "internal_support_vehicles", "outsource_vehicles"]:
+        # 1. المخصصة تأخذ السعر كاملاً (30 يوماً)
+        for row in self.get("dedicated_vehicles", []):
+            row.base_monthly_rent = rate
+            row.working_days = 30
+
+        # 2. الفزعة والخارجية تأخذ السعر بالنسبة والتناسب مع أيام عملها
+        for table_field in ["internal_support_vehicles", "outsource_vehicles"]:
             for row in self.get(table_field, []):
-                row.base_monthly_rent = rate
+                days = flt(row.working_days) or 1.0
+                row.base_monthly_rent = flt((rate / 30.0) * days, 2)
 
         self.save()
-        frappe.msgprint(_("Applied rate {0} to all vehicles across the tables.").format(rate))
+        frappe.msgprint(_("Applied rate {0} proportionally across all tables.").format(rate))
 
     @frappe.whitelist()
     def create_truck_slips(self):
-        """إنشاء مسيرات الشاحنات للجداول الثلاثة"""
+        """إنشاء مسيرات الشاحنات وتمرير أيام العمل والإيجار المحسوب لكل مسير"""
         if self.is_new():
             self.insert()
 
@@ -173,10 +207,18 @@ class TruckSlipEntry(Document):
                 slip.start_date = self.start_date
                 slip.end_date = self.end_date
                 slip.posting_date = self.posting_date or frappe.utils.today()
+                
+                # تمرير الإيجار المحسوب وأيام العمل المعتمدة
                 slip.base_monthly_rent = flt(row.base_monthly_rent)
+                slip.total_working_days = row.working_days or 30
 
                 slip.insert(ignore_permissions=True)
                 slip.get_waybills()
+                
+                # تثبيت أيام العمل والإيجار بعد جلب البوالص
+                slip.total_working_days = row.working_days or 30
+                slip.base_monthly_rent = flt(row.base_monthly_rent)
+                slip.calculate_all()
                 slip.save(ignore_permissions=True)
 
                 row.truck_slip = slip.name
