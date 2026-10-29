@@ -739,8 +739,10 @@ function build_pfd_dashboard(report) {
 		<p class="text-muted small">${__("Trip pipeline")}</p>
 		<div class="pfd-pipeline" style="margin-bottom:20px;"></div>
 
-		<p class="text-muted small">${__("Waybills by creator")}</p>
-		<div class="pfd-created-by" style="display:flex; flex-wrap:wrap; gap:10px;"></div>
+		<p class="text-muted small pfd-created-by-title">${__("Waybills by creator")}</p>
+		<div class="pfd-created-by" style="display:flex; flex-wrap:wrap; gap:10px; max-height:220px; overflow-y:auto;"></div>
+
+		<div class="pfd-user-activity" style="margin-top:16px;"></div>
 	</div>
 	<div style="flex:0 0 460px; max-width:100%;">
 		<p class="text-muted small">${__("Fleet utilization")}</p>
@@ -769,6 +771,8 @@ function build_pfd_dashboard(report) {
 		$pipeline: $dash.find(".pfd-pipeline"),
 		$donut: $dash.find(".pfd-donut"),
 		$createdBy: $dash.find(".pfd-created-by"),
+		$createdByTitle: $dash.find(".pfd-created-by-title"),
+		$userActivity: $dash.find(".pfd-user-activity"),
 	};
 
 	refresh_pfd_dashboard(report);
@@ -801,6 +805,7 @@ function refresh_pfd_dashboard(report) {
 				render_pfd_pipeline,
 				render_pfd_donut,
 				render_pfd_created_by,
+				render_pfd_user_activity,
 			].forEach((fn) => {
 				try {
 					fn(report, d);
@@ -1118,6 +1123,14 @@ function render_pfd_created_by(report, d) {
 	const $c = report._pfd.$createdBy;
 	$c.empty();
 	const rows = d.created_by_breakdown || [];
+
+	// show how many creators are listed (all of them, no cap)
+	if (report._pfd.$createdByTitle && report._pfd.$createdByTitle.length) {
+		report._pfd.$createdByTitle.text(
+			`${__("Waybills by creator")}${rows.length ? ` (${rows.length})` : ""}`
+		);
+	}
+
 	if (!rows.length) {
 		$c.append(`<span class="text-muted small">${__("No waybills in the current filter")}</span>`);
 		return;
@@ -1137,6 +1150,175 @@ function render_pfd_created_by(report, d) {
 			report.refresh();
 		});
 		$c.append($chip);
+	});
+}
+
+// ---------------------------------------------------------------------------
+// User activity (collapsible): FLEETO module-profile users, active vs silent
+// ---------------------------------------------------------------------------
+
+function ensure_pfd_user_style() {
+	if ($("#pfd-user-style").length) return;
+	$(`<style id="pfd-user-style">
+		.pfd-ua details { border: 1px solid var(--border-color); border-radius: 10px; margin-bottom: 8px; background: var(--card-bg, #fff); }
+		.pfd-ua details > summary {
+			cursor: pointer; list-style: none; padding: 10px 14px; font-size: 13px; font-weight: 500;
+			display: flex; align-items: center; gap: 8px; user-select: none;
+		}
+		.pfd-ua details > summary::-webkit-details-marker { display: none; }
+		.pfd-ua details > summary .pfd-ua-caret { transition: transform .15s; font-size: 11px; opacity: .7; }
+		.pfd-ua details[open] > summary .pfd-ua-caret { transform: rotate(90deg); }
+		.pfd-ua .pfd-ua-body { padding: 4px 14px 12px; }
+		.pfd-ua .pfd-ua-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin-bottom: 12px; }
+		.pfd-ua .pfd-ua-stat { border-radius: 10px; padding: 10px 12px; }
+		.pfd-ua .pfd-ua-stat b { display: block; font-size: 22px; font-weight: 600; line-height: 1.1; }
+		.pfd-ua .pfd-ua-stat span { font-size: 11.5px; opacity: .85; }
+		.pfd-ua table { width: 100%; font-size: 12px; border-collapse: collapse; }
+		.pfd-ua th { text-align: left; font-weight: 600; color: var(--text-muted); padding: 5px 8px; border-bottom: 1px solid var(--border-color); position: sticky; top: 0; background: var(--card-bg, #fff); }
+		.pfd-ua td { padding: 5px 8px; border-bottom: 1px solid var(--border-color); }
+		.pfd-ua th.num, .pfd-ua td.num { text-align: right; }
+		.pfd-ua .pfd-ua-scroll { max-height: 260px; overflow-y: auto; }
+		.pfd-ua tr.pfd-ua-click { cursor: pointer; }
+		.pfd-ua tr.pfd-ua-click:hover td { background: #f4f5f7; }
+	</style>`).appendTo("head");
+}
+
+function render_pfd_user_activity(report, d) {
+	ensure_pfd_user_style();
+	const $c = report._pfd.$userActivity;
+	const ua = d.user_activity;
+	const esc = frappe.utils.escape_html;
+
+	if (!ua) {
+		$c.empty();
+		return;
+	}
+
+	// remember which sections the person opened so a refresh does not collapse them
+	const state = (report._pfd_ua_open = report._pfd_ua_open || {});
+	const openAttr = (key) => (state[key] ? "open" : "");
+
+	const roleRows = (ua.role_wise || [])
+		.map(
+			(r) => `
+			<tr>
+				<td>${esc(r.role_profile)}</td>
+				<td class="num">${r.total}</td>
+				<td class="num" style="color:#15803d; font-weight:600;">${r.active}</td>
+				<td class="num" style="color:#b45309; font-weight:600;">${r.silent}</td>
+				<td class="num">${r.waybills}</td>
+			</tr>`
+		)
+		.join("");
+
+	const activeRows = (ua.active_users || [])
+		.map(
+			(u, i) => `
+			<tr class="pfd-ua-click" data-user="${esc(u.name)}" title="${__("Click to filter the report by this user")}">
+				<td>${i + 1}</td>
+				<td>${esc(u.full_name)}</td>
+				<td>${esc(u.role_profile)}</td>
+				<td class="num" style="font-weight:600;">${u.waybills}</td>
+			</tr>`
+		)
+		.join("");
+
+	const silentRows = (ua.silent_users || [])
+		.map(
+			(u, i) => `
+			<tr>
+				<td>${i + 1}</td>
+				<td>${esc(u.full_name)}</td>
+				<td>${esc(u.role_profile)}</td>
+				<td class="num">0</td>
+			</tr>`
+		)
+		.join("");
+
+	const empty = (cols) => `<tr><td colspan="${cols}" class="text-muted">${__("None")}</td></tr>`;
+
+	$c.html(`
+		<div class="pfd-ua">
+			<details data-key="main" ${openAttr("main")}>
+				<summary>
+					<span class="pfd-ua-caret">▶</span>
+					<span>${__("User Activity")} · ${esc(ua.module_profile)} ${__("module profile")}</span>
+					<span class="badge badge-info ml-1">${ua.total_users} ${__("users")}</span>
+					<span class="badge badge-success ml-1">${ua.active_count} ${__("active")}</span>
+					<span class="badge badge-warning ml-1">${ua.silent_count} ${__("silent")}</span>
+				</summary>
+				<div class="pfd-ua-body">
+					<div class="pfd-ua-stats">
+						<div class="pfd-ua-stat" style="background:#e0f2fe; color:#0369a1;"><b>${ua.total_users}</b><span>${__("Total users")}</span></div>
+						<div class="pfd-ua-stat" style="background:#dcfce7; color:#15803d;"><b>${ua.active_count}</b><span>${__("Active users (created waybills)")}</span></div>
+						<div class="pfd-ua-stat" style="background:#fef3c7; color:#b45309;"><b>${ua.silent_count}</b><span>${__("Silent users (no waybills)")}</span></div>
+						<div class="pfd-ua-stat" style="background:#eef0f2; color:#3b4353;"><b>${ua.total_waybills}</b><span>${__("Waybills by these users")}</span></div>
+					</div>
+					<p class="text-muted small" style="margin-bottom:10px;">${__("Counts follow the report filters above (date range, project, status, etc.). Active = created at least one waybill in the current filter; silent = none.")}</p>
+
+					<details data-key="roles" ${openAttr("roles")}>
+						<summary><span class="pfd-ua-caret">▶</span>${__("Role Profile wise count")} <span class="badge badge-light ml-1">${(ua.role_wise || []).length}</span></summary>
+						<div class="pfd-ua-body">
+							<div class="pfd-ua-scroll">
+								<table>
+									<thead><tr>
+										<th>${__("Role Profile")}</th>
+										<th class="num">${__("Users")}</th>
+										<th class="num">${__("Active")}</th>
+										<th class="num">${__("Silent")}</th>
+										<th class="num">${__("Waybills")}</th>
+									</tr></thead>
+									<tbody>${roleRows || empty(5)}</tbody>
+								</table>
+							</div>
+						</div>
+					</details>
+
+					<details data-key="active" ${openAttr("active")}>
+						<summary><span class="pfd-ua-caret">▶</span>${__("Active users")} <span class="badge badge-success ml-1">${ua.active_count}</span></summary>
+						<div class="pfd-ua-body">
+							<div class="pfd-ua-scroll">
+								<table>
+									<thead><tr>
+										<th>#</th>
+										<th>${__("Name")}</th>
+										<th>${__("Role Profile")}</th>
+										<th class="num">${__("Waybills")}</th>
+									</tr></thead>
+									<tbody>${activeRows || empty(4)}</tbody>
+								</table>
+							</div>
+						</div>
+					</details>
+
+					<details data-key="silent" ${openAttr("silent")}>
+						<summary><span class="pfd-ua-caret">▶</span>${__("Silent users")} <span class="badge badge-warning ml-1">${ua.silent_count}</span></summary>
+						<div class="pfd-ua-body">
+							<div class="pfd-ua-scroll">
+								<table>
+									<thead><tr>
+										<th>#</th>
+										<th>${__("Name")}</th>
+										<th>${__("Role Profile")}</th>
+										<th class="num">${__("Waybills")}</th>
+									</tr></thead>
+									<tbody>${silentRows || empty(4)}</tbody>
+								</table>
+							</div>
+						</div>
+					</details>
+				</div>
+			</details>
+		</div>
+	`);
+
+	$c.find("details").on("toggle", function () {
+		state[$(this).attr("data-key")] = this.open;
+	});
+
+	$c.find("tr.pfd-ua-click").on("click", function () {
+		report.set_filter_value("created_by", $(this).attr("data-user"));
+		report.refresh();
 	});
 }
 
@@ -1248,6 +1430,9 @@ function setup_staging_and_invoice_buttons(report) {
 	});
 }
 
+const EXPORT_COLUMNS_METHOD = "fleeto.fleeto.report.fleet_report.fleet_report.get_export_column_options";
+const EXPORT_COLUMNS_STORAGE_KEY = "fleet_report_export_columns";
+
 function setup_excel_export_button(report) {
 	report.page.add_inner_button(
 		__("Export Excel"),
@@ -1261,6 +1446,140 @@ function setup_excel_export_button(report) {
 		},
 		__("Actions")
 	);
+
+	report.page.add_inner_button(
+		__("Export Excel (Select Columns)"),
+		function () {
+			open_export_columns_dialog(report);
+		},
+		__("Actions")
+	);
+}
+
+function load_saved_export_columns() {
+	try {
+		const raw = localStorage.getItem(EXPORT_COLUMNS_STORAGE_KEY);
+		const parsed = raw ? JSON.parse(raw) : null;
+		return Array.isArray(parsed) ? parsed : null;
+	} catch (e) {
+		return null;
+	}
+}
+
+function save_export_columns(fieldnames) {
+	try {
+		localStorage.setItem(EXPORT_COLUMNS_STORAGE_KEY, JSON.stringify(fieldnames));
+	} catch (e) {}
+}
+
+// Dialog with a checkbox per report column; the Excel file only contains the ticked ones
+function open_export_columns_dialog(report) {
+	const filters = get_current_filters(report);
+
+	frappe.call({
+		method: EXPORT_COLUMNS_METHOD,
+		args: { filters: JSON.stringify(filters) },
+		freeze: true,
+		freeze_message: __("Loading columns..."),
+		callback: (r) => {
+			const cols = r.message || [];
+			if (!cols.length) {
+				frappe.msgprint(__("No columns available to export."));
+				return;
+			}
+
+			// last pick wins (remembered in this browser); otherwise the columns currently shown
+			const saved = load_saved_export_columns();
+			const savedSet = saved ? new Set(saved) : null;
+			const isChecked = (c) => (savedSet ? savedSet.has(c.fieldname) : !!c.default);
+
+			const d = new frappe.ui.Dialog({
+				title: __("Export Excel — Select Columns"),
+				size: "large",
+				fields: [
+					{ fieldtype: "HTML", fieldname: "quick_actions" },
+					{
+						fieldname: "export_columns",
+						fieldtype: "MultiCheck",
+						label: __("Columns"),
+						columns: 3,
+						options: cols.map((c) => ({
+							label: c.label,
+							value: c.fieldname,
+							checked: isChecked(c) ? 1 : 0,
+						})),
+					},
+				],
+				primary_action_label: __("Export"),
+				primary_action: () => {
+					// Read the ticked boxes straight from the DOM. get_checked_options() works from an
+					// internal list that is not updated by Select All / Clear All, which is why every
+					// column used to be exported.
+					let picked = [];
+					let boxesWithUnit = 0;
+					d.fields_dict.export_columns.$wrapper.find(":checkbox").each(function () {
+						const v = $(this).attr("data-unit");
+						if (v === undefined) return;
+						boxesWithUnit++;
+						if ($(this).prop("checked")) picked.push(v);
+					});
+					if (!boxesWithUnit) {
+						picked = d.fields_dict.export_columns.get_checked_options() || [];
+					}
+					if (!picked.length) {
+						frappe.msgprint(__("Please select at least one column."));
+						return;
+					}
+
+					save_export_columns(picked);
+
+					const url = frappe.urllib.get_full_url(
+						"/api/method/fleeto.fleeto.report.fleet_report.fleet_report.export_styled_excel?" +
+						$.param({
+							filters: JSON.stringify(filters),
+							columns: JSON.stringify(picked),
+						})
+					);
+					window.open(url, "_blank");
+					d.hide();
+				},
+			});
+
+			const defaultSet = new Set(cols.filter((c) => c.default).map((c) => c.fieldname));
+
+			d.fields_dict.quick_actions.$wrapper.html(`
+				<div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:8px;">
+					<button type="button" class="btn btn-xs btn-default fleet-exp-all">${__("Select All")}</button>
+					<button type="button" class="btn btn-xs btn-default fleet-exp-none">${__("Clear All")}</button>
+					<button type="button" class="btn btn-xs btn-default fleet-exp-visible">${__("Visible Columns Only")}</button>
+					<span class="text-muted small fleet-exp-count"></span>
+				</div>
+			`);
+
+			const $checks = () => d.fields_dict.export_columns.$wrapper.find(":checkbox");
+			const update_count = () => {
+				const n = $checks().filter(":checked").length;
+				d.fields_dict.quick_actions.$wrapper
+					.find(".fleet-exp-count")
+					.text(__("{0} of {1} columns selected", [n, cols.length]));
+			};
+			const set_checks = (predicate) => {
+				$checks().each(function () {
+					$(this).prop("checked", predicate($(this).attr("data-unit"))).trigger("change");
+				});
+				update_count();
+			};
+
+			const $qa = d.fields_dict.quick_actions.$wrapper;
+			$qa.find(".fleet-exp-all").on("click", () => set_checks(() => true));
+			$qa.find(".fleet-exp-none").on("click", () => set_checks(() => false));
+			$qa.find(".fleet-exp-visible").on("click", () => set_checks((v) => defaultSet.has(v)));
+			d.fields_dict.export_columns.$wrapper.on("change", ":checkbox", update_count);
+
+			d.show();
+			update_count();
+		},
+	});
 }
 
 // ---------------------------------------------------------------------------
