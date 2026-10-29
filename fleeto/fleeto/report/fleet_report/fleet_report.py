@@ -16,6 +16,9 @@ from frappe.utils import flt
 
 TRUCK_OWNER_ID_ON_ESTIMARA = "7011038994"
 
+# Users counted in the dashboard "User Activity" section
+USER_MODULE_PROFILE = "FLEETO"
+
 
 def execute(filters=None):
 	filters = filters or {}
@@ -727,9 +730,50 @@ def get_conditions(filters):
 
 
 @frappe.whitelist()
-def export_styled_excel(filters=None):
+def get_export_column_options(filters=None):
+	"""Every exportable column (including ones hidden by default) for the column picker.
+
+	`default` marks the columns that are currently visible in the report.
+	"""
 	filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
-	columns = get_columns(filters)
+
+	visible = {
+		c.get("fieldname")
+		for c in get_columns(filters)
+		if c.get("fieldname") != "_select" and not c.get("hidden")
+	}
+
+	# material columns are hidden unless asked for; ask for them so they can be picked too
+	all_columns = get_columns({"show_material_columns": 1})
+
+	return [
+		{
+			"fieldname": c.get("fieldname"),
+			"label": c.get("label"),
+			"default": 1 if c.get("fieldname") in visible else 0,
+		}
+		for c in all_columns
+		if c.get("fieldname") != "_select"
+	]
+
+
+@frappe.whitelist()
+def export_styled_excel(filters=None, columns=None):
+	filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
+
+	selected_fieldnames = parse_multiselect_values(columns) if columns else []
+	if selected_fieldnames:
+		# user-picked columns: keep the report's column order, ignore unknown names
+		picked = set(selected_fieldnames)
+		columns = [
+			c for c in get_columns({"show_material_columns": 1})
+			if c.get("fieldname") in picked and c.get("fieldname") != "_select"
+		]
+		if not columns:
+			frappe.throw(_("None of the selected columns are available for export."))
+	else:
+		columns = get_columns(filters)
+
 	data = get_data(filters)
 
 	wb = openpyxl.Workbook()
@@ -760,17 +804,42 @@ def export_styled_excel(filters=None):
 	]
 	headers = [c.get("label") for c in export_cols]
 
+	# ---- heading: one centred line across the sheet: "<from> - <to>  Fleet Operation Report" ----
+	title_font = Font(name="Calibri", size=16, bold=True, color="1D4ED8")
+
+	def _fmt_date(val):
+		return frappe.utils.formatdate(val) if val else ""
+
+	from_date = _fmt_date(filters.get("from_date"))
+	to_date = _fmt_date(filters.get("to_date"))
+	if from_date and to_date:
+		title_text = f"{from_date} - {to_date}  Fleet Operation Report"
+	elif from_date:
+		title_text = f"From {from_date}  Fleet Operation Report"
+	elif to_date:
+		title_text = f"Up to {to_date}  Fleet Operation Report"
+	else:
+		title_text = "Fleet Operation Report"
+
+	title_cell = ws.cell(row=1, column=1, value=title_text)
+	title_cell.font = title_font
+	title_cell.alignment = Alignment(horizontal="center", vertical="center")
+	ws.row_dimensions[1].height = 30
+	if len(export_cols) > 1:
+		ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(export_cols))
+
+	header_row = 2
 	ws.append(headers)
-	ws.row_dimensions[1].height = 28
+	ws.row_dimensions[header_row].height = 28
 
 	for col_num in range(1, len(headers) + 1):
-		cell = ws.cell(row=1, column=col_num)
+		cell = ws.cell(row=header_row, column=col_num)
 		cell.fill = header_fill
 		cell.font = header_font
 		cell.alignment = center_align
 		cell.border = thin_border
 
-	row_idx = 2
+	row_idx = header_row + 1
 	for row in data:
 		is_leg = row.get("_is_leg_row")
 		current_fill = leg_row_fill if is_leg else regular_row_fill
@@ -802,10 +871,25 @@ def export_styled_excel(filters=None):
 
 		row_idx += 1
 
-	for col in ws.columns:
-		max_len = max(len(str(cell.value or "")) for cell in col)
-		col_letter = get_column_letter(col[0].column)
-		ws.column_dimensions[col_letter].width = max(max_len + 4, 14)
+	# widths come from the header + data rows only (the long title must not widen column A)
+	for col_idx in range(1, len(export_cols) + 1):
+		max_len = max(
+			len(str(ws.cell(row=r, column=col_idx).value or ""))
+			for r in range(header_row, ws.max_row + 1)
+		)
+		ws.column_dimensions[get_column_letter(col_idx)].width = max(max_len + 4, 14)
+
+	# few columns selected: make sure the sheet is wide enough to show the whole centred title
+	total_width = sum(
+		ws.column_dimensions[get_column_letter(i)].width or 0 for i in range(1, len(export_cols) + 1)
+	)
+	needed = len(title_text) * 1.6 + 4  # 16pt bold text needs more room than the default font
+	if total_width < needed:
+		first = ws.column_dimensions[get_column_letter(1)]
+		first.width = (first.width or 14) + (needed - total_width)
+
+	ws.freeze_panes = ws.cell(row=header_row + 1, column=1)
+	ws.auto_filter.ref = f"A{header_row}:{get_column_letter(len(export_cols))}{max(ws.max_row, header_row)}"
 
 	output = io.BytesIO()
 	wb.save(output)
@@ -814,6 +898,80 @@ def export_styled_excel(filters=None):
 	frappe.response["filename"] = f"Fleet_Report_{frappe.utils.today()}.xlsx"
 	frappe.response["filecontent"] = output.getvalue()
 	frappe.response["type"] = "binary"
+
+
+def get_user_activity_summary(created_by_rows):
+	"""Active vs silent breakdown for users whose module profile is USER_MODULE_PROFILE.
+
+	`created_by_rows` is the per-creator waybill count for the CURRENT report filters, so
+	"active" means: created at least one waybill within those filters; "silent" means none.
+	Only enabled users (excluding Administrator / Guest) are counted.
+	"""
+	user_meta = frappe.get_meta("User")
+	if not user_meta.has_field("module_profile"):
+		return None
+
+	role_expr = "u.role_profile_name" if user_meta.has_field("role_profile_name") else "NULL"
+
+	users = frappe.db.sql(
+		f"""
+		SELECT
+			u.name AS name,
+			COALESCE(NULLIF(TRIM(CONCAT(IFNULL(u.first_name, ''), ' ', IFNULL(u.last_name, ''))), ''), u.name) AS full_name,
+			COALESCE(NULLIF(TRIM({role_expr}), ''), 'No Role Profile') AS role_profile
+		FROM `tabUser` u
+		WHERE u.enabled = 1
+			AND u.module_profile = %(module_profile)s
+			AND u.name NOT IN ('Administrator', 'Guest')
+		ORDER BY full_name ASC
+		""",
+		{"module_profile": USER_MODULE_PROFILE},
+		as_dict=True,
+	)
+
+	counts = {r.get("owner"): int(r.get("value") or 0) for r in (created_by_rows or [])}
+
+	active_users = []
+	silent_users = []
+	role_map = {}
+
+	for u in users:
+		wb_count = counts.get(u.name, 0)
+		entry = {
+			"name": u.name,
+			"full_name": u.full_name,
+			"role_profile": u.role_profile,
+			"waybills": wb_count,
+		}
+
+		role = role_map.setdefault(
+			u.role_profile,
+			{"role_profile": u.role_profile, "total": 0, "active": 0, "silent": 0, "waybills": 0},
+		)
+		role["total"] += 1
+		role["waybills"] += wb_count
+
+		if wb_count > 0:
+			active_users.append(entry)
+			role["active"] += 1
+		else:
+			silent_users.append(entry)
+			role["silent"] += 1
+
+	active_users.sort(key=lambda x: (-x["waybills"], (x["full_name"] or "").lower()))
+	silent_users.sort(key=lambda x: (x["full_name"] or "").lower())
+	role_wise = sorted(role_map.values(), key=lambda x: (-x["total"], x["role_profile"].lower()))
+
+	return {
+		"module_profile": USER_MODULE_PROFILE,
+		"total_users": len(users),
+		"active_count": len(active_users),
+		"silent_count": len(silent_users),
+		"total_waybills": sum(u["waybills"] for u in active_users),
+		"role_wise": role_wise,
+		"active_users": active_users,
+		"silent_users": silent_users,
+	}
 
 
 @frappe.whitelist()
@@ -953,6 +1111,7 @@ def get_dashboard_summary(filters=None):
 		own_active_trucks = 0
 		own_available_now = 0
 
+	# Every creator in the current filter (no LIMIT: the old LIMIT 20 hid the rest)
 	created_by_rows = frappe.db.sql(
 		f"""
 		SELECT
@@ -968,12 +1127,17 @@ def get_dashboard_summary(filters=None):
 		WHERE 1=1
 			{conditions}
 		GROUP BY pw.owner
-		ORDER BY value DESC
-		LIMIT 20
+		ORDER BY value DESC, label ASC
 		""",
 		values,
 		as_dict=True,
 	)
+
+	try:
+		user_activity = get_user_activity_summary(created_by_rows)
+	except Exception:
+		frappe.log_error(frappe.get_traceback(), "Fleet Report: user activity summary failed")
+		user_activity = None
 
 	return {
 		"total_trips": total_trips,
@@ -1001,6 +1165,7 @@ def get_dashboard_summary(filters=None):
 		"own_active_trucks": own_active_trucks,
 		"own_available_now": own_available_now,
 		"created_by_breakdown": created_by_rows,
+		"user_activity": user_activity,
 	}
 
 
