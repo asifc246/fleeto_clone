@@ -13,6 +13,7 @@
   "section_break_secl",
   "waybill_route_container_filter",
   "project_booking_duplicate_entry",
+  "advanced_updation_user_role",
   "project_waybill_container_and_route_limit_section",
   "container_row_limits",
   "column_break_tdwz",
@@ -91,12 +92,18 @@
    "fieldname": "route_details_max_rows",
    "fieldtype": "Int",
    "label": "Route Details Limit"
+  },
+  {
+   "fieldname": "advanced_updation_user_role",
+   "fieldtype": "Link",
+   "label": "Advanced Updation User Role",
+   "options": "Role"
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-10-24 14:53:30.604098",
+ "modified": "2026-10-29 09:56:40.493841",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleeto Settings",

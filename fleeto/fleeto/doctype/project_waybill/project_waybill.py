@@ -11,7 +11,16 @@ from frappe.utils import cint, flt, get_link_to_form, now_datetime
 
 from fleeto.api.project_route import get_project_route_billing_amounts
 from fleeto.api.project_waybill import apply_way_bill_status_timestamps, validate_way_bill_status_transition
-from fleeto.api.trip_expense import round_company_currency_amount
+from fleeto.api.trip_expense import (
+	DIESEL_EXPENSE_TYPE,
+	TRIP_MONEY_EXPENSE_TYPE,
+	_expense_claim_waybill_field,
+	_get_way_bill_expense_remark,
+	cancel_expense_claim_safely,
+	cancel_fleet_trip_expense_with_journal,
+	create_trip_expense_from_way_bill,
+	round_company_currency_amount,
+)
 from fleeto.api.truck_driver_assign import (
 	assert_allocation_available,
 	find_active_assignment_for_way_bill,
@@ -37,9 +46,10 @@ class ProjectWaybill(Document):
 		self._validate_containers()
 		self._validate_container_renames_against_eir()
 		self.apply_auto_route_container_filter()
-		self._validate_row_limits()  # added
+		self._validate_row_limits()
 		self._validate_duplicate_route_activities()
 		self._sync_pod_audit_fields()
+		self._sync_transporter_from_vehicle()  # NEW (optional safety net)
 
 		# Always calculate route and fuel totals on backend validation
 		self._calculate_and_set_trip_totals()
@@ -57,10 +67,22 @@ class ProjectWaybill(Document):
 
 	def before_update_after_submit(self):
 		self._validate_container_renames_against_eir()
-		self._validate_row_limits()  # added
+		self._validate_row_limits()
 		self._sync_pod_audit_fields()
 		validate_way_bill_status_transition(self)
 		apply_way_bill_status_timestamps(self)
+		self.sync_containers_to_sales_order()  # NEW: seal edits after submit also sync to SO
+
+	def _sync_transporter_from_vehicle(self):
+		"""NEW: if the transporter is empty, take it from the Vehicle master."""
+		if self.transporter or not self.vehicle:
+			return
+		transporter = frappe.db.get_value("Vehicle", self.vehicle, "custom_transporter")
+		if transporter:
+			self.transporter = transporter
+			self.is_internal_supplier = cint(
+				frappe.db.get_value("Supplier", transporter, "is_internal_supplier")
+			)
 
 	def _sync_pod_audit_fields(self):
 		previous = None if self.is_new() else self.get_doc_before_save()
@@ -166,13 +188,22 @@ class ProjectWaybill(Document):
 			return
 		self._sync_trip_allocation_if_needed()
 		self.update_booking_status_by_route_completion()
+		self._calculate_and_set_trip_totals()
 
 	def after_insert(self):
 		self.update_booking_status_by_route_completion()
 
+	# def on_update_after_submit(self):
+	# 	self._sync_trip_allocation_if_needed()
+	# 	self.update_booking_status_by_route_completion()
+	# 	self._calculate_and_set_trip_totals()
+	# 	self._handle_expense_adjustments_after_submit()
+
 	def on_update_after_submit(self):
 		self._sync_trip_allocation_if_needed()
 		self.update_booking_status_by_route_completion()
+		self._persist_trip_totals()
+		self._handle_expense_adjustments_after_submit()
 
 	def on_trash(self):
 		self.update_booking_status_by_route_completion()
@@ -201,8 +232,219 @@ class ProjectWaybill(Document):
 	def before_cancel(self):
 		validate_cancel_reason(self.cancel_reason, self.cancel_reason_detail)
 
+	def _handle_expense_adjustments_after_submit(self):
+		"""
+		Rebuild trip expenses only when needed:
+		1. Totals differ from the active expenses  -> cancel + recreate
+		2. Transporter / is_internal_supplier just changed, internal supplier is
+			now set, and no active expense exists  -> create
+		A status-only save does neither.
+		"""
+		if self.flags.get("skip_expense_adjustment"):
+			return
+		if cint(getattr(self, "outsource_transport", 0)):
+			return
+
+		waybill_field = _expense_claim_waybill_field()
+		precision = 2
+
+		previous = self.get_doc_before_save()
+		fleet_scope_changed = bool(
+			previous
+			and (
+				(previous.get("transporter") or "") != (self.transporter or "")
+				or cint(previous.get("is_internal_supplier")) != cint(self.is_internal_supplier)
+			)
+		)
+		# Expenses are only allowed for internal fleet: no transporter, or an internal supplier
+		expenses_allowed = (not self.transporter) or cint(self.is_internal_supplier)
+
+		# --- Active Diesel expenses ---
+		active_fleet_expenses = frappe.get_all(
+			"Fleet Trip Expense",
+			filters={
+				"way_bill": self.name,
+				"docstatus": ["<", 2],
+				"status": ["!=", "Cancelled"],
+				"expense_type": DIESEL_EXPENSE_TYPE,
+			},
+			fields=["name", "amount"],
+		)
+
+		# --- Active Trip Money claims ---
+		active_claims = []
+		if waybill_field and frappe.db.exists("DocType", "Expense Claim"):
+			active_claims = frappe.get_all(
+				"Expense Claim",
+				filters={waybill_field: self.name, "docstatus": ["<", 2]},
+				fields=["name", "grand_total"],
+			)
+
+		diesel_cost = flt(self.total_diesel_cost, precision)
+		trip_amount = flt(self.total_trip_amount, precision)
+		existing_diesel = flt(sum(flt(e.amount) for e in active_fleet_expenses), precision)
+		existing_trip = flt(sum(flt(c.grand_total) for c in active_claims), precision)
+
+		# Case 1: existing expenses whose amount no longer matches
+		diesel_changed = bool(active_fleet_expenses) and existing_diesel != diesel_cost
+		trip_changed = bool(active_claims) and existing_trip != trip_amount
+
+		# Case 2: nothing exists yet, but the transporter/internal flag just changed
+		# and the waybill is now eligible for expenses
+		create_diesel_fresh = (
+			fleet_scope_changed and expenses_allowed and not active_fleet_expenses and diesel_cost > 0
+		)
+		create_trip_fresh = (
+			fleet_scope_changed and expenses_allowed and not active_claims and trip_amount > 0
+		)
+
+		if not (diesel_changed or trip_changed or create_diesel_fresh or create_trip_fresh):
+			return
+
+		fleet_cancel_failed = claims_cancel_failed = False
+
+		fleet_names = [e.name for e in active_fleet_expenses] if diesel_changed else []
+		claim_names = [c.name for c in active_claims] if trip_changed else []
+
+		if fleet_names or claim_names:
+			fleet_cancel_failed, claims_cancel_failed = self._safe_cancel_linked_expenses(
+				fleet_names, claim_names
+			)
+
+		self._safe_create_expenses_from_totals(
+			skip_diesel=not (diesel_changed or create_diesel_fresh) or fleet_cancel_failed,
+			skip_claim=not (trip_changed or create_trip_fresh) or claims_cancel_failed,
+		)
+
+	def _safe_cancel_linked_expenses(self, fleet_expenses, claims, reason="Revised route totals after submit"):
+		"""
+		Cancels records with DB savepoints and appends the cancellation reason
+		to original remarks.
+		"""
+		fleet_failed = False
+		claim_failed = False
+
+		# Cancel Fleet Trip Expenses and their Journal Entries
+		for exp_name in fleet_expenses:
+			safe_name = frappe.scrub(f"cancel_fleet_{exp_name}")
+			frappe.db.savepoint(safe_name)
+			try:
+				cancel_fleet_trip_expense_with_journal(exp_name, reason=reason)
+			except Exception as e:
+				frappe.db.rollback(save_point=safe_name)
+				fleet_failed = True
+				frappe.log_error(
+					title=f"Failed to cancel Fleet Trip Expense {exp_name}",
+					message=frappe.get_traceback(),
+				)
+				frappe.msgprint(
+					_(
+						"Cannot cancel Fleet Trip Expense <b>{0}</b>: {1}. "
+						"Skipped auto-creating new diesel expense."
+					).format(exp_name, str(e)),
+					alert=True,
+					indicator="red",
+				)
+
+		# Cancel Expense Claims
+		for claim_name in claims:
+			safe_name = frappe.scrub(f"cancel_claim_{claim_name}")
+			frappe.db.savepoint(safe_name)
+			try:
+				cancel_expense_claim_safely(claim_name, reason=reason)
+			except Exception as e:
+				frappe.db.rollback(save_point=safe_name)
+				claim_failed = True
+				frappe.log_error(
+					title=f"Failed to cancel Expense Claim {claim_name}",
+					message=frappe.get_traceback(),
+				)
+				frappe.msgprint(
+					_(
+						"Cannot cancel Expense Claim <b>{0}</b>: {1}. "
+						"Skipped auto-creating new trip allowance claim."
+					).format(claim_name, str(e)),
+					alert=True,
+					indicator="red",
+				)
+
+		return fleet_failed, claim_failed
+
+	def _safe_create_expenses_from_totals(self, skip_diesel: bool = False, skip_claim: bool = False):
+		"""
+		Generates new expenses combining original remark (driver/vehicle)
+		with the auto-creation reason.
+		"""
+		diesel_cost = flt(self.total_diesel_cost)
+		trip_amount = flt(self.total_trip_amount)
+		created_docs = []
+
+		# Build combined remark: original driver/vehicle details + creation reason
+		orig_remark = _get_way_bill_expense_remark(self)
+		creation_reason = _("Auto-created due to revised route totals after submit")
+		full_remark = f"{orig_remark} | {creation_reason}" if orig_remark else creation_reason
+
+		# 1. Diesel Expense
+		if diesel_cost > 0 and not skip_diesel:
+			sp_diesel = "sp_create_diesel"
+			frappe.db.savepoint(sp_diesel)
+			try:
+				res = create_trip_expense_from_way_bill(
+					way_bill_name=self.name,
+					amount=diesel_cost,
+					expense_type=DIESEL_EXPENSE_TYPE,
+					remarks=full_remark,
+				)
+				created_docs.append(res.get("name"))
+			except Exception as e:
+				frappe.db.rollback(save_point=sp_diesel)
+				frappe.log_error(
+					title="Failed to auto-create Diesel Expense",
+					message=frappe.get_traceback(),
+				)
+				frappe.msgprint(
+					_("Failed to create revised Diesel Expense: {0}").format(str(e)),
+					alert=True,
+					indicator="red",
+				)
+
+		# 2. Trip Allowance / Trip Money Claim
+		if trip_amount > 0 and not skip_claim:
+			sp_claim = "sp_create_claim"
+			frappe.db.savepoint(sp_claim)
+			try:
+				res = create_trip_expense_from_way_bill(
+					way_bill_name=self.name,
+					amount=trip_amount,
+					expense_type=TRIP_MONEY_EXPENSE_TYPE,
+					remarks=full_remark,
+				)
+				created_docs.append(res.get("name"))
+			except Exception as e:
+				frappe.db.rollback(save_point=sp_claim)
+				frappe.log_error(
+					title="Failed to auto-create Trip Money Expense Claim",
+					message=frappe.get_traceback(),
+				)
+				frappe.msgprint(
+					_("Failed to create revised Trip Money Expense Claim: {0}").format(str(e)),
+					alert=True,
+					indicator="red",
+				)
+
+		if created_docs:
+			frappe.msgprint(
+				_("Recreated trip expenses based on revised route totals: {0}").format(
+					", ".join(created_docs)
+				),
+				alert=True,
+				indicator="green",
+			)
+
 	def _calculate_and_set_trip_totals(self):
 		"""Calculates total_trip_km, total_diesel_cost, total_trip_amount, and legs from child tables."""
+		print(not self.is_internal_supplier)
+		print(self.is_internal_supplier)
 		if self.transporter and not self.is_internal_supplier:
 			self.total_diesel_cost = 0
 			self.total_trip_amount = 0
@@ -246,6 +488,29 @@ class ProjectWaybill(Document):
 		if routes:
 			self.loading_location = routes[0].get("loading") or ""
 			self.delivery_location = routes[-1].get("off_loading") or ""
+
+	def _persist_trip_totals(self):
+		self._calculate_and_set_trip_totals()
+		self._round_trip_totals()
+
+		values = {
+			"total_trip_km": self.total_trip_km,
+			"total_diesel_cost": self.total_diesel_cost,
+			"total_trip_amount": self.total_trip_amount,
+			"legs": self.legs,
+			"loading_location": self.loading_location,
+			"delivery_location": self.delivery_location,
+		}
+		for fieldname in (
+			"custom_total_trip_km",
+			"custom_total_diesel_cost",
+			"custom_total_trip_amount",
+			"custom_legs",
+		):
+			if self.meta.has_field(fieldname):
+				values[fieldname] = self.get(fieldname)
+
+		self.db_set(values, update_modified=False)
 
 	def _sync_trip_allocation_if_needed(self):
 		if int(self.docstatus or 0) != 1 and getattr(self, "_action", None) != "cancel":
@@ -311,22 +576,6 @@ class ProjectWaybill(Document):
 			self.project = None
 			if scope.get("company"):
 				self.company = scope["company"]
-
-	# def _round_trip_totals(self):
-	#     diesel_precision = self.meta.get_field("total_diesel_cost").precision or 2
-	#     self.total_diesel_cost = flt(self.total_diesel_cost, diesel_precision)
-
-	#     if self.company:
-	#         self.total_trip_amount = round_company_currency_amount(self.total_trip_amount, self.company)
-	#     else:
-	#         trip_precision = self.meta.get_field("total_trip_amount").precision or 2
-	#         self.total_trip_amount = flt(self.total_trip_amount, trip_precision)
-
-	#     for row in self.route_details or []:
-	#         row.diesel_amount = flt(row.diesel_amount, diesel_precision)
-
-	#     for row in self.route_branch_details or []:
-	#         row.diesel_amount = flt(row.diesel_amount, diesel_precision)
 
 	def _round_trip_totals(self):
 		diesel_field = self.meta.get_field("total_diesel_cost")
@@ -418,7 +667,7 @@ class ProjectWaybill(Document):
 				title=_("Container Limit"),
 			)
 
-	def _validate_row_limits(self):  # added
+	def _validate_row_limits(self):
 		limits = get_row_limits()
 		container_limits = limits["container_limits"]
 		max_routes = limits["route_max_rows"]
@@ -919,17 +1168,21 @@ class ProjectWaybill(Document):
 
 	def sync_containers_to_sales_order(self):
 		"""
-		Syncs container numbers from Project Waybill back to Sales Order's custom_containers.
-		Matches empty container slots in Sales Order by container_type and container_weight.
+		Syncs container number / weight / seal from Project Waybill back to
+		Sales Order's custom_containers.
+		- New container numbers fill an empty SO slot (matched by type, then weight).
+		- Containers already on the SO get their seal updated if it changed.
 		"""
 		if not self.booking_number:
 			return
 
 		so = frappe.get_doc("Sales Order", self.booking_number)
 		so_containers = so.get("custom_containers") or []
-
 		if not so_containers:
 			return
+
+		def _no(c):
+			return (c.get("container_no") or c.get("container_number") or "").strip()
 
 		updated = False
 
@@ -938,46 +1191,39 @@ class ProjectWaybill(Document):
 			if not wb_c_no:
 				continue
 
-			# Skip if this container number is already present in this SO
-			already_in_so = any(
-				(c.get("container_no") or c.get("container_number") or "").strip().upper() == wb_c_no
-				for c in so_containers
-			)
-			if already_in_so:
+			wb_seal = (wb_c.get("container_seal") or "").strip()
+
+			# Container already on the SO: only update the seal
+			existing_row = next((c for c in so_containers if _no(c).upper() == wb_c_no), None)
+			if existing_row:
+				if wb_seal and (existing_row.get("container_seal") or "").strip() != wb_seal:
+					existing_row.container_seal = wb_seal
+					updated = True
 				continue
 
 			wb_type = (wb_c.get("container_type") or "20DC").strip()
 			wb_weight = flt(wb_c.get("container_weight") or 0)
 
-			# 1. Match empty slot by exact container_type and container_weight
+			# 1. Exact type + weight match on an empty slot
 			target_row = None
 			for c in so_containers:
-				c_no = (c.get("container_no") or c.get("container_number") or "").strip()
 				c_type = (c.get("container_type") or "20DC").strip()
 				c_weight = flt(c.get("container_weight") or 0)
-
-				if not c_no and c_type == wb_type and (wb_weight == 0 or c_weight == wb_weight):
+				if not _no(c) and c_type == wb_type and (wb_weight == 0 or c_weight == wb_weight):
 					target_row = c
 					break
 
-			# 2. Fallback: Match empty slot by container_type only
+			# 2. Fallback: type only
 			if not target_row:
 				for c in so_containers:
-					c_no = (c.get("container_no") or c.get("container_number") or "").strip()
-					c_type = (c.get("container_type") or "20DC").strip()
-					if not c_no and c_type == wb_type:
+					if not _no(c) and (c.get("container_type") or "20DC").strip() == wb_type:
 						target_row = c
 						break
 
-			# 3. Fallback: Match any remaining empty container slot
+			# 3. Fallback: any empty slot
 			if not target_row:
-				for c in so_containers:
-					c_no = (c.get("container_no") or c.get("container_number") or "").strip()
-					if not c_no:
-						target_row = c
-						break
+				target_row = next((c for c in so_containers if not _no(c)), None)
 
-			# Assign the container number and weight to the slot
 			if target_row:
 				if hasattr(target_row, "container_no"):
 					target_row.container_no = wb_c_no
@@ -986,6 +1232,8 @@ class ProjectWaybill(Document):
 
 				if wb_weight:
 					target_row.container_weight = wb_weight
+				if wb_seal:
+					target_row.container_seal = wb_seal
 
 				updated = True
 
@@ -993,9 +1241,7 @@ class ProjectWaybill(Document):
 			# Sales Orders are often already submitted (docstatus 1)
 			if so.docstatus == 1:
 				so.flags.ignore_validate_update_after_submit = True
-				so.save(ignore_permissions=True)
-			else:
-				so.save(ignore_permissions=True)
+			so.save(ignore_permissions=True)
 
 	def set_non_chargeable_on_damage(self):
 		route_details = self.get("route_details") or []
@@ -1193,7 +1439,6 @@ class ProjectWaybill(Document):
 
 		has_in = any(cint(m.get("material_in")) == 1 for m in self.material_details)
 		has_out = any(cint(m.get("material_out")) == 1 for m in self.material_details)
-		# has_direct = any(cint(m.get("material_out")) == 1 for m in self.material_details) and any(cint(m.get("material_in")) == 1 for m in self.material_details)
 		if has_in and has_out:
 			self.material_movement = "Direct"
 		elif has_in and not has_out:
@@ -1205,7 +1450,7 @@ class ProjectWaybill(Document):
 			self.material_movement = ""
 
 
-@frappe.whitelist()  # added
+@frappe.whitelist()
 def get_row_limits():
 	"""Row limits from Fleeto Settings (used by validate and the selection dialog)."""
 	settings = frappe.get_cached_doc("Fleeto Settings")

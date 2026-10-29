@@ -425,12 +425,14 @@
    "options": "Route Branch Detail"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "total_trip_km",
    "fieldtype": "Int",
    "label": "Total Trip KM",
    "read_only": 1
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "total_diesel_cost",
    "fieldtype": "Float",
    "label": "Total Diesel Cost",
@@ -446,11 +448,13 @@
    "fieldtype": "Column Break"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "total_trip_amount",
    "fieldtype": "Currency",
    "label": "Total Trip Amount"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "legs",
    "fieldtype": "Float",
    "label": "Legs"
@@ -579,6 +583,7 @@
    "label": "Order Number Or Booking Number Search"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "transporter",
    "fieldtype": "Link",
    "label": "Transporter",
@@ -817,6 +822,7 @@
    "label": "Posting Time"
   },
   {
+   "allow_on_submit": 1,
    "default": "0",
    "fetch_from": "transporter.is_internal_supplier",
    "fieldname": "is_internal_supplier",
@@ -835,89 +841,18 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
- "links": [
-  {
-   "link_doctype": "EIR",
-   "link_fieldname": "project_waybill"
-  }
- ],
- "modified": "2026-10-22 10:07:40.710768",
+ "links": [],
+ "modified": "2026-10-29 09:29:46.821992",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",
  "naming_rule": "By \"Naming Series\" field",
  "owner": "Administrator",
- "permissions": [
-  {
-   "create": 1,
-   "delete": 1,
-   "email": 1,
-   "export": 1,
-   "print": 1,
-   "read": 1,
-   "report": 1,
-   "role": "System Manager",
-   "share": 1,
-   "submit": 1,
-   "write": 1
-  },
-  {
-   "cancel": 1,
-   "create": 1,
-   "email": 1,
-   "export": 1,
-   "print": 1,
-   "read": 1,
-   "report": 1,
-   "role": "Fleeto User",
-   "share": 1,
-   "submit": 1,
-   "write": 1
-  },
-  {
-   "cancel": 1,
-   "create": 1,
-   "delete": 1,
-   "email": 1,
-   "export": 1,
-   "print": 1,
-   "read": 1,
-   "report": 1,
-   "role": "Fleeto Manager",
-   "share": 1,
-   "submit": 1,
-   "write": 1
-  }
- ],
+ "permissions": [],
  "row_format": "Dynamic",
  "sort_field": "modified",
  "sort_order": "DESC",
- "states": [
-  {
-   "color": "Blue",
-   "title": "Create"
-  },
-  {
-   "color": "Yellow",
-   "title": "Loading"
-  },
-  {
-   "color": "Orange",
-   "title": "Leave"
-  },
-  {
-   "color": "Purple",
-   "title": "Arrive"
-  },
-  {
-   "color": "Green",
-   "title": "Delivered"
-  },
-  {
-   "color": "Red",
-   "title": "Canceled"
-  }
- ],
+ "states": [],
  "track_changes": 1,
  "track_seen": 1,
  "track_views": 1
