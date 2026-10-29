@@ -1,6 +1,7 @@
 frappe.ui.form.on("Project", {
 	onload(frm) {
 		setup_project_route_queries(frm);
+		set_inbound_route_filter(frm);
 	},
 
 	refresh(frm) {
@@ -46,6 +47,7 @@ frappe.ui.form.on("Project", {
 		init_project_trip_state(frm);
 		render_project_pricing_ui(frm);
 		setup_field_copy_buttons(frm);
+		set_inbound_route_filter(frm);
 	},
 
 	before_save(frm) {
@@ -2005,4 +2007,32 @@ function prompt_copy_field_values(frm, fieldname, field_label) {
 	});
 
 	d.show();
+}
+
+function set_inbound_route_filter(frm) {
+    frm.set_query('custom_inbound_route', function() {
+        // Collect all distinct transport_route values from the child table
+        let allowed_routes = (frm.doc.custom_fleeto_project_routes || [])
+            .map(row => row.transport_route)
+            .filter(Boolean);
+
+        // Remove duplicates
+        allowed_routes = [...new Set(allowed_routes)];
+
+        // If no routes are present in the table, return a non-matching filter
+        // so arbitrary routes cannot be selected
+        if (!allowed_routes.length) {
+            return {
+                filters: {
+                    name: ['in', ['']]
+                }
+            };
+        }
+
+        return {
+            filters: {
+                name: ['in', allowed_routes]
+            }
+        };
+    });
 }

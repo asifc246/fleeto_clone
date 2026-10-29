@@ -1008,3 +1008,76 @@ def get_trip_expenses_html(way_bill_name: str):
 			"currency": currency,
 		},
 	)
+
+def cancel_fleet_trip_expense_with_journal(trip_expense_name: str, reason: str = "Revised route totals after submit"):
+	"""
+	Appends cancellation reason to original remarks, unlinks the Journal Entry,
+	and cancels both records safely.
+	"""
+	if not frappe.db.exists("Fleet Trip Expense", trip_expense_name):
+		return
+
+	doc = frappe.get_doc("Fleet Trip Expense", trip_expense_name)
+	je_name = (doc.journal_entry or "").strip()
+
+	# 1. Append cancellation trail to original remarks
+	orig_remarks = (doc.remarks or "").strip()
+	cancel_note = f"[Cancelled: {reason}]"
+	updated_remarks = f"{orig_remarks}\n{cancel_note}" if orig_remarks else cancel_note
+	doc.db_set("remarks", updated_remarks, update_modified=False)
+
+	# 2. Also append note to Journal Entry user_remark if it exists
+	if je_name and frappe.db.exists("Journal Entry", je_name):
+		je_remark = (frappe.db.get_value("Journal Entry", je_name, "user_remark") or "").strip()
+		updated_je_remark = f"{je_remark}\n{cancel_note}" if je_remark else cancel_note
+		frappe.db.set_value("Journal Entry", je_name, "user_remark", updated_je_remark, update_modified=False)
+
+		# Unlink to prevent foreign key reference blockage
+		doc.db_set("journal_entry", None, update_modified=False)
+
+		je_docstatus = cint(frappe.db.get_value("Journal Entry", je_name, "docstatus"))
+		if je_docstatus == 1:
+			je_doc = frappe.get_doc("Journal Entry", je_name)
+			je_doc.flags.ignore_permissions = True
+			je_doc.cancel()
+		elif je_docstatus == 0:
+			frappe.delete_doc("Journal Entry", je_name, ignore_permissions=True)
+
+	# 3. Cancel or delete Fleet Trip Expense
+	doc.reload()
+	if cint(doc.docstatus) == 1:
+		doc.flags.ignore_permissions = True
+		doc.cancel()
+	elif cint(doc.docstatus) == 0:
+		doc.flags.ignore_permissions = True
+		doc.delete()
+
+
+def cancel_expense_claim_safely(claim_name: str, reason: str = "Revised route totals after submit"):
+	"""
+	Appends cancellation reason to original remark and cancels or deletes Expense Claim.
+	"""
+	if not frappe.db.exists("Expense Claim", claim_name):
+		return
+
+	claim_doc = frappe.get_doc("Expense Claim", claim_name)
+
+	# Append cancellation note to existing remark
+	orig_remark = (claim_doc.remark or "").strip()
+	cancel_note = f"[Cancelled: {reason}]"
+	updated_remark = f"{orig_remark}\n{cancel_note}" if orig_remark else cancel_note
+	claim_doc.db_set("remark", updated_remark, update_modified=False)
+
+	# Also update description on child rows
+	for row in claim_doc.get("expenses") or []:
+		row_desc = (row.description or "").strip()
+		updated_row_desc = f"{row_desc}\n{cancel_note}" if row_desc else cancel_note
+		frappe.db.set_value("Expense Claim Detail", row.name, "description", updated_row_desc, update_modified=False)
+
+	claim_doc.reload()
+	if cint(claim_doc.docstatus) == 1:
+		claim_doc.flags.ignore_permissions = True
+		claim_doc.cancel()
+	elif cint(claim_doc.docstatus) == 0:
+		claim_doc.flags.ignore_permissions = True
+		claim_doc.delete()

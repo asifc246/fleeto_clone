@@ -38,6 +38,7 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
             .bc-btn:hover { background: #f8fafc; }
             .bc-btn-primary { background: #1f6fd1; color: #fff; border: 0; font-weight: 600; }
             .bc-btn-primary:hover { background: #195bb0; }
+            .bc-btn-outline { border: 1px solid #1f6fd1; color: #1f6fd1; font-weight: 600; }
             .bc-btn-sm { min-height: 24px; padding: 0 8px; font-size: 11px; text-decoration: none !important; color: inherit; }
 
             .bc-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 12px; }
@@ -52,13 +53,25 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
             .bc-filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; align-items: flex-end; }
             .bc-filter-grid label { font-size: 11px; color: #5b6770; margin: 0 0 2px; display: block; }
             .bc-filter-grid .form-control { height: 30px !important; font-size: 12px; border-radius: 6px; border: 1px solid #c3cad1; padding: 3px 8px; }
-            .bc-filter-field .frappe-control { margin-bottom: 0 !important; }
-            .bc-filter-field .link-btn { top: 0 !important; }
+            /* Frappe Link controls add their own spacing (form-group margin, empty label row, help box);
+               strip it so they sit exactly like the plain date / select / search inputs */
+            .bc-filter-field .frappe-control,
+            .bc-filter-field .form-group { margin: 0 !important; padding: 0 !important; }
+            .bc-filter-field .clearfix,
+            .bc-filter-field .help-box,
+            .bc-filter-field .control-label,
+            .bc-filter-field .control-value { display: none !important; }
+            .bc-filter-field .control-input-wrapper,
+            .bc-filter-field .control-input,
+            .bc-filter-field .awesomplete { display: block !important; margin: 0 !important; padding: 0 !important; width: 100%; }
+            .bc-filter-field input.form-control { height: 30px !important; margin: 0 !important; }
+            .bc-filter-field .link-btn { top: 0 !important; height: 30px; display: flex; align-items: center; }
             .bc-filter-bottom { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; gap: 8px; flex-wrap: wrap; }
             .bc-tabs { display: flex; gap: 4px; overflow-x: auto; max-width: 100%; padding-bottom: 2px; }
 
             .bc-table { background: #fff; border: 1px solid #d9dee3; border-radius: 10px; overflow: hidden; }
-            .bc-grid-header, .bc-grid-row { display: grid; grid-template-columns: 82px 108px 72px minmax(100px, 1.2fr) minmax(90px, 1fr) 96px minmax(80px, .8fr) minmax(90px, .9fr) minmax(80px, .9fr) 50px 56px 44px minmax(80px, .7fr) 64px; gap: 6px; align-items: center; padding: 8px 12px; }
+            /* Last column (Actions) widened to 96px to fit Open / W / Legs */
+            .bc-grid-header, .bc-grid-row { display: grid; grid-template-columns: 82px 108px 72px minmax(100px, 1.2fr) minmax(90px, 1fr) 96px minmax(80px, .8fr) minmax(90px, .9fr) minmax(80px, .9fr) 50px 56px 44px minmax(80px, .7fr) 96px; gap: 6px; align-items: center; padding: 8px 12px; }
             .bc-grid-header { background: #eef1f4; font-size: 10px; font-weight: 600; color: #3d4b59; text-transform: uppercase; }
             .bc-grid-row { border-bottom: 1px solid #edf0f3; font-size: 12px; }
             .bc-grid-row > div { min-width: 0; overflow-wrap: anywhere; }
@@ -112,6 +125,28 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
                 .bc-head-actions .bc-btn { flex: 1; }
                 .bc-tabs { width: 100%; }
             }
+
+            /* Leg prediction dialog (rendered in a modal, outside .bc-wrapper) */
+            .bc-cont { border: 1px solid #d9dee3; border-radius: 8px; margin-bottom: 12px; overflow: hidden; background: #fff; }
+            .bc-cont-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 12px; background: #dce8f7; flex-wrap: wrap; }
+            .bc-cont-title { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+            .bc-cont-title b { font-size: 13px; color: #1f3a5f; }
+            .bc-sr { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; padding: 0 6px; border-radius: 6px; background: #1f3a5f; color: #fff; font-size: 12px; font-weight: 700; }
+            .bc-sr-of { font-size: 11px; color: #5b6770; }
+            .bc-cont-bar { width: 120px; height: 5px; background: #c3d3e8; border-radius: 3px; overflow: hidden; }
+            .bc-cont-bar > div { height: 5px; background: #16a34a; }
+            .bc-cont-scroll { overflow-x: auto; }
+            .bc-cont table { margin: 0; width: 100%; font-size: 12px; }
+            .bc-cont th { font-size: 10px; text-transform: uppercase; color: #3d4b59; white-space: nowrap; background: #eef1f4; }
+            .bc-cont td { vertical-align: middle !important; }
+            .bc-tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 10px; font-weight: 600; }
+            .bc-tag-done { background: #e4f5e9; color: #14653a; }
+            .bc-tag-pend { background: #fde7ef; color: #8f1d49; }
+            .bc-tag-draft { background: #fff3d6; color: #7a4b00; }
+            .bc-tag-direct { background: #e0ecfb; color: #1f6fd1; }
+            .bc-tag-in { background: #e0ecfb; color: #1f6fd1; }
+            .bc-tag-out { background: #fff3d6; color: #8a5200; }
+            .bc-cont-note { padding: 10px 12px; color: #8a95a0; font-size: 12px; }
         </style>
     `);
 
@@ -147,7 +182,8 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
                         <span id="live-sub-text" class="bc-live-sub" style="color:#5b6770">Auto-sync</span>
                     </div>
                     <button class="bc-btn" id="btn-toggle-live">Pause Live</button>
-                    <button class="bc-btn bc-btn-primary" id="btn-export">Export CSV</button>
+                    <button class="bc-btn bc-btn-outline" id="btn-export-pred" title="Summary + leg prediction (same as the Legs dialog)">Export with Prediction</button>
+                    <button class="bc-btn bc-btn-primary" id="btn-export-xlsx" title="Summary sheet only">Export Excel</button>
                 </div>
             </div>
 
@@ -250,11 +286,17 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
             updateLiveStatusUI();
         });
 
-        $('#btn-export').on('click', exportToCSV);
+        $('#btn-export-xlsx').on('click', function() { exportToExcel(false); });
+        $('#btn-export-pred').on('click', function() { exportToExcel(true); });
 
         $body.on('click', '.tab-btn', function() {
             currentFilter = $(this).data('tab');
             if (cachedData) renderView(cachedData);
+        });
+
+        // Leg prediction dialog
+        $body.on('click', '.btn-legs', function() {
+            showLegDetails($(this).data('booking'));
         });
 
         isInitialized = true;
@@ -310,11 +352,11 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
 
         $('#bc-kpis-container').html(
             kpiCard('Total Orders', k.total || 0, '', `<span class="bc-kpi-sub">${k.done_count || 0} completed</span>`) +
-            kpiCard('Estimated', k.est || 0, '', `<span class="bc-kpi-sub">trips + movements</span>`) +
+            kpiCard('Estimated', k.est || 0, '', `<span class="bc-kpi-sub">legs × containers + movements</span>`) +
             kpiCard('Completed', k.cmpl || 0, '#14653a') +
             kpiCard('Balance', k.bal || 0, '#8f1d49') +
             kpiCard('Overall Progress', `${k.pct || 0}%`, '', progressBar(k.pct)) +
-            kpiCard(`Trips · ${k.trip_orders || 0} orders`, `${k.trip_cmpl || 0}/${k.trip_est || 0}`, '', progressBar(k.trip_pct, '#d98e04')) +
+            kpiCard(`Legs · ${k.trip_orders || 0} orders`, `${k.trip_cmpl || 0}/${k.trip_est || 0}`, '', progressBar(k.trip_pct, '#d98e04')) +
             kpiCard(`Material · ${k.mat_orders || 0} orders`, `${k.mat_cmpl || 0}/${k.mat_est || 0}`, '',
                 `<span class="bc-kpi-sub">IN ${k.mat_in_cmpl || 0}/${k.mat_in_est || 0} · OUT ${k.mat_out_cmpl || 0}/${k.mat_out_est || 0}</span>` +
                 progressBar(k.mat_pct, '#16a34a'))
@@ -363,7 +405,7 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
                 </div>
                 <div data-l="Est" class="bc-mono bc-num">
                     ${r.est || 0}
-                    <div class="bc-sub">${isMat ? `${r.in_est} IN · ${r.out_est} OUT` : esc(r.unit)}</div>
+                    <div class="bc-sub">${isMat ? `${r.in_est} IN · ${r.out_est} OUT` : `${r.legs || 1} legs × ${r.units || 1} ${esc(r.units_label)}`}</div>
                 </div>
                 <div data-l="Cmpl" class="bc-mono bc-num" style="color:#14653a; font-weight:600;">
                     ${r.cmpl || 0}
@@ -379,38 +421,218 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
                 <div class="full bc-actions">
                     <a href="/app/sales-order/${encodeURIComponent(r.name)}" target="_blank" class="bc-btn bc-btn-sm">Open</a>
                     <a href="/app/project-waybill?booking_number=${encodeURIComponent(r.name)}" target="_blank" class="bc-btn bc-btn-sm" title="Waybills">W</a>
+                    <button class="bc-btn bc-btn-sm btn-legs" data-booking="${esc(r.name)}" title="Leg prediction">Legs</button>
                 </div>
             </div>`;
         }).join(''));
     }
 
-    function exportToCSV() {
+    // ------------------------------------------------------------------
+    // Leg prediction dialog
+    // ------------------------------------------------------------------
+    function showLegDetails(booking) {
+        frappe.call({
+            method: 'fleeto.fleeto.page.booking_controller.booking_controller.get_leg_details',
+            args: { booking: booking },
+            freeze: true,
+            callback: function(r) {
+                if (!r.message) return;
+                let d = r.message;
+                let dlg = new frappe.ui.Dialog({
+                    title: __('Leg Prediction') + ' · ' + esc(d.order),
+                    size: 'extra-large',
+                    fields: [{ fieldtype: 'HTML', fieldname: 'body' }]
+                });
+                dlg.fields_dict.body.$wrapper.html(d.mode === 'material' ? legsMaterialHtml(d) : legsTripsHtml(d));
+                dlg.show();
+            }
+        });
+    }
+
+    function legHeader(d, extra) {
+        return `<div style="margin-bottom:10px; color:#5b6770; font-size:12px;">
+            <b>${esc(d.customer)}</b> · ${esc(d.operation || '-')} · ${esc(d.booking)} ${extra || ''}
+        </div>`;
+    }
+
+    function legStat(label, val, color) {
+        return `<div style="flex:1; min-width:110px; border:1px solid #d9dee3; border-radius:8px; padding:8px 10px; background:#fff;">
+            <div style="font-size:11px; color:#5b6770;">${esc(label)}</div>
+            <div style="font-size:20px; font-weight:700; ${color ? 'color:' + color : ''}">${val}</div>
+        </div>`;
+    }
+
+    function legsTripsHtml(d) {
+        const wbLink = w => `<a href="/app/project-waybill/${encodeURIComponent(w.name)}" target="_blank">${esc(w.name)}</a>`;
+        const dash = '<span class="text-muted">-</span>';
+        const total = d.total_containers || (d.containers || []).length;
+
+        let blocks = (d.containers || []).map(c => {
+            let pct = d.legs ? Math.round((c.cmpl / d.legs) * 100) : 0;
+            let rows = c.legs.map(l => {
+                let w = l.waybill;
+                return `
+                <tr>
+                    <td>${l.leg}</td>
+                    <td>${esc(l.activity || '-')}</td>
+                    <td>${esc(l.loading || '-')}</td>
+                    <td>${esc(l.off_loading || '-')}</td>
+                    <td>${l.done ? '<span class="bc-tag bc-tag-done">Done</span>' : '<span class="bc-tag bc-tag-pend">Pending</span>'}</td>
+                    <td>${w ? esc(w.vehicle || '-') : dash}</td>
+                    <td>${w ? esc(w.driver || '-') : dash}</td>
+                    <td>${w ? wbLink(w) : dash}</td>
+                    <td>${w ? esc(w.status) : dash}</td>
+                </tr>`;
+            }).join('');
+
+            return `
+            <div class="bc-cont">
+                <div class="bc-cont-head">
+                    <div class="bc-cont-title">
+                        <span class="bc-sr" title="Container serial number">${c.sr}</span>
+                        <b>${esc(c.no)}${c.placeholder ? ' <span class="text-muted" style="font-weight:400">(no container no. yet)</span>' : ''}</b>
+                        <span class="bc-sr-of">Container ${c.sr} of ${total}</span>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        <span>${c.cmpl} / ${d.legs} legs</span>
+                        <div class="bc-cont-bar"><div style="width:${pct}%"></div></div>
+                    </div>
+                </div>
+                <div class="bc-cont-scroll">
+                    <table class="table table-bordered table-sm">
+                        <thead><tr>
+                            <th>Leg</th><th>Activity</th><th>Loading</th><th>Off-Loading</th><th>Status</th>
+                            <th>Vehicle</th><th>Driver</th><th>Waybill ID</th><th>Waybill Status</th>
+                        </tr></thead>
+                        <tbody>${rows}</tbody>
+                    </table>
+                </div>
+            </div>`;
+        }).join('') || `<div class="bc-empty">No containers found for this booking.</div>`;
+
+        let warn = (d.unmatched_waybills || []).length
+            ? `<div class="alert alert-warning" style="font-size:12px;">
+                   ${d.unmatched_waybills.length} waybill(s) could not be matched to a free container/leg slot:
+                   ${d.unmatched_waybills.map(n => esc(n)).join(', ')}
+               </div>` : '';
+
+        return legHeader(d, `· Legs from <b>${esc(d.source)}</b>`) + `
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+                ${legStat('Legs per ' + (d.unit_label === 'Trucks' ? 'Truck' : 'Container'), d.legs)}
+                ${legStat(d.unit_label, d.units)}
+                ${legStat('Estimated (legs × ' + d.unit_label.toLowerCase() + ')', d.est)}
+                ${legStat('Completed', d.cmpl, '#14653a')}
+                ${legStat('Balance', d.bal, '#8f1d49')}
+            </div>
+            ${warn}
+            ${blocks}`;
+    }
+
+    function legsMaterialHtml(d) {
+        const wbLink = w => `<a href="/app/project-waybill/${encodeURIComponent(w.name)}" target="_blank">${esc(w.name)}</a>`;
+        const dash = '<span class="text-muted">-</span>';
+        let t = d.totals;
+        let total = (d.lines || []).length;
+
+        let blocks = (d.lines || []).map(ln => {
+            let planned = ln.in_est + ln.out_est;
+            let done = ln.in_cmpl + ln.out_cmpl;
+            let pct = planned ? Math.round((done / planned) * 100) : 0;
+
+            let body;
+            if (!ln.moves.length) {
+                body = `<div class="bc-cont-note">No IN / OUT planned for this material line.</div>`;
+            } else {
+                let rows = ln.moves.map(mv => {
+                    let w = mv.waybill;
+                    const directTag = mv.direct ? ' <span class="bc-tag bc-tag-direct">Direct</span>' : '';
+                    let status;
+                    if (!w) {
+                        status = '<span class="bc-tag bc-tag-pend">Pending</span>';
+                    } else if (mv.draft) {
+                        status = '<span class="bc-tag bc-tag-draft">Draft</span>' + directTag;
+                    } else {
+                        status = '<span class="bc-tag bc-tag-done">Done</span>' + directTag;
+                    }
+                    return `
+                    <tr>
+                        <td><span class="bc-tag ${mv.type === 'IN' ? 'bc-tag-in' : 'bc-tag-out'}">${mv.type}</span></td>
+                        <td>${status}</td>
+                        <td>${esc(mv.loading || '-')}</td>
+                        <td>${esc(mv.off_loading || '-')}</td>
+                        <td>${w ? esc(w.vehicle || '-') : dash}</td>
+                        <td>${w ? esc(w.driver || '-') : dash}</td>
+                        <td>${w ? wbLink(w) : dash}</td>
+                        <td>${w ? esc(w.status) : dash}</td>
+                    </tr>`;
+                }).join('');
+                body = `
+                <div class="bc-cont-scroll">
+                    <table class="table table-bordered table-sm">
+                        <thead><tr>
+                            <th>Move</th><th>Status</th><th>Loading</th><th>Off-Loading</th>
+                            <th>Vehicle</th><th>Driver</th><th>Waybill ID</th><th>Waybill Status</th>
+                        </tr></thead>
+                        <tbody>${rows}</tbody>
+                    </table>
+                </div>`;
+            }
+
+            return `
+            <div class="bc-cont">
+                <div class="bc-cont-head">
+                    <div class="bc-cont-title">
+                        <span class="bc-sr" title="Material line serial number">${ln.sr}</span>
+                        <b>${esc(ln.line)}</b>
+                        <span class="bc-sr-of">Material ${ln.sr} of ${total} · ${ln.qty} T · ${ln.pallets} pallets</span>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        <span>IN ${ln.in_cmpl}/${ln.in_est} · OUT ${ln.out_cmpl}/${ln.out_est}</span>
+                        <div class="bc-cont-bar"><div style="width:${pct}%"></div></div>
+                    </div>
+                </div>
+                ${body}
+            </div>`;
+        }).join('') || `<div class="bc-empty">No material lines found for this booking.</div>`;
+
+        let warn = (d.unmatched_waybills || []).length
+            ? `<div class="alert alert-warning" style="font-size:12px;">
+                   ${d.unmatched_waybills.length} waybill(s) could not be matched to a free IN/OUT slot:
+                   ${d.unmatched_waybills.map(n => esc(n)).join(', ')}
+               </div>` : '';
+
+        return legHeader(d, '· Material mode (IN / OUT) · Draft waybills are shown but not counted as completed') + `
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+                ${legStat('Estimated (IN + OUT)', d.est)}
+                ${legStat('IN (cmpl / est)', `${t.in_cmpl} / ${t.in_est}`, '#1f6fd1')}
+                ${legStat('OUT (cmpl / est)', `${t.out_cmpl} / ${t.out_est}`, '#d98e04')}
+                ${legStat('Completed', d.cmpl, '#14653a')}
+                ${legStat('Balance', d.bal, '#8f1d49')}
+            </div>
+            ${warn}
+            ${blocks}`;
+    }
+
+    function exportToExcel(withPrediction) {
         if (!cachedData || !cachedData.rows || !cachedData.rows.length) {
             frappe.msgprint(__('No data available to export.'));
             return;
         }
-
-        let rowsToExport = cachedData.rows.filter(r => currentFilter === 'all' || r.kind === currentFilter);
-        let fields = ["order", "name", "rcv", "project_name", "project_code", "cust", "cust_id", "act", "pol", "pod",
-            "leg_count", "cargo", "status_label", "mode", "unit", "est", "cmpl", "bal", "pct",
-            "in_est", "in_cmpl", "out_est", "out_cmpl", "mat_qty", "pal_est", "trip_est", "trip_cmpl", "waybills"];
-        let headers = ["Order/CRO", "Sales Order", "Date", "Project Name", "Project Code", "Customer", "Customer ID",
-            "Operation Type", "Loading (POL)", "Off-Loading (POD)", "Legs", "Cargo", "Status", "Mode", "Unit",
-            "Est", "Cmpl", "Bal", "Progress %", "IN Est", "IN Cmpl", "OUT Est", "OUT Cmpl", "Material Qty (T)",
-            "Pallets Est", "Trips Est", "Trips Cmpl", "Waybills"];
-
-        let csv = [headers.join(",")];
-        rowsToExport.forEach(r => {
-            csv.push(fields.map(f => `"${(r[f] !== undefined && r[f] !== null ? r[f] : '').toString().replace(/"/g, '""')}"`).join(","));
-        });
-
-        let blob = new Blob(["\uFEFF" + csv.join("\n")], { type: "text/csv;charset=utf-8;" });
-        let link = document.createElement("a");
-        link.href = URL.createObjectURL(blob);
-        link.setAttribute("download", `Booking_Controller_${frappe.datetime.now_date()}.csv`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        // server builds the styled workbook using the same filters + status tab
+        let args = {
+            from_date: $('#f-start').val(),
+            to_date: $('#f-end').val(),
+            customer: custControl ? custControl.get_value() : '',
+            project: projControl ? projControl.get_value() : '',
+            operation_type: $('#f-op-type').val(),
+            search_term: $('#f-search').val(),
+            kind: currentFilter,
+            include_prediction: withPrediction ? 1 : 0
+        };
+        let url = frappe.urllib.get_full_url(
+            '/api/method/fleeto.fleeto.page.booking_controller.booking_controller.export_booking_excel?' + $.param(args)
+        );
+        window.open(url);
     }
 
     initLayout();

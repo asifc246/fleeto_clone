@@ -141,6 +141,13 @@ frappe.ui.form.on("Project Waybill", {
 		}
 
 		show_missing_pod_issue(frm);
+		// setPostSubmitFieldPermission(frm, "transporter", "System Manager");
+
+		frappe.db.get_single_value("Fleeto Settings", "advanced_updation_user_role")
+		.then(role => {
+			const allowed_role = role || "System Manager"; // Fallback to System Manager if empty
+			setPostSubmitFieldPermission(frm, "transporter", allowed_role);
+		});
 	},
 
 	validate(frm) {
@@ -235,33 +242,6 @@ frappe.ui.form.on("Project Waybill", {
 		clear_branch_deliveries_if_disabled(frm);
 	},
 
-	// driver(frm) {
-	// 	if (frm._fleeto_syncing_fleet) return;
-	// 	if (cint(frm.doc.outsource_transport)) {
-	// 		set_fleet_queries(frm);
-	// 		return;
-	// 	}
-	// 	set_vehicle_from_driver(frm);
-	// },
-
-	// vehicle(frm) {
-	// 	if (frm._fleeto_syncing_fleet) return;
-	// 	if (!cint(frm.doc.outsource_transport)) {
-	// 		set_driver_from_vehicle(frm);
-	// 	} else {
-	// 		set_fleet_queries(frm);
-	// 	}
-
-	// 	if (frm.doc.vehicle && !frm.doc.transporter) {
-	// 		frappe.db.get_value('Vehicle', frm.doc.vehicle, 'custom_transporter')
-	// 			.then(r => {
-	// 				if (r && r.message && r.message.custom_transporter && frm.doc.transporter !== r.message.custom_transporter) {
-	// 					silent_set_value(frm, 'transporter', r.message.custom_transporter);
-	// 				}
-	// 			});
-	// 	}
-	// },
-
 	driver(frm) {
 		if (frm._fleeto_syncing_fleet) return;
 
@@ -288,6 +268,8 @@ frappe.ui.form.on("Project Waybill", {
 		set_vehicle_from_driver(frm);
 	},
 
+	// UPDATED: transporter now fetched from the Vehicle master for BOTH
+	// outsourced and internal vehicles (e.g. a vehicle just created from the waybill).
 	vehicle(frm) {
 		if (frm._fleeto_syncing_fleet) return;
 
@@ -307,36 +289,12 @@ frappe.ui.form.on("Project Waybill", {
 			set_driver_from_vehicle(frm);
 		} else {
 			set_fleet_queries(frm);
-			if (frm.doc.vehicle) {
-				sync_outsource_fleet_reference(frm, "vehicle");
-			}
+			sync_outsource_fleet_reference(frm, "vehicle");
 		}
 
-		// Transporter fallback from Vehicle master if still empty
-		if (frm.doc.vehicle && !frm.doc.transporter && frm.doc.outsource_transport == 0) {
-			frappe.db.get_value("Vehicle", frm.doc.vehicle, "custom_transporter").then((r) => {
-				if (
-					r &&
-					r.message &&
-					r.message.custom_transporter &&
-					frm.doc.transporter !== r.message.custom_transporter
-				) {
-					silent_set_value(frm, "transporter", r.message.custom_transporter);
-				}
-			});
-		}
+		// Works for both outsourced and internal vehicles
+		fetch_transporter_from_vehicle(frm);
 	},
-
-	// outsource_transport(frm) {
-	// 	frm._fleeto_syncing_fleet = true;
-	// 	frm.set_value("vehicle", "");
-	// 	if (cint(frm.doc.outsource_transport)) {
-	// 		frm.set_value("truck_driver_assign", "");
-	// 	}
-	// 	frm._fleeto_syncing_fleet = false;
-	// 	set_fleet_queries(frm);
-	//     set_previous_outsource_fleet(frm);
-	// },
 
 	outsource_transport(frm) {
 		frm._fleeto_syncing_fleet = true;
@@ -465,53 +423,6 @@ frappe.ui.form.on("Project Waybill", {
 });
 
 frappe.ui.form.on("Route Details", {
-	// route_master(frm, cdt, cdn) {
-	// 	let row = locals[cdt][cdn];
-
-	// 	if (!frm.doc.project) {
-	// 		frappe.msgprint(__("Select a Project before choosing a route."));
-	// 		frappe.model.set_value(cdt, cdn, "route_master", "");
-	// 		return;
-	// 	}
-
-	// 	if (row.route_master) {
-	// 		frappe.call({
-	// 			method: "fleeto.api.project_route.get_project_route_rates",
-	// 			args: {
-	// 				project: frm.doc.project,
-	// 				transport_route: row.route_master,
-	// 			},
-	// 			callback(r) {
-	// 				const rates = r.message || {};
-	// 				if (!rates.transport_route) {
-	// 					frappe.msgprint(
-	// 						__("Selected route does not belong to the current Project.")
-	// 					);
-	// 					frappe.model.set_value(cdt, cdn, "route_master", "");
-	// 					return;
-	// 				}
-
-	// 				frm._fleeto_custom_calculation = cint(rates.custom_calculation);
-	// 				apply_project_route_rates_to_row(row, rates);
-	// 				frm.refresh_field("route_details");
-
-	// 				if (project_uses_custom_calculation(frm)) {
-	// 					if (frm.doc.docstatus === 0) {
-	// 						calculate_trip_totals_silent(frm, true);
-	// 					}
-	// 				} else {
-	// 					calculate_row_fuel(frm, cdt, cdn);
-	// 				}
-	// 			},
-	// 		});
-	// 	} else {
-	// 		clear_project_route_rates_on_row(cdt, cdn);
-	// 		if (frm.doc.docstatus === 0) {
-	// 			calculate_trip_totals_silent(frm, true);
-	// 		}
-	// 	}
-	// },
-
 	route_master(frm, cdt, cdn) {
 		const row = locals[cdt][cdn];
 
@@ -530,35 +441,6 @@ frappe.ui.form.on("Route Details", {
 			}
 			return;
 		}
-
-		// 3. Project takes priority (handles both "project only" and "both project and customer")
-		// if (frm.doc.project) {
-		//     frappe.call({
-		//         method: "fleeto.api.project_route.get_project_route_rates",
-		//         args: {
-		//             project: frm.doc.project,
-		//             transport_route: row.route_master,
-		//         },
-		//         callback(r) {
-		//             handle_route_rate_response(frm, cdt, cdn, row, r.message || {}, __("current Project"));
-		//         },
-		//     });
-		//     return;
-		// }
-
-		// // 4. Customer-only scenario (runs ONLY when project is blank/empty)
-		// if (frm.doc.customer) {
-		//     frappe.call({
-		//         method: "fleeto.api.project_route.get_customer_route_rates",
-		//         args: {
-		//             customer: frm.doc.customer,
-		//             transport_route: row.route_master,
-		//         },
-		//         callback(r) {
-		//             handle_route_rate_response(frm, cdt, cdn, row, r.message || {}, __("current Customer"));
-		//         },
-		//     });
-		// }
 
 		const flags = check_master_flags(frm);
 
@@ -640,14 +522,8 @@ frappe.ui.form.on("Route Details", {
 	activity(frm, cdt, cdn) {
 		update_activity_options(frm);
 
-		let row = locals[cdt][cdn]; // Declare row here
+		let row = locals[cdt][cdn];
 		if (!row) return;
-
-		// const grid_row = frm.fields_dict.route_details?.grid?.get_row(cdn);
-		// if (grid_row) {
-		// 	const desc = DAMAGE_ACTIVITY_DESCRIPTIONS[row.activity] || "";
-		// 	$(grid_row.row).find('[data-fieldname="activity"]').attr("title", desc);
-		// }
 
 		update_row_tooltip(frm, cdn, row.activity);
 	},
@@ -656,7 +532,6 @@ frappe.ui.form.on("Route Details", {
 		update_activity_options(frm);
 	},
 	route_details_add: function (frm) {
-		// Recalculate options if rows are deleted
 		update_activity_options(frm);
 	},
 	route_type: function (frm, cdt, cdn) {
@@ -704,6 +579,12 @@ frappe.ui.form.on("Route Details", {
 				frappe.model.set_value(cdt, cdn, "route_type", "OneWay");
 			}
 		);
+	},
+	total_trip_amount: function (frm) {
+		console.log("hi");
+	},
+	total_diesel_cost: function (frm) {
+		console.log("new");
 	},
 });
 
@@ -1868,7 +1749,6 @@ function sync_project_from_assignment(frm, after_sync) {
 
 			frappe
 				.run_serially([
-					// () => frm.set_value("project", details.project || ""),
 					() =>
 						details.company && details.company !== frm.doc.company
 							? frm.set_value("company", details.company)
@@ -1940,55 +1820,9 @@ function clear_invalid_project_routes(frm) {
 function set_fleet_queries(frm) {
 	if (frm.doc.docstatus === 1) return;
 
-	// Helper: Checks master flags prioritizing Project over Customer
-	const check_master_flags = () => {
-		let allow_all_routes = false;
-		let allow_all_driver_vehicle = false;
-
-		if (frm.doc.project) {
-			frappe.call({
-				method: "frappe.client.get_value",
-				args: {
-					doctype: "Project",
-					filters: { name: frm.doc.project },
-					fieldname: ["custom_allow_all_routes", "custom_allow_all_driver_and_vehicle"],
-				},
-				async: false,
-				callback: function (r) {
-					if (r.message) {
-						allow_all_routes = Boolean(r.message.custom_allow_all_routes);
-						allow_all_driver_vehicle = Boolean(
-							r.message.custom_allow_all_driver_and_vehicle
-						);
-					}
-				},
-			});
-		} else if (frm.doc.customer) {
-			frappe.call({
-				method: "frappe.client.get_value",
-				args: {
-					doctype: "Customer",
-					filters: { name: frm.doc.customer },
-					fieldname: ["custom_allow_all_routes", "custom_allow_all_driver_and_vehicle"],
-				},
-				async: false,
-				callback: function (r) {
-					if (r.message) {
-						allow_all_routes = Boolean(r.message.custom_allow_all_routes);
-						allow_all_driver_vehicle = Boolean(
-							r.message.custom_allow_all_driver_and_vehicle
-						);
-					}
-				},
-			});
-		}
-
-		return { allow_all_routes, allow_all_driver_vehicle };
-	};
-
 	// 1. Route Master Query
 	frm.set_query("route_master", "route_details", () => {
-		const { allow_all_routes } = check_master_flags();
+		const { allow_all_routes } = check_master_flags(frm);
 
 		if (allow_all_routes) {
 			return {};
@@ -2022,13 +1856,12 @@ function set_fleet_queries(frm) {
 			};
 		}
 
-		const { allow_all_driver_vehicle } = check_master_flags();
+		const { allow_all_driver_vehicle } = check_master_flags(frm);
 
 		// If allow-all is enabled, filter strictly by status availability
 		if (allow_all_driver_vehicle) {
 			return {
 				filters: {
-					// custom_fleet_status: ["in", ["Available", ""]],
 					custom_allocation_status: ["in", ["Available", ""]],
 				},
 			};
@@ -2055,13 +1888,12 @@ function set_fleet_queries(frm) {
 			};
 		}
 
-		const { allow_all_driver_vehicle } = check_master_flags();
+		const { allow_all_driver_vehicle } = check_master_flags(frm);
 
 		// If allow-all is enabled, filter strictly by status availability
 		if (allow_all_driver_vehicle) {
 			return {
 				filters: {
-					// custom_fleet_availability: ["in", ["Available", ""]],
 					custom_allocation_status: ["in", ["Available", ""]],
 				},
 			};
@@ -2834,7 +2666,7 @@ function get_form_grid_records(frm, table_fieldname, default_records = null) {
 	return JSON.parse(JSON.stringify(base_records));
 }
 
-// ===== added: row limit helpers (Fleeto Settings) =====
+// ===== row limit helpers (Fleeto Settings) =====
 async function get_waybill_row_limits() {
 	try {
 		const r = await frappe.call({
@@ -2880,7 +2712,7 @@ function get_row_limit_error(limits, route_count, container_types) {
 	}
 	return null;
 }
-// ===== end added =====
+// ===== end row limit helpers =====
 
 let CURRENT_SELECTION_DIALOG = null;
 
@@ -3190,15 +3022,17 @@ function show_multi_selection_dialog(
 				</div>
             `;
 		} else {
-			// Container Mode Secondary Rows
+			// Container Mode Secondary Rows (container number AND seal are editable)
 			secondary_rows_html = containers
 				.map((c, index) => {
 					let container_no = frappe.utils.escape_html(
 						c.container_number || c.container_no || ""
 					);
 					let container_type = frappe.utils.escape_html(c.container_type || "-");
+					let container_seal = frappe.utils.escape_html(c.container_seal || "");
 					let row_id = c.name || String(index);
-					let search_text = `${container_no} ${container_type}`.toLowerCase();
+					let search_text =
+						`${container_no} ${container_type} ${container_seal}`.toLowerCase();
 
 					return `
 						<tr class="modal-container-row secondary-table-row" data-id="${row_id}" data-search="${search_text}">
@@ -3217,7 +3051,11 @@ function show_multi_selection_dialog(
                         <td style="text-align: right; vertical-align: middle;">${cint(
 							c.container_weight || 0
 						)} KG</td>
-							<td style="vertical-align: middle;">${frappe.utils.escape_html(c.container_seal || "-")}</td>
+						<td style="vertical-align: middle;">
+								<input type="text" class="form-control form-control-xs container-seal-input" data-id="${row_id}" value="${container_seal}" placeholder="${__(
+						"Enter Seal No"
+					)}" style="height: 28px; font-size: 12px;">
+						</td>
                     </tr>
                 `;
 				})
@@ -3230,7 +3068,7 @@ function show_multi_selection_dialog(
 					<th style="width: 220px;">${__("Container Number")}</th>
 					<th>${__("Type")}</th>
 					<th style="width: 100px; text-align: right;">${__("Weight")}</th>
-					<th>${__("Seal")}</th>
+					<th style="width: 160px;">${__("Seal")}</th>
                 </tr>
             `;
 
@@ -3248,7 +3086,7 @@ function show_multi_selection_dialog(
 						</button>
 					</div>
 				</div>
-			`;
+            `;
 		}
 
 		const combined_html = `
@@ -3358,7 +3196,7 @@ function show_multi_selection_dialog(
 					return;
 				}
 
-				// ===== added: row limit validation (Fleeto Settings) =====
+				// ===== row limit validation (Fleeto Settings) =====
 				const selected_container_types = is_material_mode
 					? []
 					: containers
@@ -3380,7 +3218,7 @@ function show_multi_selection_dialog(
 					});
 					return;
 				}
-				// ===== end added =====
+				// ===== end row limit validation =====
 
 				let selected_activity = "";
 				if (is_material_mode) {
@@ -3499,7 +3337,7 @@ function show_multi_selection_dialog(
 					}
 				});
 
-				// Collect selected containers
+				// Collect selected containers (number + seal)
 				let kept_containers = [];
 				if (!is_material_mode) {
 					let container_validation_err = null;
@@ -3519,9 +3357,14 @@ function show_multi_selection_dialog(
 									);
 									return false;
 								}
+								let seal_val = (
+									$(this).find(".container-seal-input").val() || ""
+								).trim();
+
 								let copy_c = Object.assign({}, matched_c);
 								copy_c.container_number = input_val;
 								copy_c.container_no = input_val;
+								copy_c.container_seal = seal_val;
 								kept_containers.push(copy_c);
 							}
 						}
@@ -3963,7 +3806,7 @@ function apply_records_to_form(
 		frm.set_value("legs", kept_routes.length);
 	}
 
-	// 3. Set Containers
+	// 3. Set Containers (container_seal comes from the dialog's editable Seal input)
 	if (kept_containers && kept_containers.length > 0) {
 		frm.clear_table("containers");
 		kept_containers.forEach((c) => {
@@ -4162,7 +4005,7 @@ async function handle_route_and_container_filtering(
 		}
 	}
 
-	frm._row_limits = await get_waybill_row_limits(); // added
+	frm._row_limits = await get_waybill_row_limits();
 	frm._filter_dialog_active = true;
 
 	return show_multi_selection_dialog(
@@ -4210,6 +4053,8 @@ function update_container_qty(frm) {
 	silent_set_value(frm, "container_qty", count);
 }
 
+// FIXED: removed the nested duplicate function definitions that were pasted
+// inside the mandatory_fields loop.
 function apply_project_field_visibility(frm) {
 	reset_all_fields_visibility(frm);
 
@@ -4232,32 +4077,6 @@ function apply_project_field_visibility(frm) {
 		mandatory_fields.forEach((fieldname) => {
 			if (frm.fields_dict[fieldname]) {
 				frm.set_df_property(fieldname, "reqd", 1);
-			}
-			function apply_project_field_visibility(frm) {
-				reset_all_fields_visibility(frm);
-
-				if (!frm.doc.project) return;
-
-				frappe.db.get_doc("Project", frm.doc.project).then((project_doc) => {
-					const rows = project_doc.custom_hidden_waybill_fields || [];
-					if (rows.length === 0) return;
-
-					rows.forEach((row) => {
-						const target_field = row.field;
-						if (frm.fields_dict[target_field]) {
-							frm.set_df_property(target_field, "hidden", 1);
-						}
-					});
-				});
-			}
-
-			function reset_all_fields_visibility(frm) {
-				const meta = frappe.get_meta("Project Waybill");
-				meta.fields.forEach((df) => {
-					if (!df.hidden) {
-						frm.set_df_property(df.fieldname, "hidden", 0);
-					}
-				});
 			}
 		});
 	});
@@ -4545,6 +4364,20 @@ function lock_submitted_child_rows(frm, table_fieldname) {
 	enforce_lock();
 }
 
+// NEW: fetch the transporter from the Vehicle master (works for outsourced AND internal vehicles,
+// including a vehicle that was just created from the waybill).
+function fetch_transporter_from_vehicle(frm) {
+	if (!frm.doc.vehicle || frm.doc.transporter) return;
+	const vehicle = frm.doc.vehicle;
+
+	frappe.db.get_value("Vehicle", vehicle, "custom_transporter").then((r) => {
+		const transporter = r?.message?.custom_transporter;
+		// Bail if the user changed things while the request was in flight
+		if (!transporter || frm.doc.vehicle !== vehicle || frm.doc.transporter) return;
+		frm.set_value("transporter", transporter);
+	});
+}
+
 function sync_outsource_fleet_reference(frm, source_field) {
 	if (frm.doc.docstatus === 1) return;
 
@@ -4612,7 +4445,7 @@ function execute_round_trip_conversion(frm, cdt, cdn, row) {
 					frappe.model.set_value(cdt, cdn, "required_time", row_payload.required_time);
 				}
 
-				// 3. Append the return leg directly into custom_route_details
+				// 3. Append the return leg directly into the route table
 				frm.add_child(table_field, row_payload);
 
 				// 4. Refresh grid and mark document dirty
@@ -4778,4 +4611,12 @@ function set_yard_options(frm, fieldname = "yard") {
 			}
 		},
 	});
+}
+
+function setPostSubmitFieldPermission(frm, fieldname, allowedRole) {
+	if (frm.doc.docstatus === 1) {
+		const canEdit = frappe.user.has_role(allowedRole);
+		frm.set_df_property(fieldname, "read_only", canEdit ? 0 : 1);
+		frm.refresh_field(fieldname);
+	}
 }
