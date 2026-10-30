@@ -49,12 +49,13 @@ def get_booking_report_data(
     Booking report that works for every project type.
 
     Each booking is measured in ONE of two modes:
-      material : Est = sum(material_in) + sum(material_out) over custom_material_details
-                 (every ticked IN box = 1, every ticked OUT box = 1)
-                 Cmpl = IN/OUT movements on submitted waybills, capped per booking row
+      material : every row of custom_material_details is estimated at 2
+                 (1 IN + 1 OUT, regardless of the IN/OUT checkboxes), so 3 rows = 6.
+                 Cmpl = IN/OUT movements on submitted waybills, matched by unique_name,
+                 at most 1 IN and 1 OUT per row
       trips    : Est = legs * containers (or trucks)
                  Cmpl = submitted waybills (one waybill = one container on one leg), capped at Est
-    A booking is in material mode when its material rows carry at least one IN/OUT flag.
+    A booking is in material mode when it has material rows.
     """
     conditions = ["so.docstatus < 2"]
     values = {}
@@ -161,22 +162,22 @@ def get_booking_report_data(
         order_routes.setdefault(r.parent, []).append(r)
 
     # ---- 2. Estimated material movements per booking ---------------------
+    # every material row = 1 IN + 1 OUT (estimate 2), whatever its checkboxes say
     mat_rows = frappe.get_all(
         "Booking Material Details",
         filters={"parent": ["in", order_names], "parentfield": "custom_material_details"},
-        fields=["parent", "name", "unique_name", "qty", "pallet_qty", "material_in", "material_out"],
+        fields=["parent", "name", "unique_name", "qty", "pallet_qty"],
     )
     est_mat = {}
     for m in mat_rows:
         d = est_mat.setdefault(m.parent, {"in": 0, "out": 0, "qty": 0.0, "pallets": 0, "lines": {}})
-        mi, mo = cint(m.material_in), cint(m.material_out)
-        d["in"] += mi
-        d["out"] += mo
+        d["in"] += 1
+        d["out"] += 1
         d["qty"] += flt(m.qty)
         d["pallets"] += cint(m.pallet_qty)
-        line = d["lines"].setdefault(m.unique_name or m.name, {"in": 0, "out": 0})
-        line["in"] += mi
-        line["out"] += mo
+        line = d["lines"].setdefault((m.unique_name or m.name or "").strip(), {"in": 0, "out": 0})
+        line["in"] += 1
+        line["out"] += 1
 
     # ---- 3. Submitted waybills per booking (1 waybill = 1 container x 1 leg)
     wb_rows = frappe.db.sql(
@@ -209,7 +210,7 @@ def get_booking_report_data(
     )
     cmpl_mat = {}
     for c in cmpl_rows:
-        cmpl_mat.setdefault(c.booking_number, {})[c.unique_name] = {
+        cmpl_mat.setdefault(c.booking_number, {})[(c.unique_name or "").strip()] = {
             "in": cint(c.in_cnt),
             "out": cint(c.out_cnt),
         }
@@ -234,8 +235,8 @@ def get_booking_report_data(
         in_est, out_est = em["in"], em["out"]
         in_cmpl = out_cmpl = pool_in = pool_out = 0
         for un, c in cmpl_mat.get(o.name, {}).items():
-            line = em["lines"].get(un)
-            if line:  # matched to a booking row: cap per row
+            line = em["lines"].get(un) if un else None
+            if line:  # matched to a booking row by unique_name: cap per row
                 in_cmpl += min(c["in"], line["in"])
                 out_cmpl += min(c["out"], line["out"])
             else:  # old waybills with blank/unknown unique_name
@@ -488,7 +489,7 @@ def _route_text_pair(routes):
 def _material_prediction(booking, mats):
     """IN / OUT slots for every material line of a booking, filled by waybills.
 
-    Estimate: every ticked IN box = 1 IN movement, every ticked OUT box = 1 OUT movement.
+    Estimate: every material row = 1 IN + 1 OUT (2 per row), whatever its checkboxes say.
 
     Matching: a waybill material row belongs to the booking line with the SAME unique_name
     (the only value shared by both documents). Waybill routes differ from the booking
@@ -545,7 +546,7 @@ def _material_prediction(booking, mats):
             "key": (m.unique_name or m.name or "").strip(),
             "qty": flt(m.qty, 2),
             "pallets": cint(m.pallet_qty),
-            "est": {"in": cint(m.material_in), "out": cint(m.material_out)},
+            "est": {"in": 1, "out": 1},  # every material row = 1 IN + 1 OUT
             "slot": {"in": None, "out": None},
         })
     by_key = {ln["key"]: ln for ln in lines}
@@ -634,7 +635,7 @@ def get_leg_details(booking):
     """Leg-level prediction for one booking.
 
     Container / trip mode -> every container x every leg, with waybill details where done
-    Material mode         -> every material line x its ticked IN / OUT movements
+    Material mode         -> every material line x (1 IN + 1 OUT)
     """
     so_meta = frappe.get_meta("Sales Order")
     fields = [
@@ -659,10 +660,10 @@ def get_leg_details(booking):
     mats = frappe.get_all(
         "Booking Material Details",
         filters={"parent": booking, "parentfield": "custom_material_details"},
-        fields=["name", "unique_name", "qty", "pallet_qty", "material_in", "material_out"],
+        fields=["name", "unique_name", "qty", "pallet_qty"],
         order_by="idx asc",
     )
-    is_material = any(cint(m.material_in) or cint(m.material_out) for m in mats)
+    is_material = len(mats) > 0
 
     base = {
         "booking": so.name,
@@ -969,7 +970,7 @@ def _write_prediction_sheet(ws, rows, details):
         if d["mode"] == "material":
             t = d["totals"]
             band(
-                f"Material mode   |   Estimated: {d['est']}   |   "
+                f"Material mode   |   Estimated: {d['est']} (2 per material row)   |   "
                 f"IN {t['in_cmpl']} / {t['in_est']}   |   OUT {t['out_cmpl']} / {t['out_est']}   |   "
                 f"Completed: {d['cmpl']}   |   Balance: {d['bal']}   |   "
                 f"Draft waybills are shown but not counted",
@@ -981,16 +982,12 @@ def _write_prediction_sheet(ws, rows, details):
 
             total_l = len(d["lines"])
             for ln in d["lines"]:
-                planned = ln["in_est"] + ln["out_est"]
                 band(
                     f"Material {ln['sr']} of {total_l}   ·   {ln['line']}   ·   {ln['qty']} T   ·   "
                     f"{ln['pallets']} pallets   ·   IN {ln['in_cmpl']}/{ln['in_est']}   "
-                    f"OUT {ln['out_cmpl']}/{ln['out_est']}"
-                    + ("" if planned else "   (no IN/OUT planned)"),
+                    f"OUT {ln['out_cmpl']}/{ln['out_est']}",
                     "DCE8F7", "1F3A5F",
                 )
-                if not ln["moves"]:
-                    continue
                 header(["Sr", "Material Line", "Move", "Qty (T)", "Loading", "Off-Loading",
                        "Status", "Vehicle", "Driver", "Waybill ID", "Waybill Status"])
                 for j, mv in enumerate(ln["moves"], start=1):

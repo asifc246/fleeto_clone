@@ -1,3 +1,4 @@
+import json
 import frappe
 from frappe import _
 from frappe.utils import cint, flt
@@ -6,6 +7,7 @@ PROJECT_ROUTE_TABLE_FIELD = "custom_fleeto_project_routes"
 TRANSPORT_ROUTE_DOCTYPE = "Transport Route"
 TARGET_PROJECTS = ["PROJ-0007", "PROJ-0006"]
 EXCLUDED_PROJECTS_FOR_DUPLICATE = []
+
 # Weight limits mapped by operation type and container type (in metric tons)
 CONTAINER_WEIGHT_LIMITS_TONS = {
     "Full Container": {
@@ -22,252 +24,77 @@ CONTAINER_WEIGHT_LIMITS_TONS = {
     },
 }
 
-
-# def validate_sales_order_routes(doc, method=None):
-#     # --- 1. Route Validation & Status Update ---
-#     routes = doc.get("custom_route_details") or []
-#     doc.custom_total_routes = len(routes)
-
-#     completed_routes = doc.custom_completed_routes or 0
-#     doc.custom_completed_routes = completed_routes
-
-#     if completed_routes == 0:
-#         doc.custom_document_status = "Pending"
-#     elif completed_routes < doc.custom_total_routes:
-#         doc.custom_document_status = "Work In Progress"
-#     else:
-#         doc.custom_document_status = "Delivered"
-
-#     # --- 2. Populate unique_name in custom_material_details ---
-#     materials = doc.get("custom_material_details") or []
-#     parent_prefix = doc.name or "NEW"
-
-#     for row in materials:
-#         customer = (row.customer_name or "NA").strip().replace(" ", "-")
-#         material = (row.material or "NA").strip().replace(" ", "-")
-#         row.unique_name = f"{parent_prefix}-{customer}-{material}-{row.idx}"
-
-#     # --- 3. Container Weight Validation (DC & HC for Full and Empty) ---
-#     current_project = doc.get("custom_booking_project")
-#     operation_type = doc.get("custom_operation_type")
-
-#     if current_project in TARGET_PROJECTS and operation_type in CONTAINER_WEIGHT_LIMITS_TONS:
-#         type_limits = CONTAINER_WEIGHT_LIMITS_TONS[operation_type]
-
-#         for row in doc.get("custom_containers") or []:
-#             ctype = row.get("container_type")
-#             weight = row.get("container_weight") or 0
-
-#             if ctype in type_limits:
-#                 max_tons = type_limits[ctype]
-#                 print(max_tons)
-#                 max_kg = max_tons * 1000
-#                 row.container_weight = max_kg
-#                 print("set")
-
-#     if current_project in EXCLUDED_PROJECTS_FOR_DUPLICATE:
-#         return
-
-#     # Check required fields
-#     if not doc.custom_order_number_or_cro_number or not doc.custom_operation_type or not current_project:
-#         return
-
-#     duplicate_filters = {
-#         "name": ["!=", doc.name],
-#         "docstatus": ["!=", 2],
-#         "custom_booking_project": current_project,
-#         "custom_order_number_or_cro_number": doc.custom_order_number_or_cro_number,
-#         "custom_operation_type": doc.custom_operation_type,
-#     }
-
-#     duplicate_order = frappe.db.exists("Sales Order", duplicate_filters)
-
-#     if duplicate_order:
-#         frappe.throw(
-#             _(
-#                 "A Project Booking ({0}) already exists for Project <b>{1}</b> with CRO/Order Number <b>{2}</b> and Operation Type <b>{3}</b>."
-#             ).format(
-#                 duplicate_order,
-#                 current_project,
-#                 doc.custom_order_number_or_cro_number,
-#                 doc.custom_operation_type,
-#             ),
-#             title=_("Duplicate Booking Entry"),
-#         )
+# Sales Order field -> Project Waybill field
+# Used to push header values to existing waybills after submit.
+SO_TO_WAYBILL_FIELD_MAP = {
+    "custom_order_number_or_cro_number": "customer_po",
+    "custom_cro_number": "cro_number",
+    "custom_yard": "yard",
+    "custom_operation_type": "operation_type",
+    "custom_remarks": "remarks",
+    "custom_delivery_number": "delivery_number",
+    "custom_shipment_number": "shipment_number",
+    "custom_material": "material",
+    "custom_material_customer_name": "customer_name",
+    "custom_shipment_type": "shipment_type",
+    "custom_to_type": "to_type",
+    "custom_shipping_line": "shipping_line",
+    "custom_vessel": "vessel",
+    "custom_voy": "voy",
+    "custom_pol": "pol",
+    "custom_plant": "plant",
+    "custom_vessel_departure_date": "vessel_departure_date",
+    # Enable only if every waybill always mirrors the full booking.
+    # In "Selective Process" a waybill can hold a subset of containers/trucks,
+    # so syncing these would overwrite the waybill's own counts.
+    # "custom_container_qty": "container_qty",
+    # "custom_truck_qty": "truck_qty",
+    # "custom_weight": "weight",
+    # "custom_pallet_qty": "pallet_qty",
+}
 
 
-# def validate_sales_order_routes(doc, method=None):
-#     # --- 1. Route Validation & Status Update ---
-#     routes = doc.get("custom_route_details") or []
-#     doc.custom_total_routes = len(routes)
+def sync_fields_to_waybills(doc):
+    """Push Sales Order header values to all non-cancelled Project Waybills."""
+    waybills = frappe.get_all(
+        "Project Waybill",
+        filters={"booking_number": doc.name, "docstatus": ["!=", 2]},
+        pluck="name",
+    )
+    if not waybills:
+        return
 
-#     # Populate loading from first route and offloading from last route
-#     if routes:
-#         first_route = routes[0]
-#         last_route = routes[-1]
-#         doc.custom_loading = (first_route.get("loading") or "").strip()
-#         doc.custom_off_loading = (last_route.get("off_loading") or "").strip()
-#     else:
-#         doc.custom_loading = None
-#         doc.custom_off_loading = None
+    wb_meta = frappe.get_meta("Project Waybill")
+    updates = {}
 
-#     completed_routes = doc.custom_completed_routes or 0
-#     doc.custom_completed_routes = completed_routes
+    for so_field, wb_field in SO_TO_WAYBILL_FIELD_MAP.items():
+        if not wb_meta.has_field(wb_field):
+            continue
 
-#     if completed_routes == 0:
-#         doc.custom_document_status = "Pending"
-#     elif completed_routes < doc.custom_total_routes:
-#         doc.custom_document_status = "Work In Progress"
-#     else:
-#         doc.custom_document_status = "Delivered"
+        value = doc.get(so_field)
 
-#     # --- 2. Populate unique_name in custom_material_details ---
-#     materials = doc.get("custom_material_details") or []
-#     parent_prefix = doc.name or "NEW"
+        # Waybill stores operation type in upper case (see JS creation code)
+        if wb_field == "operation_type" and value:
+            value = value.upper()
 
-#     for row in materials:
-#         customer = (row.customer_name or "NA").strip().replace(" ", "-")
-#         material = (row.material or "NA").strip().replace(" ", "-")
-#         row.unique_name = f"{parent_prefix}-{customer}-{material}-{row.idx}"
+        # Uncomment to never overwrite waybill values with blanks:
+        # if value in (None, ""):
+        #     continue
 
-#     # --- 3. Container Weight Validation (DC & HC for Full and Empty) ---
-#     current_project = doc.get("custom_booking_project")
-#     operation_type = doc.get("custom_operation_type")
+        updates[wb_field] = value
 
-#     if current_project in TARGET_PROJECTS and operation_type in CONTAINER_WEIGHT_LIMITS_TONS:
-#         type_limits = CONTAINER_WEIGHT_LIMITS_TONS[operation_type]
+    if not updates:
+        return
 
-#         for row in doc.get("custom_containers") or []:
-#             ctype = row.get("container_type")
-#             weight = row.get("container_weight") or 0
+    for waybill_name in waybills:
+        # Direct DB update, no document save validations triggered
+        frappe.db.set_value(
+            "Project Waybill",
+            waybill_name,
+            updates,
+            update_modified=True,
+        )
 
-#             if ctype in type_limits:
-#                 max_tons = type_limits[ctype]
-#                 max_kg = max_tons * 1000
-#                 row.container_weight = max_kg
-
-#     # --- 4. Duplicate Booking Check ---
-#     if current_project in EXCLUDED_PROJECTS_FOR_DUPLICATE:
-#         return
-
-#     # Check required fields
-#     if not doc.custom_order_number_or_cro_number or not doc.custom_operation_type or not current_project:
-#         return
-
-#     duplicate_filters = {
-#         "name": ["!=", doc.name],
-#         "docstatus": ["!=", 2],
-#         "custom_booking_project": current_project,
-#         "custom_order_number_or_cro_number": doc.custom_order_number_or_cro_number,
-#         "custom_operation_type": doc.custom_operation_type,
-#     }
-
-#     duplicate_order = frappe.db.exists("Sales Order", duplicate_filters)
-
-#     if duplicate_order:
-#         frappe.throw(
-#             _(
-#                 "A Project Booking ({0}) already exists for Project <b>{1}</b> with CRO/Order Number <b>{2}</b> and Operation Type <b>{3}</b>."
-#             ).format(
-#                 duplicate_order,
-#                 current_project,
-#                 doc.custom_order_number_or_cro_number,
-#                 doc.custom_operation_type,
-#             ),
-#             title=_("Duplicate Booking Entry"),
-#         )
-
-
-
-# def validate_sales_order_routes(doc, method=None):
-#     # --- 1. Route Validation & Status Update ---
-#     routes = doc.get("custom_route_details") or []
-#     doc.custom_total_routes = len(routes)
-
-#     # Populate loading from first route and offloading from last route
-#     if routes:
-#         first_route = routes[0]
-#         last_route = routes[-1]
-#         doc.custom_loading = (first_route.get("loading") or "").strip()
-#         doc.custom_off_loading = (last_route.get("off_loading") or "").strip()
-#     else:
-#         doc.custom_loading = None
-#         doc.custom_off_loading = None
-
-#     completed_routes = doc.custom_completed_routes or 0
-#     doc.custom_completed_routes = completed_routes
-
-#     if completed_routes == 0:
-#         doc.custom_document_status = "Pending"
-#     elif completed_routes < doc.custom_total_routes:
-#         doc.custom_document_status = "Work In Progress"
-#     else:
-#         doc.custom_document_status = "Delivered"
-
-#     # --- 2. Populate unique_name in custom_material_details ---
-#     materials = doc.get("custom_material_details") or []
-#     parent_prefix = doc.name or "NEW"
-
-#     for row in materials:
-#         customer = (row.customer_name or "NA").strip().replace(" ", "-")
-#         material = (row.material or "NA").strip().replace(" ", "-")
-#         row.unique_name = f"{parent_prefix}-{customer}-{material}-{row.idx}"
-
-#     # --- 3. Container Weight Validation (DC & HC for Full and Empty) ---
-#     current_project = doc.get("custom_booking_project")
-#     operation_type = doc.get("custom_operation_type")
-
-#     if current_project in TARGET_PROJECTS and operation_type in CONTAINER_WEIGHT_LIMITS_TONS:
-#         type_limits = CONTAINER_WEIGHT_LIMITS_TONS[operation_type]
-
-#         for row in doc.get("custom_containers") or []:
-#             ctype = row.get("container_type")
-#             weight = row.get("container_weight") or 0
-
-#             if ctype in type_limits:
-#                 max_tons = type_limits[ctype]
-#                 max_kg = max_tons * 1000
-#                 row.container_weight = max_kg
-
-#     # --- 4. Duplicate Booking Check ---
-#     # Read the checkbox from the Single DocType "Fleeto Settings"
-#     if not frappe.db.get_single_value("Fleeto Settings", "project_booking_duplicate_entry"):
-#         return
-
-#     if current_project in EXCLUDED_PROJECTS_FOR_DUPLICATE:
-#         return
-
-#     # Check required fields
-#     cro_number = (doc.custom_order_number_or_cro_number or "").strip()
-#     if not cro_number or not doc.custom_operation_type or not current_project:
-#         return
-
-#     # Skip duplicate validation if CRO/Order number contains only alphabets
-#     if cro_number.isalpha():
-#         return
-
-#     duplicate_filters = {
-#         "name": ["!=", doc.name],
-#         "docstatus": ["!=", 2],
-#         "custom_booking_project": current_project,
-#         "custom_order_number_or_cro_number": doc.custom_order_number_or_cro_number,
-#         "custom_operation_type": doc.custom_operation_type,
-#     }
-
-#     duplicate_order = frappe.db.exists("Sales Order", duplicate_filters)
-
-#     if duplicate_order:
-#         frappe.throw(
-#             _(
-#                 "A Project Booking ({0}) already exists for Project <b>{1}</b> with CRO/Order Number <b>{2}</b> and Operation Type <b>{3}</b>."
-#             ).format(
-#                 duplicate_order,
-#                 current_project,
-#                 doc.custom_order_number_or_cro_number,
-#                 doc.custom_operation_type,
-#             ),
-#             title=_("Duplicate Booking Entry"),
-#         )
 
 def validate_sales_order_routes(doc, method=None):
     # --- 1. Route Validation & Status Update ---
@@ -315,7 +142,6 @@ def validate_sales_order_routes(doc, method=None):
 
         for row in containers:
             ctype = row.get("container_type")
-            weight = row.get("container_weight") or 0
 
             if ctype in type_limits:
                 max_tons = type_limits[ctype]
@@ -362,176 +188,12 @@ def validate_sales_order_routes(doc, method=None):
             title=_("Duplicate Booking Entry"),
         )
 
-# def populate_empty_material_unique_names(doc,method):
-#     """Fills unique_name for custom_material_details rows after submit
-
-#     only if the field is currently unset, blank, or whitespace.
-#     """
-#     materials = doc.get("custom_material_details") or []
-#     parent_prefix = doc.name or "NEW"
-
-#     for row in materials:
-#         current_val = (
-#             getattr(row, "unique_name", None) or row.get("unique_name") or ""
-#         ).strip()
-
-#         # Target only empty/unset rows
-#         if not current_val:
-#             customer = (
-#                 getattr(row, "customer_name", None)
-#                 or row.get("customer_name")
-#                 or "NA"
-#             ).strip().replace(" ", "-")
-
-#             material = (
-#                 getattr(row, "material", None)
-#                 or row.get("material")
-#                 or "NA"
-#             ).strip().replace(" ", "-")
-
-#             idx = getattr(row, "idx", None) or row.get("idx") or 1
-#             generated_name = f"{parent_prefix}-{customer}-{material}-{idx}"
-
-#             # 1. Update in-memory row
-#             row.unique_name = generated_name
-
-#             # 2. Persist directly to DB (bypasses submit lock)
-#             row_doctype = getattr(row, "doctype", None) or row.get("doctype")
-#             row_name = getattr(row, "name", None) or row.get("name")
-
-#             if row_doctype and row_name:
-#                 frappe.db.set_value(
-#                     row_doctype,
-#                     row_name,
-#                     "unique_name",
-#                     generated_name,
-#                     update_modified=False,
-#                 )
-
-# def populate_empty_material_unique_names(doc, method=None):
-#     """Fills unique_name for custom_material_details rows after submit
-
-#     only if unset, and synchronizes custom_loading, custom_off_loading,
-#     and custom_total_routes from custom_route_details directly to DB.
-#     """
-#     # --- 1. Sync Route Endpoints and Route Count to Parent Doc ---
-#     routes = doc.get("custom_route_details") or []
-#     parent_updates = {}
-
-#     if routes:
-#         first_route = routes[0]
-#         last_route = routes[-1]
-
-#         target_loading = (
-#             getattr(first_route, "loading", None)
-#             or first_route.get("loading")
-#             or ""
-#         ).strip()
-#         target_off_loading = (
-#             getattr(last_route, "off_loading", None)
-#             or last_route.get("off_loading")
-#             or ""
-#         ).strip()
-#         target_total_routes = len(routes)
-
-#         current_loading = (
-#             getattr(doc, "custom_loading", None)
-#             or doc.get("custom_loading")
-#             or ""
-#         ).strip()
-#         current_off_loading = (
-#             getattr(doc, "custom_off_loading", None)
-#             or doc.get("custom_off_loading")
-#             or ""
-#         ).strip()
-#         current_total_routes = (
-#             getattr(doc, "custom_total_routes", None)
-#             or doc.get("custom_total_routes")
-#             or 0
-#         )
-
-#         # Update whenever values differ (fixes stale offloading like AJMAN -> AQABA)
-#         if current_loading != target_loading:
-#             doc.custom_loading = target_loading
-#             parent_updates["custom_loading"] = target_loading
-
-#         if current_off_loading != target_off_loading:
-#             doc.custom_off_loading = target_off_loading
-#             parent_updates["custom_off_loading"] = target_off_loading
-
-#         if current_total_routes != target_total_routes:
-#             doc.custom_total_routes = target_total_routes
-#             parent_updates["custom_total_routes"] = target_total_routes
-
-#     else:
-#         # Clear endpoints if all routes are removed
-#         if doc.get("custom_loading"):
-#             doc.custom_loading = None
-#             parent_updates["custom_loading"] = None
-
-#         if doc.get("custom_off_loading"):
-#             doc.custom_off_loading = None
-#             parent_updates["custom_off_loading"] = None
-
-#         if doc.get("custom_total_routes") != 0:
-#             doc.custom_total_routes = 0
-#             parent_updates["custom_total_routes"] = 0
-
-#     # Persist parent changes to DB (bypasses docstatus lock)
-#     if parent_updates and doc.name:
-#         frappe.db.set_value(
-#             doc.doctype,
-#             doc.name,
-#             parent_updates,
-#             update_modified=False,
-#         )
-
-#     # --- 2. Populate unique_name in custom_material_details ---
-#     materials = doc.get("custom_material_details") or []
-#     parent_prefix = doc.name or "NEW"
-
-#     for row in materials:
-#         current_val = (
-#             getattr(row, "unique_name", None) or row.get("unique_name") or ""
-#         ).strip()
-
-#         # Target only empty/unset rows
-#         if not current_val:
-#             customer = (
-#                 getattr(row, "customer_name", None)
-#                 or row.get("customer_name")
-#                 or "NA"
-#             ).strip().replace(" ", "-")
-
-#             material = (
-#                 getattr(row, "material", None)
-#                 or row.get("material")
-#                 or "NA"
-#             ).strip().replace(" ", "-")
-
-#             idx = getattr(row, "idx", None) or row.get("idx") or 1
-#             generated_name = f"{parent_prefix}-{customer}-{material}-{idx}"
-
-#             # 1. Update in-memory row
-#             row.unique_name = generated_name
-
-#             # 2. Persist directly to DB (bypasses submit lock)
-#             row_doctype = getattr(row, "doctype", None) or row.get("doctype")
-#             row_name = getattr(row, "name", None) or row.get("name")
-
-#             if row_doctype and row_name:
-#                 frappe.db.set_value(
-#                     row_doctype,
-#                     row_name,
-#                     "unique_name",
-#                     generated_name,
-#                     update_modified=False,
-#                 )
 
 def populate_empty_material_unique_names(doc, method=None):
     """Fills unique_name for custom_material_details rows after submit
-    only if unset, and synchronizes custom_loading, custom_off_loading,
-    custom_total_routes, and custom_container_qty directly to DB.
+    only if unset, synchronizes custom_loading, custom_off_loading,
+    custom_total_routes and custom_container_qty directly to DB, and
+    pushes header fields to all linked Project Waybills.
     """
     parent_updates = {}
 
@@ -661,35 +323,9 @@ def populate_empty_material_unique_names(doc, method=None):
                     update_modified=False,
                 )
 
-    if doc.custom_plant:
-    # Find all Project Waybills linked to this Sales Order (draft, submitted, etc.)
-        waybills = frappe.get_all(
-            "Project Waybill",
-            filters={"booking_number": doc.name},
-            pluck="name"
-        )
+    # --- 4. Sync header fields to all linked Project Waybills ---
+    sync_fields_to_waybills(doc)
 
-        for waybill_name in waybills:
-            # Directly updates the DB row without triggering document save validations
-            frappe.db.set_value(
-                "Project Waybill",
-                waybill_name,
-                "plant",
-                doc.custom_plant,
-                update_modified=True
-            )
-        
-
-# def _calculate_route_amounts(km: float, fuel_average: float, diesel_price: float) -> dict:
-#     km = flt(km)
-#     fuel_average = flt(fuel_average)
-#     diesel_price = flt(diesel_price)
-#     diesel_liters = flt(km / fuel_average) if km and fuel_average else 0
-#     diesel_amount = flt(flt(diesel_liters) * diesel_price, 2) if diesel_liters and diesel_price else 0
-#     return {
-#         "diesel_liters": diesel_liters,
-#         "diesel_amount": diesel_amount,
-#     }
 
 def _calculate_route_amounts(km: float, fuel_average: float, diesel_price: float) -> dict:
     km = flt(km)
@@ -1083,7 +719,6 @@ def get_booking_items(customer=None):
     )
     return items
 
-import frappe
 
 @frappe.whitelist()
 def get_waybill_progress_details(booking_number):
@@ -1174,10 +809,10 @@ def get_waybill_progress_details(booking_number):
 
     return waybills
 
+
 @frappe.whitelist()
 def flag_submitted_child_records(docname, doctype):
     """
-    Standalone function without 'self'.
     Fetches the doc, flags existing child rows, and saves the flag in the database.
     """
     if not docname or not doctype:
@@ -1188,7 +823,7 @@ def flag_submitted_child_records(docname, doctype):
     if doc.docstatus != 1:
         frappe.throw(_("This action is only allowed on submitted documents."))
 
-    tables = ['custom_containers', 'custom_route_details','custom_material_details']
+    tables = ['custom_containers', 'custom_route_details', 'custom_material_details']
 
     for table_name in tables:
         child_rows = doc.get(table_name) or []
@@ -1200,6 +835,7 @@ def flag_submitted_child_records(docname, doctype):
     frappe.db.commit()
     return True
 
+
 @frappe.whitelist()
 def unflag_submitted_child_records(docname, doctype):
     if not docname or not doctype:
@@ -1210,7 +846,7 @@ def unflag_submitted_child_records(docname, doctype):
     if doc.docstatus != 1:
         frappe.throw(_("This action is only allowed on submitted documents."))
 
-    tables = ['custom_containers', 'custom_route_details','custom_material_details']
+    tables = ['custom_containers', 'custom_route_details', 'custom_material_details']
 
     for table_name in tables:
         child_rows = doc.get(table_name) or []
@@ -1223,7 +859,6 @@ def unflag_submitted_child_records(docname, doctype):
     frappe.db.commit()
     return True
 
-import json
 
 @frappe.whitelist()
 def get_or_create_reverse_route(project_name, row_data):
@@ -1349,12 +984,6 @@ def get_or_create_reverse_route(project_name, row_data):
     }
 
 
-def flt(val):
-    try:
-        return float(val) if val is not None else 0.0
-    except (ValueError, TypeError):
-        return 0.0
-
 @frappe.whitelist()
 def search_sales_orders_for_cro(search_text="", exclude_name=None):
     conditions = ["so.docstatus != 2"]
@@ -1395,6 +1024,7 @@ def search_sales_orders_for_cro(search_text="", exclude_name=None):
         ORDER BY so.creation DESC
         LIMIT 25
     """, values, as_dict=True)
+
 
 @frappe.whitelist()
 def get_previous_material_customer_names(doctype="Sales Order", txt=""):

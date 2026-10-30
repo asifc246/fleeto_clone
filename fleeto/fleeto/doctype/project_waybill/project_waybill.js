@@ -145,8 +145,26 @@ frappe.ui.form.on("Project Waybill", {
 
 		frappe.db.get_single_value("Fleeto Settings", "advanced_updation_user_role")
 		.then(role => {
-			const allowed_role = role || "System Manager"; // Fallback to System Manager if empty
-			setPostSubmitFieldPermission(frm, "transporter", allowed_role);
+			const allowed_role = role || "System Manager";
+
+			const waybill_fields = [
+				"customer_po", "cro_number", "yard", "operation_type", "remarks",
+				"delivery_number", "yard_location", "container_qty", "shipment_number",
+				"weight", "material", "customer_name", "shipment_type", "truck_qty",
+				"pallet_qty", "to_type", "shipping_line", "vessel", "voy", "pol",
+				"plant", "vessel_departure_date"
+			];
+
+			// Filter only fields that exist and have allow_on_submit turned on
+			const eligible_fields = waybill_fields.filter(fieldname => {
+				const df = frappe.meta.get_docfield(frm.doctype, fieldname);
+				return df && df.allow_on_submit;
+			});
+
+			// Apply permission check
+			eligible_fields.forEach(fieldname => {
+				setPostSubmitFieldPermission(frm, fieldname, allowed_role);
+			});
 		});
 	},
 
@@ -260,7 +278,9 @@ frappe.ui.form.on("Project Waybill", {
 		if (cint(frm.doc.outsource_transport)) {
 			set_fleet_queries(frm);
 			if (frm.doc.driver) {
-				sync_outsource_fleet_reference(frm, "driver");
+				// Fleet Outsource Transport Import first, then the previous waybill;
+				// the Vehicle master is only the last fallback for the transporter
+				sync_outsource_fleet_reference(frm, "driver", () => fetch_transporter_from_vehicle(frm));
 			}
 			return;
 		}
@@ -287,13 +307,14 @@ frappe.ui.form.on("Project Waybill", {
 
 		if (!cint(frm.doc.outsource_transport)) {
 			set_driver_from_vehicle(frm);
+			// Works for internal vehicles too
+			fetch_transporter_from_vehicle(frm);
 		} else {
 			set_fleet_queries(frm);
-			sync_outsource_fleet_reference(frm, "vehicle");
+			// Fleet Outsource Transport Import first, then the previous waybill;
+			// the Vehicle master is only the last fallback, and only after that lookup finished
+			sync_outsource_fleet_reference(frm, "vehicle", () => fetch_transporter_from_vehicle(frm));
 		}
-
-		// Works for both outsourced and internal vehicles
-		fetch_transporter_from_vehicle(frm);
 	},
 
 	outsource_transport(frm) {
@@ -2118,18 +2139,18 @@ function setup_sales_order_search(frm) {
 	frm.page.page_actions.find(".pwb-so-header-search-container").remove();
 
 	const header_widget = $(`
-        <div class="pwb-so-header-search-container" style="display: inline-flex; align-items: center; position: relative; margin-right: 8px;">
-            <input type="text"
-                   id="so_pwb_header_search_input"
-                   class="form-control"
-                   placeholder="Search Booking / CRO / Container..."
-                   autocomplete="off"
-                   style="height: 28px; width: 240px; font-size: 12px; padding: 4px 8px; border-radius: 4px;">
-            <ul id="so_pwb_header_suggestions" class="dropdown-menu shadow"
-                style="width: 520px; max-height: 320px; overflow-y: auto; overflow-x: hidden; display: none; position: absolute; top: 100%; right: 0; left: auto; z-index: 1050; margin-top: 4px; padding: 0;">
-            </ul>
-                </div>
-    `);
+		<div class="pwb-so-header-search-container" style="display: inline-flex; align-items: center; position: relative; margin-right: 8px;">
+			<input type="text"
+				   id="so_pwb_header_search_input"
+				   class="form-control"
+				   placeholder="Search Booking / CRO / Container..."
+				   autocomplete="off"
+				   style="height: 28px; width: 240px; font-size: 12px; padding: 4px 8px; border-radius: 4px;">
+			<ul id="so_pwb_header_suggestions" class="dropdown-menu shadow"
+				style="width: 520px; max-height: 320px; overflow-y: auto; overflow-x: hidden; display: none; position: absolute; top: 100%; right: 0; left: auto; z-index: 1050; margin-top: 4px; padding: 0;">
+			</ul>
+				</div>
+	`);
 
 	frm.page.page_actions.prepend(header_widget);
 
@@ -2365,32 +2386,32 @@ function setup_sales_order_search(frm) {
 				}
 
 				$list.append(`
-                    <li style="border-bottom: 1px solid #f0f0f0;">
-                        <div class="dropdown-item py-2 px-3 d-flex align-items-center justify-content-between so-search-row"
-                            data-so="${r.name}"
-                             data-cro="${frappe.utils.escape_html(
+					<li style="border-bottom: 1px solid #f0f0f0;">
+						<div class="dropdown-item py-2 px-3 d-flex align-items-center justify-content-between so-search-row"
+							data-so="${r.name}"
+							 data-cro="${frappe.utils.escape_html(
 									r.custom_order_number_or_cro_number || ""
 								)}"
-                             style="cursor: pointer; width: 100%;">
-                            <div style="flex: 1 1 auto; min-width: 0; padding-right: 12px;">
-                                <div style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
-                                    <div class="text-truncate" style="font-size: 12px; flex: 1 1 auto; min-width: 0;">
-                                        ${op_type_badge}
-                                        <strong>${r.name}</strong>${cro_tag}${cro_tag_og}
-                                    </div>
-                                ${cust_tag}
-                                </div>
-                                ${container_tags}
-                            </div>
-                            <button class="btn btn-xs btn-default btn-view-so-modal flex-shrink-0"
-                                    data-so="${r.name}"
-                                    title="View details popup"
-                                    style="padding: 2px 8px; font-size: 11px; white-space: nowrap;">
-                                <i class="fa fa-eye"></i> View
-                            </button>
-                        </div>
-                        </li>
-                    `);
+							 style="cursor: pointer; width: 100%;">
+							<div style="flex: 1 1 auto; min-width: 0; padding-right: 12px;">
+								<div style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
+									<div class="text-truncate" style="font-size: 12px; flex: 1 1 auto; min-width: 0;">
+										${op_type_badge}
+										<strong>${r.name}</strong>${cro_tag}${cro_tag_og}
+									</div>
+								${cust_tag}
+								</div>
+								${container_tags}
+							</div>
+							<button class="btn btn-xs btn-default btn-view-so-modal flex-shrink-0"
+									data-so="${r.name}"
+									title="View details popup"
+									style="padding: 2px 8px; font-size: 11px; white-space: nowrap;">
+								<i class="fa fa-eye"></i> View
+							</button>
+						</div>
+						</li>
+					`);
 			});
 		}
 		$list.show();
@@ -2854,23 +2875,23 @@ function show_multi_selection_dialog(
 
 					return `
 						<tr class="route-table-row modal-route-row" data-id="${row_id}" data-search="${search_text}">
-                    <td style="text-align: center; vertical-align: middle;">
-                        <input type="checkbox" class="route-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
-                    </td>
-                    <td class="route-idx" style="text-align: center; vertical-align: middle;">${
+					<td style="text-align: center; vertical-align: middle;">
+						<input type="checkbox" class="route-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
+					</td>
+					<td class="route-idx" style="text-align: center; vertical-align: middle;">${
 						index + 1
 					}</td>
-                    <td style="font-weight: 500; vertical-align: middle;">${route_name}</td>
-                    <td style="vertical-align: middle;">${loading} ➔ ${off_loading}</td>
-                    <td style="vertical-align: middle;"><span class="badge badge-light border">${activity}</span></td>
+					<td style="font-weight: 500; vertical-align: middle;">${route_name}</td>
+					<td style="vertical-align: middle;">${loading} ➔ ${off_loading}</td>
+					<td style="vertical-align: middle;"><span class="badge badge-light border">${activity}</span></td>
 							<td style="text-align: right; vertical-align: middle;">${format_currency(
 								flt(r.diesel_amount)
 							)}</td>
-                    <td style="text-align: right; vertical-align: middle;">${format_currency(
+					<td style="text-align: right; vertical-align: middle;">${format_currency(
 						flt(r.trip_amount)
 					)}</td>
-                </tr>
-            `;
+				</tr>
+			`;
 				})
 				.join("");
 
@@ -2971,10 +2992,10 @@ function show_multi_selection_dialog(
 
 					return `
 						<tr class="modal-material-row secondary-table-row" data-id="${row_id}" data-search="${search_text}">
-                        <td style="text-align: center; vertical-align: middle;">
+						<td style="text-align: center; vertical-align: middle;">
 								<input type="checkbox" class="material-select-chk secondary-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
-                        </td>
-                        <td class="item-idx" style="text-align: center; vertical-align: middle;">${
+						</td>
+						<td class="item-idx" style="text-align: center; vertical-align: middle;">${
 							index + 1
 						}</td>
 							<td style="font-weight: 500; vertical-align: middle;">
@@ -2987,27 +3008,27 @@ function show_multi_selection_dialog(
 							</td>
 							<td style="text-align: center; vertical-align: middle;" class="in-cell">${in_checkbox_html}</td>
 							<td style="text-align: center; vertical-align: middle;" class="out-cell">${out_checkbox_html}</td>
-                        <td style="text-align: right; vertical-align: middle;">${flt(m.qty)}</td>
-                        <td style="text-align: right; vertical-align: middle;">${flt(
+						<td style="text-align: right; vertical-align: middle;">${flt(m.qty)}</td>
+						<td style="text-align: right; vertical-align: middle;">${flt(
 							m.pallet_qty
 						)}</td>
-                    </tr>
-                `;
+					</tr>
+				`;
 				})
 				.join("");
 
 			secondary_header_html = `
-                <tr>
+				<tr>
 					<th style="width: 35px; text-align: center;"><input type="checkbox" id="modal_select_all_materials" style="cursor: pointer;"></th>
-                    <th style="width: 35px; text-align: center;">#</th>
+					<th style="width: 35px; text-align: center;">#</th>
 					<th style="width: 170px;">${__("Material")}</th>
 					<th style="width: 240px;">${__("Customer & Previous Fleet")}</th>
 					<th style="width: 65px; text-align: center;">${__("In")}</th>
 					<th style="width: 65px; text-align: center;">${__("Out")}</th>
 					<th style="width: 75px; text-align: right;">${__("Qty")}</th>
 					<th style="width: 75px; text-align: right;">${__("Pallets")}</th>
-                </tr>
-            `;
+				</tr>
+			`;
 
 			secondary_top_bar_html = `
 				<div class="d-flex justify-content-between align-items-center mb-1">
@@ -3020,7 +3041,7 @@ function show_multi_selection_dialog(
 						)}" style="width: 250px; height: 26px; font-size: 12px;">
 					</div>
 				</div>
-            `;
+			`;
 		} else {
 			// Container Mode Secondary Rows (container number AND seal are editable)
 			secondary_rows_html = containers
@@ -3036,19 +3057,19 @@ function show_multi_selection_dialog(
 
 					return `
 						<tr class="modal-container-row secondary-table-row" data-id="${row_id}" data-search="${search_text}">
-                        <td style="text-align: center; vertical-align: middle;">
+						<td style="text-align: center; vertical-align: middle;">
 								<input type="checkbox" class="container-select-chk secondary-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
-                        </td>
-                        <td class="item-idx" style="text-align: center; vertical-align: middle;">${
+						</td>
+						<td class="item-idx" style="text-align: center; vertical-align: middle;">${
 							index + 1
 						}</td>
-                        <td style="vertical-align: middle;">
+						<td style="vertical-align: middle;">
 								<input type="text" class="form-control form-control-xs container-no-input" data-id="${row_id}" value="${container_no}" placeholder="${__(
 						"Enter Container No"
 					)}" style="height: 28px; font-size: 12px;">
-                        </td>
-                        <td style="vertical-align: middle;">${container_type}</td>
-                        <td style="text-align: right; vertical-align: middle;">${cint(
+						</td>
+						<td style="vertical-align: middle;">${container_type}</td>
+						<td style="text-align: right; vertical-align: middle;">${cint(
 							c.container_weight || 0
 						)} KG</td>
 						<td style="vertical-align: middle;">
@@ -3056,21 +3077,21 @@ function show_multi_selection_dialog(
 						"Enter Seal No"
 					)}" style="height: 28px; font-size: 12px;">
 						</td>
-                    </tr>
-                `;
+					</tr>
+				`;
 				})
 				.join("");
 
 			secondary_header_html = `
-                <tr>
+				<tr>
 					<th style="width: 35px; text-align: center;"><input type="checkbox" id="modal_select_all_containers" style="cursor: pointer;"></th>
-                    <th style="width: 35px; text-align: center;">#</th>
+					<th style="width: 35px; text-align: center;">#</th>
 					<th style="width: 220px;">${__("Container Number")}</th>
 					<th>${__("Type")}</th>
 					<th style="width: 100px; text-align: right;">${__("Weight")}</th>
 					<th style="width: 160px;">${__("Seal")}</th>
-                </tr>
-            `;
+				</tr>
+			`;
 
 			secondary_top_bar_html = `
 				<div class="d-flex justify-content-between align-items-center mb-1">
@@ -3086,7 +3107,7 @@ function show_multi_selection_dialog(
 						</button>
 					</div>
 				</div>
-            `;
+			`;
 		}
 
 		const combined_html = `
@@ -3103,10 +3124,10 @@ function show_multi_selection_dialog(
 			<div class="alert alert-info py-2 px-3 mb-2 d-flex justify-content-between align-items-center" style="font-size: 12px;">
 				<div><strong>Booking:</strong> ${frappe.utils.escape_html(frm.doc.booking_number || "-")}</div>
 				<div><strong>Customer:</strong> ${frappe.utils.escape_html(frm.doc.customer || "-")}</div>
-            </div>
+			</div>
 
-            <!-- Routes Section -->
-            <div class="mb-3">
+			<!-- Routes Section -->
+			<div class="mb-3">
 				${routes_header_html}
 				<div class="${is_material_mode ? "table-visible" : ""}" style="${
 			!is_material_mode
@@ -3114,10 +3135,10 @@ function show_multi_selection_dialog(
 				: ""
 		}">
 					<table class="table table-bordered table-sm table-hover mb-0" style="font-size: 12px;">
-                        <thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
-                            <tr>
+						<thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
+							<tr>
 								<th style="width: 35px; text-align: center;"><input type="checkbox" id="modal_select_all_routes" style="cursor: pointer;"></th>
-                                <th style="width: 35px; text-align: center;">#</th>
+								<th style="width: 35px; text-align: center;">#</th>
 								<th style="${is_material_mode ? "width: 230px;" : ""}">${
 			is_material_mode ? __("Project Route") : __("Route Name")
 		}</th>
@@ -3125,36 +3146,36 @@ function show_multi_selection_dialog(
 								<th>${is_material_mode ? __("Path (From ➔ To)") : __("Activity")}</th>
 								<th style="width: 95px; text-align: right;">${__("Diesel Amt")}</th>
 								<th style="width: 95px; text-align: right;">${__("Trip Amt")}</th>
-                            </tr>
-                        </thead>
+							</tr>
+						</thead>
 						<tbody id="routes_table_body">${
 							route_rows_html ||
 							`<tr><td colspan="7" class="text-center text-muted py-2">${__(
 								"No routes available"
 							)}</td></tr>`
 						}</tbody>
-                    </table>
-                </div>
-            </div>
+					</table>
+				</div>
+			</div>
 
 			<!-- Secondary Section -->
-            <div>
+			<div>
 				${secondary_top_bar_html}
 				<div style="max-height: 230px; overflow-y: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px;">
 					<table class="table table-bordered table-sm table-hover mb-0" style="font-size: 12px;">
-                        <thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
-                            ${secondary_header_html}
-                        </thead>
+						<thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
+							${secondary_header_html}
+						</thead>
 						<tbody id="secondary_table_body">${
 							secondary_rows_html ||
 							`<tr><td colspan="8" class="text-center text-muted py-2">No ${
 								is_material_mode ? "materials" : "containers"
 							} available</td></tr>`
 						}</tbody>
-                    </table>
-                </div>
-            </div>
-        `;
+					</table>
+				</div>
+			</div>
+		`;
 
 		let settled = false;
 		const settle = (val) => {
@@ -4378,8 +4399,19 @@ function fetch_transporter_from_vehicle(frm) {
 	});
 }
 
-function sync_outsource_fleet_reference(frm, source_field) {
-	if (frm.doc.docstatus === 1) return;
+// Looks up driver / vehicle / transporter for an outsourced waybill.
+// Server priority: 1) Fleet Outsource Transport Import, 2) previous outsourced waybill
+// (the more recent one wins; on the same date the import wins).
+// `on_done` runs once the lookup is finished, whether or not anything was found.
+function sync_outsource_fleet_reference(frm, source_field, on_done) {
+	const done = () => {
+		if (typeof on_done === "function") on_done();
+	};
+
+	if (frm.doc.docstatus === 1) {
+		done();
+		return;
+	}
 
 	frappe.call({
 		method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_previous_outsource_fleet_by_reference",
@@ -4389,29 +4421,47 @@ function sync_outsource_fleet_reference(frm, source_field) {
 			current_waybill: frm.doc.name || "",
 		},
 		callback: function (r) {
-			if (r && r.message) {
-				frm._fleeto_syncing_fleet = true;
-
-				let updates = {};
-				if (source_field === "vehicle" && r.message.driver && !frm.doc.driver) {
-					updates.driver = r.message.driver;
-				}
-				if (source_field === "driver" && r.message.vehicle && !frm.doc.vehicle) {
-					updates.vehicle = r.message.vehicle;
-				}
-				if (r.message.transporter && !frm.doc.transporter) {
-					updates.transporter = r.message.transporter;
-				}
-
-				if (Object.keys(updates).length > 0) {
-					frm.set_value(updates).then(() => {
-						frm._fleeto_syncing_fleet = false;
-						set_fleet_queries(frm);
-					});
-				} else {
-					frm._fleeto_syncing_fleet = false;
-				}
+			const data = (r && r.message) || {};
+			if (!data.vehicle && !data.driver && !data.transporter) {
+				done();
+				return;
 			}
+
+			const updates = {};
+			if (source_field === "vehicle" && data.driver && !frm.doc.driver) {
+				updates.driver = data.driver;
+			}
+			if (source_field === "driver" && data.vehicle && !frm.doc.vehicle) {
+				updates.vehicle = data.vehicle;
+			}
+			if (data.transporter && !frm.doc.transporter) {
+				updates.transporter = data.transporter;
+			}
+
+			if (!Object.keys(updates).length) {
+				done();
+				return;
+			}
+
+			frm._fleeto_syncing_fleet = true;
+			frm.set_value(updates).then(() => {
+				frm._fleeto_syncing_fleet = false;
+				set_fleet_queries(frm);
+				frappe.show_alert(
+					{
+						message: __("Fleet details taken from {0} {1}", [
+							__(data.source || ""),
+							data.source_name || "",
+						]),
+						indicator: "blue",
+					},
+					5
+				);
+				done();
+			});
+		},
+		error: function () {
+			done();
 		},
 	});
 }
@@ -4484,14 +4534,14 @@ function show_so_details_modal(frm, so_name, on_select_callback) {
 			(so.custom_containers || [])
 				.map(
 					(c, i) => `
-            <tr>
-                <td style="padding: 4px 8px;">${i + 1}</td>
-                <td style="padding: 4px 8px;"><strong>${c.container_number || "-"}</strong></td>
-                <td style="padding: 4px 8px;">${c.container_type || "-"}</td>
-                <td style="padding: 4px 8px;">${c.container_seal || "-"}</td>
-                <td style="padding: 4px 8px;">${c.container_weight || 0} kg</td>
-            </tr>
-        `
+			<tr>
+				<td style="padding: 4px 8px;">${i + 1}</td>
+				<td style="padding: 4px 8px;"><strong>${c.container_number || "-"}</strong></td>
+				<td style="padding: 4px 8px;">${c.container_type || "-"}</td>
+				<td style="padding: 4px 8px;">${c.container_seal || "-"}</td>
+				<td style="padding: 4px 8px;">${c.container_weight || 0} kg</td>
+			</tr>
+		`
 				)
 				.join("") ||
 			'<tr><td colspan="5" class="text-muted text-center py-2">No Containers</td></tr>';
@@ -4501,79 +4551,79 @@ function show_so_details_modal(frm, so_name, on_select_callback) {
 			(so.custom_route_details || [])
 				.map(
 					(r, i) => `
-            <tr>
-                <td style="padding: 4px 8px;">${i + 1}</td>
-                <td style="padding: 4px 8px;">${r.activity || "-"}</td>
-                <td style="padding: 4px 8px;">${r.loading || "-"} &rarr; ${
+			<tr>
+				<td style="padding: 4px 8px;">${i + 1}</td>
+				<td style="padding: 4px 8px;">${r.activity || "-"}</td>
+				<td style="padding: 4px 8px;">${r.loading || "-"} &rarr; ${
 						r.off_loading || "-"
 					}</td>
-                <td style="padding: 4px 8px;">${r.route_type || "-"}</td>
-                <td style="padding: 4px 8px; text-align: right;">${format_currency(
+				<td style="padding: 4px 8px;">${r.route_type || "-"}</td>
+				<td style="padding: 4px 8px; text-align: right;">${format_currency(
 					r.trip_amount || 0
 				)}</td>
-            </tr>
-        `
+			</tr>
+		`
 				)
 				.join("") ||
 			'<tr><td colspan="5" class="text-muted text-center py-2">No Routes</td></tr>';
 
 		let content = `
-            <div style="font-size: 12.5px;">
-                <div class="row" style="margin-bottom: 12px;">
-                    <div class="col-xs-6 col-sm-4"><strong>Customer:</strong> ${frappe.utils.escape_html(
+			<div style="font-size: 12.5px;">
+				<div class="row" style="margin-bottom: 12px;">
+					<div class="col-xs-6 col-sm-4"><strong>Customer:</strong> ${frappe.utils.escape_html(
 						so.customer || "-"
 					)}</div>
-                    <div class="col-xs-6 col-sm-4"><strong>Project:</strong> ${frappe.utils.escape_html(
+					<div class="col-xs-6 col-sm-4"><strong>Project:</strong> ${frappe.utils.escape_html(
 						so.custom_project_name || so.custom_booking_project || "-"
 					)}</div>
-                    <div class="col-xs-6 col-sm-4"><strong>Operation:</strong> <span class="badge badge-info">${frappe.utils.escape_html(
+					<div class="col-xs-6 col-sm-4"><strong>Operation:</strong> <span class="badge badge-info">${frappe.utils.escape_html(
 						so.custom_operation_type || "-"
 					)}</span></div>
-                    <div class="col-xs-6 col-sm-4 mt-2"><strong>Booking / Order:</strong> ${frappe.utils.escape_html(
+					<div class="col-xs-6 col-sm-4 mt-2"><strong>Booking / Order:</strong> ${frappe.utils.escape_html(
 						so.custom_order_number_or_cro_number || "-"
 					)}</div>
-                    <div class="col-xs-6 col-sm-4 mt-2"><strong>CRO Number:</strong> ${frappe.utils.escape_html(
+					<div class="col-xs-6 col-sm-4 mt-2"><strong>CRO Number:</strong> ${frappe.utils.escape_html(
 						so.custom_cro_number || "-"
 					)}</div>
-                </div>
+				</div>
 
-                <h6 class="text-muted font-weight-bold" style="margin-top: 15px; margin-bottom: 6px;">CONTAINERS (${
+				<h6 class="text-muted font-weight-bold" style="margin-top: 15px; margin-bottom: 6px;">CONTAINERS (${
 					(so.custom_containers || []).length
 				})</h6>
-                <div style="max-height: 140px; overflow-y: auto; border: 1px solid var(--border-color, #e2e8f0); border-radius: 4px;">
-                    <table class="table table-bordered table-condensed table-striped" style="margin-bottom: 0; font-size: 11.5px;">
-                        <thead>
-                            <tr class="text-muted">
-                                <th style="width: 30px; padding: 4px 8px;">#</th>
-                                <th style="padding: 4px 8px;">Container No</th>
-                                <th style="padding: 4px 8px;">Type</th>
-                                <th style="padding: 4px 8px;">Seal</th>
-                                <th style="padding: 4px 8px;">Weight</th>
-                            </tr>
-                        </thead>
-                        <tbody>${containers_html}</tbody>
-                    </table>
-                </div>
+				<div style="max-height: 140px; overflow-y: auto; border: 1px solid var(--border-color, #e2e8f0); border-radius: 4px;">
+					<table class="table table-bordered table-condensed table-striped" style="margin-bottom: 0; font-size: 11.5px;">
+						<thead>
+							<tr class="text-muted">
+								<th style="width: 30px; padding: 4px 8px;">#</th>
+								<th style="padding: 4px 8px;">Container No</th>
+								<th style="padding: 4px 8px;">Type</th>
+								<th style="padding: 4px 8px;">Seal</th>
+								<th style="padding: 4px 8px;">Weight</th>
+							</tr>
+						</thead>
+						<tbody>${containers_html}</tbody>
+					</table>
+				</div>
 
-                <h6 class="text-muted font-weight-bold" style="margin-top: 15px; margin-bottom: 6px;">ROUTES (${
+				<h6 class="text-muted font-weight-bold" style="margin-top: 15px; margin-bottom: 6px;">ROUTES (${
 					(so.custom_route_details || []).length
 				})</h6>
-                <div style="max-height: 140px; overflow-y: auto; border: 1px solid var(--border-color, #e2e8f0); border-radius: 4px;">
-                    <table class="table table-bordered table-condensed table-striped" style="margin-bottom: 0; font-size: 11.5px;">
-                        <thead>
-                            <tr class="text-muted">
-                                <th style="width: 30px; padding: 4px 8px;">#</th>
-                                <th style="padding: 4px 8px;">Activity</th>
-                                <th style="padding: 4px 8px;">Route</th>
-                                <th style="padding: 4px 8px;">Type</th>
-                                <th style="padding: 4px 8px; text-align: right;">Amount</th>
-                            </tr>
-                        </thead>
-                        <tbody>${routes_html}</tbody>
-                    </table>
-                </div>
-            </div>
-        `;
+				<div style="max-height: 140px; overflow-y: auto; border: 1px solid var(--border-color, #e2e8f0); border-radius: 4px;">
+					<table class="table table-bordered table-condensed table-striped" style="margin-bottom: 0; font-size: 11.5px;">
+						<thead>
+							<tr class="text-muted">
+								<th style="width: 30px; padding: 4px 8px;">#</th>
+								<th style="padding: 4px 8px;">Activity</th>
+								<th style="padding: 4px 8px;">Route</th>
+								<th style="padding: 4px 8px;">Type</th>
+								<th style="padding: 4px 8px; text-align: right;">Amount</th>
+							</tr>
+						</thead>
+						<tbody>${routes_html}</tbody>
+					</table>
+				</div>
+			</div>
+		`;
 
 		let dialog = new frappe.ui.Dialog({
 			title: __("Project Booking Details: {0}", [so_name]),
