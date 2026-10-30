@@ -1,13 +1,10 @@
-# Copyright (c) 2026, atta and contributors
-# For license information, please see license.txt
-
 import json
 import re
 
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, flt, get_link_to_form, now_datetime
+from frappe.utils import cint, flt, get_link_to_form, getdate, now_datetime
 
 from fleeto.api.project_route import get_project_route_billing_amounts
 from fleeto.api.project_waybill import apply_way_bill_status_timestamps, validate_way_bill_status_transition
@@ -69,6 +66,10 @@ class ProjectWaybill(Document):
 		self._validate_container_renames_against_eir()
 		self._validate_row_limits()
 		self._sync_pod_audit_fields()
+		self._sync_transporter_from_vehicle()
+		# Totals must be calculated BEFORE the write so they are persisted
+		self._calculate_and_set_trip_totals()
+		self._round_trip_totals()
 		validate_way_bill_status_transition(self)
 		apply_way_bill_status_timestamps(self)
 		self.sync_containers_to_sales_order()  # NEW: seal edits after submit also sync to SO
@@ -83,6 +84,34 @@ class ProjectWaybill(Document):
 			self.is_internal_supplier = cint(
 				frappe.db.get_value("Supplier", transporter, "is_internal_supplier")
 			)
+
+	def _update_vehicle_transporter(self):
+		"""
+		Push the waybill's transporter back to Vehicle.custom_transporter,
+		but only when the transporter was actually changed on this waybill.
+		"""
+		if not self.vehicle or not self.transporter:
+			return
+		if self.docstatus == 2:
+			return
+
+		# Only react to a real change (or a brand-new waybill), so re-saving an
+		# old waybill never overwrites a newer Vehicle value.
+		previous = None if self.is_new() else self.get_doc_before_save()
+		if previous and (previous.get("transporter") or "") == (self.transporter or ""):
+			return
+
+		current = frappe.db.get_value("Vehicle", self.vehicle, "custom_transporter")
+		if current == self.transporter:
+			return
+
+		frappe.db.set_value(
+			"Vehicle",
+			self.vehicle,
+			"custom_transporter",
+			self.transporter,
+			update_modified=False,
+		)
 
 	def _sync_pod_audit_fields(self):
 		previous = None if self.is_new() else self.get_doc_before_save()
@@ -184,25 +213,19 @@ class ProjectWaybill(Document):
 		self.set_non_chargeable_on_damage()
 
 	def on_update(self):
+		self._update_vehicle_transporter()
 		if getattr(self, "_action", None) == "submit":
 			return
 		self._sync_trip_allocation_if_needed()
 		self.update_booking_status_by_route_completion()
-		self._calculate_and_set_trip_totals()
 
 	def after_insert(self):
 		self.update_booking_status_by_route_completion()
 
-	# def on_update_after_submit(self):
-	# 	self._sync_trip_allocation_if_needed()
-	# 	self.update_booking_status_by_route_completion()
-	# 	self._calculate_and_set_trip_totals()
-	# 	self._handle_expense_adjustments_after_submit()
-
 	def on_update_after_submit(self):
+		self._update_vehicle_transporter()
 		self._sync_trip_allocation_if_needed()
 		self.update_booking_status_by_route_completion()
-		self._persist_trip_totals()
 		self._handle_expense_adjustments_after_submit()
 
 	def on_trash(self):
@@ -443,8 +466,6 @@ class ProjectWaybill(Document):
 
 	def _calculate_and_set_trip_totals(self):
 		"""Calculates total_trip_km, total_diesel_cost, total_trip_amount, and legs from child tables."""
-		print(not self.is_internal_supplier)
-		print(self.is_internal_supplier)
 		if self.transporter and not self.is_internal_supplier:
 			self.total_diesel_cost = 0
 			self.total_trip_amount = 0
@@ -488,29 +509,6 @@ class ProjectWaybill(Document):
 		if routes:
 			self.loading_location = routes[0].get("loading") or ""
 			self.delivery_location = routes[-1].get("off_loading") or ""
-
-	def _persist_trip_totals(self):
-		self._calculate_and_set_trip_totals()
-		self._round_trip_totals()
-
-		values = {
-			"total_trip_km": self.total_trip_km,
-			"total_diesel_cost": self.total_diesel_cost,
-			"total_trip_amount": self.total_trip_amount,
-			"legs": self.legs,
-			"loading_location": self.loading_location,
-			"delivery_location": self.delivery_location,
-		}
-		for fieldname in (
-			"custom_total_trip_km",
-			"custom_total_diesel_cost",
-			"custom_total_trip_amount",
-			"custom_legs",
-		):
-			if self.meta.has_field(fieldname):
-				values[fieldname] = self.get(fieldname)
-
-		self.db_set(values, update_modified=False)
 
 	def _sync_trip_allocation_if_needed(self):
 		if int(self.docstatus or 0) != 1 and getattr(self, "_action", None) != "cancel":
@@ -1753,14 +1751,14 @@ def get_project_operation_templates(doctype, txt, searchfield, start, page_len, 
 
 	return frappe.db.sql(
 		"""
-        SELECT DISTINCT child.operation_template
-        FROM `tabOperations Table` child
-        WHERE child.parent = %(project)s
-        AND child.parenttype = 'Project'
-        AND child.operation_template LIKE %(txt)s
-        ORDER BY child.operation_template ASC
-        LIMIT %(page_len)s OFFSET %(start)s
-    """,
+		SELECT DISTINCT child.operation_template
+		FROM `tabOperations Table` child
+		WHERE child.parent = %(project)s
+		AND child.parenttype = 'Project'
+		AND child.operation_template LIKE %(txt)s
+		ORDER BY child.operation_template ASC
+		LIMIT %(page_len)s OFFSET %(start)s
+	""",
 		{"project": project, "txt": f"%{txt}%", "start": start, "page_len": page_len},
 	)
 
@@ -1816,15 +1814,56 @@ def unflag_submitted_child_records(docname, doctype):
 	return True
 
 
-@frappe.whitelist()
-def get_previous_outsource_fleet_by_reference(vehicle=None, driver=None, current_waybill=None):
-	"""
-	Finds the most recent outsourced waybill matching either the vehicle or the driver,
-	returning the corresponding driver/vehicle and transporter.
-	"""
-	if not vehicle and not driver:
-		return {}
+# ---------------------------------------------------------------------------
+# Outsourced fleet lookup
+#   Priority 1: Fleet Outsource Transport Import (imported rows)
+#   Priority 2: previous outsourced Project Waybill
+#   If both exist the more recent date wins; on the same date the import wins.
+# ---------------------------------------------------------------------------
+def _get_latest_import_fleet(vehicle=None, driver=None):
+	"""Latest row from Fleet Outsource Transport Import (priority 1).
 
+	- only imports with status 'Imported' (dry-run previews are ignored)
+	- only rows that have both driver and vehicle and are not errors
+	"""
+	if vehicle:
+		match = "item.vehicle = %(vehicle)s AND IFNULL(item.driver, '') != ''"
+	else:
+		match = "item.driver = %(driver)s AND IFNULL(item.vehicle, '') != ''"
+
+	rows = frappe.db.sql(
+		f"""
+		SELECT
+			item.vehicle,
+			item.driver,
+			item.driver_name,
+			item.transporter,
+			COALESCE(item.imported_date, imp.import_date) AS date,
+			imp.name AS source_name
+		FROM `tabFleet Outsource Transport Import Item` item
+		INNER JOIN `tabFleet Outsource Transport Import` imp ON imp.name = item.parent
+		WHERE item.parenttype = 'Fleet Outsource Transport Import'
+			AND imp.status = 'Imported'
+			AND imp.docstatus < 2
+			AND IFNULL(item.import_status, '') != 'Error'
+			AND IFNULL(item.transporter, '') != ''
+			AND {match}
+		ORDER BY COALESCE(item.imported_date, imp.import_date) DESC, imp.creation DESC, item.idx DESC
+		LIMIT 1
+		""",
+		{"vehicle": vehicle, "driver": driver},
+		as_dict=True,
+	)
+	if not rows:
+		return None
+
+	row = rows[0]
+	row["source"] = "Fleet Outsource Transport Import"
+	return row
+
+
+def _get_latest_waybill_fleet(vehicle=None, driver=None, current_waybill=None):
+	"""Latest outsourced Project Waybill (priority 2)."""
 	filters = [
 		["outsource_transport", "=", 1],
 		["docstatus", "<", 2],
@@ -1835,19 +1874,60 @@ def get_previous_outsource_fleet_by_reference(vehicle=None, driver=None, current
 
 	if vehicle:
 		filters.append(["vehicle", "=", vehicle])
-	elif driver:
+	else:
 		filters.append(["driver", "=", driver])
 
-	return (
-		frappe.db.get_value(
-			"Project Waybill",
-			filters=filters,
-			fieldname=["vehicle", "driver", "transporter"],
-			as_dict=True,
-			order_by="creation desc",
-		)
-		or {}
+	row = frappe.db.get_value(
+		"Project Waybill",
+		filters=filters,
+		fieldname=["name", "vehicle", "driver", "driver_name", "transporter", "posting_date", "creation"],
+		as_dict=True,
+		order_by="posting_date desc, creation desc",
 	)
+	if not row:
+		return None
+
+	row["date"] = row.get("posting_date") or getdate(row.get("creation"))
+	row["source"] = "Project Waybill"
+	row["source_name"] = row.pop("name")
+	return row
+
+
+@frappe.whitelist()
+def get_previous_outsource_fleet_by_reference(vehicle=None, driver=None, current_waybill=None):
+	"""
+	Returns driver / vehicle / transporter for an outsourced waybill.
+
+	Priority:
+	  1. Fleet Outsource Transport Import (imported rows)
+	  2. Previous outsourced Project Waybill
+	If both exist, the more recent date wins; on the same date the import wins.
+	The result also carries `source`, `source_name` and `date` so the UI can say where it came from.
+	"""
+	if not vehicle and not driver:
+		return {}
+
+	import_row = _get_latest_import_fleet(vehicle, driver)
+	waybill_row = _get_latest_waybill_fleet(vehicle, driver, current_waybill)
+
+	if import_row and waybill_row:
+		# the waybill only beats the import when it is strictly newer
+		chosen = waybill_row if getdate(waybill_row["date"]) > getdate(import_row["date"]) else import_row
+	else:
+		chosen = import_row or waybill_row
+
+	if not chosen:
+		return {}
+
+	return {
+		"vehicle": chosen.get("vehicle"),
+		"driver": chosen.get("driver"),
+		"driver_name": chosen.get("driver_name"),
+		"transporter": chosen.get("transporter"),
+		"source": chosen.get("source"),
+		"source_name": chosen.get("source_name"),
+		"date": str(chosen.get("date")),
+	}
 
 
 @frappe.whitelist()
@@ -1985,35 +2065,35 @@ def search_sales_orders_for_waybill(search_text=""):
 
 	return frappe.db.sql(
 		"""
-        SELECT
-            so.name,
-            so.customer,
-            so.project,
-            so.custom_booking_project,
-            so.custom_order_number_or_cro_number,
-            so.custom_cro_number,
-            so.custom_operation_type,
-            GROUP_CONCAT(DISTINCT bc.container_number SEPARATOR ', ') AS container_numbers
-        FROM `tabSales Order` so
-        LEFT JOIN `tabBooking Container` bc
-            ON bc.parent = so.name
-            AND bc.parentfield = 'custom_containers'
-            AND IFNULL(bc.container_number, '') != ''
-        WHERE so.docstatus = 1
-          AND (
-                so.name LIKE %(term)s
-                OR IFNULL(so.custom_order_number_or_cro_number, '') LIKE %(term)s
-                OR IFNULL(so.custom_cro_number, '') LIKE %(term)s
-                OR IFNULL(so.customer, '') LIKE %(term)s
-                OR IFNULL(so.project, '') LIKE %(term)s
-                OR IFNULL(so.custom_booking_project, '') LIKE %(term)s
-                OR IFNULL(so.custom_operation_type, '') LIKE %(term)s
-                OR IFNULL(bc.container_number, '') LIKE %(term)s
-          )
-        GROUP BY so.name
-        ORDER BY so.creation DESC
-        LIMIT 25
-    """,
+		SELECT
+			so.name,
+			so.customer,
+			so.project,
+			so.custom_booking_project,
+			so.custom_order_number_or_cro_number,
+			so.custom_cro_number,
+			so.custom_operation_type,
+			GROUP_CONCAT(DISTINCT bc.container_number SEPARATOR ', ') AS container_numbers
+		FROM `tabSales Order` so
+		LEFT JOIN `tabBooking Container` bc
+			ON bc.parent = so.name
+			AND bc.parentfield = 'custom_containers'
+			AND IFNULL(bc.container_number, '') != ''
+		WHERE so.docstatus = 1
+		  AND (
+				so.name LIKE %(term)s
+				OR IFNULL(so.custom_order_number_or_cro_number, '') LIKE %(term)s
+				OR IFNULL(so.custom_cro_number, '') LIKE %(term)s
+				OR IFNULL(so.customer, '') LIKE %(term)s
+				OR IFNULL(so.project, '') LIKE %(term)s
+				OR IFNULL(so.custom_booking_project, '') LIKE %(term)s
+				OR IFNULL(so.custom_operation_type, '') LIKE %(term)s
+				OR IFNULL(bc.container_number, '') LIKE %(term)s
+		  )
+		GROUP BY so.name
+		ORDER BY so.creation DESC
+		LIMIT 25
+	""",
 		{"term": search_term},
 		as_dict=True,
 	)

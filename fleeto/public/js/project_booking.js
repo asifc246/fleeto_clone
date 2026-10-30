@@ -248,6 +248,34 @@ if (frm.doc.docstatus === 1) {
             setup_activity_tooltips(frm);
             update_all_row_tooltips(frm);
         });
+
+        frappe.db.get_single_value("Fleeto Settings", "advanced_updation_user_role")
+        .then(role => {
+            const allowed_role = role || "System Manager";
+
+            const target_fields = [
+                "custom_yard", "custom_operation_type", "custom_order_number_or_cro_number",
+                "custom_cro_number", "custom_shipment_number", "custom_delivery_number",
+                "custom_transporter", "custom_remarks", "custom_container_qty",
+                "custom_container_type", "custom_weight", "custom_truck_qty",
+                "custom_material", "custom_material_customer_name", "custom_trailer_type",
+                "custom_pallet_qty", "custom_shipment_type", "custom_to_type",
+                "custom_shipping_line", "custom_vessel", "custom_voy", "custom_pol",
+                "custom_plant", "custom_vessel_departure_date", "custom_total_diesel_cost",
+                "custom_total_trip_km", "custom_total_trip_amount", "custom_legs"
+            ];
+
+            // Filter only the target fields that have allow_on_submit enabled in the DocType
+            const eligible_fields = target_fields.filter(fieldname => {
+                const df = frappe.meta.get_docfield(frm.doctype, fieldname);
+                return df && df.allow_on_submit;
+            });
+
+            // Apply permission check to each filtered field
+            eligible_fields.forEach(fieldname => {
+                setPostSubmitFieldPermission(frm, fieldname, allowed_role);
+            });
+        });
     },
 
     custom_operation_template(frm) {
@@ -3053,4 +3081,12 @@ function setup_typeahead_datalist(frm, fieldname, api_method) {
             });
         }
     });
+}
+
+function setPostSubmitFieldPermission(frm, fieldname, allowedRole) {
+	if (frm.doc.docstatus === 1) {
+		const canEdit = frappe.user.has_role(allowedRole);
+		frm.set_df_property(fieldname, "read_only", canEdit ? 0 : 1);
+		frm.refresh_field(fieldname);
+	}
 }
