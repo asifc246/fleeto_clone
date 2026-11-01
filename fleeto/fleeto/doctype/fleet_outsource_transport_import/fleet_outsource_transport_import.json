@@ -7,10 +7,13 @@
  "engine": "InnoDB",
  "field_order": [
   "import_date",
+  "import_time",
   "source_file",
-  "naming_series",
   "column_break_1",
+  "naming_series",
   "status",
+  "import_mode",
+  "update_masters",
   "dry_run",
   "section_items",
   "items",
@@ -104,12 +107,31 @@
    "fieldtype": "Select",
    "label": "Naming Series",
    "options": "FI-.YYYY.-.#####"
+  },
+  {
+   "default": "Now",
+   "fieldname": "import_time",
+   "fieldtype": "Time",
+   "label": "Import Time"
+  },
+  {
+   "fieldname": "import_mode",
+   "fieldtype": "Select",
+   "label": "Import Mode",
+   "options": "Replace All Items\nUpdate Existing Items"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.import_mode=='Update Existing Items'",
+   "fieldname": "update_masters",
+   "fieldtype": "Check",
+   "label": "Also Update Driver / Vehicle / Supplier Records"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-10-30 20:51:27.579410",
+ "modified": "2026-10-31 16:22:30.852782",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleet Outsource Transport Import",

@@ -233,11 +233,13 @@
    "label": "Route & Mileage"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "loading_location",
    "fieldtype": "Data",
    "label": "Loading Location (From)"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "delivery_location",
    "fieldtype": "Data",
    "label": "Delivery Location (To)"
@@ -863,8 +865,13 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
- "links": [],
- "modified": "2026-10-30 16:23:30.182814",
+ "links": [
+  {
+   "link_doctype": "EIR",
+   "link_fieldname": "project_waybill"
+  }
+ ],
+ "modified": "2026-10-31 10:06:53.630489",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",

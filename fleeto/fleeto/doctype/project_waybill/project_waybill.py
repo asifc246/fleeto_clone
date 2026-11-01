@@ -1,10 +1,12 @@
 import json
 import re
+from datetime import datetime as _datetime
+from datetime import time as _time
 
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, flt, get_link_to_form, getdate, now_datetime
+from frappe.utils import cint, flt, get_datetime, get_link_to_form, get_time, getdate, now_datetime
 
 from fleeto.api.project_route import get_project_route_billing_amounts
 from fleeto.api.project_waybill import apply_way_bill_status_timestamps, validate_way_bill_status_transition
@@ -1818,8 +1820,15 @@ def unflag_submitted_child_records(docname, doctype):
 # Outsourced fleet lookup
 #   Priority 1: Fleet Outsource Transport Import (imported rows)
 #   Priority 2: previous outsourced Project Waybill
-#   If both exist the more recent date wins; on the same date the import wins.
+#   If both exist the more recent date AND time wins; at the exact same moment the import wins.
 # ---------------------------------------------------------------------------
+def _to_datetime(date_value, time_value=None):
+	"""Combine a Date and an optional Time (str / time / timedelta) into one datetime."""
+	day = getdate(date_value)
+	clock = get_time(time_value) if time_value else _time.min
+	return _datetime.combine(day, clock)
+
+
 def _get_latest_import_fleet(vehicle=None, driver=None):
 	"""Latest row from Fleet Outsource Transport Import (priority 1).
 
@@ -1839,6 +1848,7 @@ def _get_latest_import_fleet(vehicle=None, driver=None):
 			item.driver_name,
 			item.transporter,
 			COALESCE(item.imported_date, imp.import_date) AS date,
+			COALESCE(item.imported_time, imp.import_time) AS time,
 			imp.name AS source_name
 		FROM `tabFleet Outsource Transport Import Item` item
 		INNER JOIN `tabFleet Outsource Transport Import` imp ON imp.name = item.parent
@@ -1848,7 +1858,11 @@ def _get_latest_import_fleet(vehicle=None, driver=None):
 			AND IFNULL(item.import_status, '') != 'Error'
 			AND IFNULL(item.transporter, '') != ''
 			AND {match}
-		ORDER BY COALESCE(item.imported_date, imp.import_date) DESC, imp.creation DESC, item.idx DESC
+		ORDER BY
+			COALESCE(item.imported_date, imp.import_date) DESC,
+			COALESCE(item.imported_time, imp.import_time) DESC,
+			imp.creation DESC,
+			item.idx DESC
 		LIMIT 1
 		""",
 		{"vehicle": vehicle, "driver": driver},
@@ -1858,6 +1872,7 @@ def _get_latest_import_fleet(vehicle=None, driver=None):
 		return None
 
 	row = rows[0]
+	row["moment"] = _to_datetime(row.get("date"), row.get("time"))
 	row["source"] = "Fleet Outsource Transport Import"
 	return row
 
@@ -1880,14 +1895,26 @@ def _get_latest_waybill_fleet(vehicle=None, driver=None, current_waybill=None):
 	row = frappe.db.get_value(
 		"Project Waybill",
 		filters=filters,
-		fieldname=["name", "vehicle", "driver", "driver_name", "transporter", "posting_date", "creation"],
+		fieldname=[
+			"name",
+			"vehicle",
+			"driver",
+			"driver_name",
+			"transporter",
+			"posting_date",
+			"posting_time",
+			"creation",
+		],
 		as_dict=True,
-		order_by="posting_date desc, creation desc",
+		order_by="posting_date desc, posting_time desc, creation desc",
 	)
 	if not row:
 		return None
 
-	row["date"] = row.get("posting_date") or getdate(row.get("creation"))
+	if row.get("posting_date"):
+		row["moment"] = _to_datetime(row.get("posting_date"), row.get("posting_time"))
+	else:
+		row["moment"] = get_datetime(row.get("creation"))
 	row["source"] = "Project Waybill"
 	row["source_name"] = row.pop("name")
 	return row
@@ -1901,7 +1928,7 @@ def get_previous_outsource_fleet_by_reference(vehicle=None, driver=None, current
 	Priority:
 	  1. Fleet Outsource Transport Import (imported rows)
 	  2. Previous outsourced Project Waybill
-	If both exist, the more recent date wins; on the same date the import wins.
+	If both exist, the more recent date AND time wins; at the exact same moment the import wins.
 	The result also carries `source`, `source_name` and `date` so the UI can say where it came from.
 	"""
 	if not vehicle and not driver:
@@ -1912,7 +1939,7 @@ def get_previous_outsource_fleet_by_reference(vehicle=None, driver=None, current
 
 	if import_row and waybill_row:
 		# the waybill only beats the import when it is strictly newer
-		chosen = waybill_row if getdate(waybill_row["date"]) > getdate(import_row["date"]) else import_row
+		chosen = waybill_row if waybill_row["moment"] > import_row["moment"] else import_row
 	else:
 		chosen = import_row or waybill_row
 
@@ -1926,7 +1953,7 @@ def get_previous_outsource_fleet_by_reference(vehicle=None, driver=None, current
 		"transporter": chosen.get("transporter"),
 		"source": chosen.get("source"),
 		"source_name": chosen.get("source_name"),
-		"date": str(chosen.get("date")),
+		"date": str(chosen.get("moment")),
 	}
 
 
