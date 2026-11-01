@@ -3,7 +3,7 @@ import re
 
 import frappe
 from frappe.model.document import Document
-from frappe.utils import today
+from frappe.utils import cint, nowtime, today
 from frappe.utils.xlsxutils import read_xlsx_file_from_attached_file
 
 # Excel column order / header names in the template
@@ -22,6 +22,7 @@ VEHICLE_OWNER_FIELD = "custom_owner"              # Vehicle -> Vehicles Owner li
 OWNER_DOCTYPE = "Vehicles Owner"                  # outsourced waybills only list vehicles whose owner has third_party = 1
 DRIVER_TYPE_FIELD = "custom_driver_type"
 DRIVER_TYPE_VALUE = "Hired Employee"
+DRIVER_TRANSPORTER_FIELD = "transporter"          # Driver -> Supplier link (external driver)
 IMPORT_FLAG_FIELD = "created_via_import"           # optional Check field
 # -------------------------------------------------------------------------------
 
@@ -200,7 +201,7 @@ def get_or_create_vehicle(plate, transporter, make=None, model=None, odometer=0,
     })
     # if frappe.get_meta("Vehicle").has_field(VEHICLE_OWNER_FIELD):
     #     doc.set(VEHICLE_OWNER_FIELD, get_third_party_owner(transporter))
-    # _flag_import(doc)
+    _flag_import(doc)
     doc.insert(ignore_permissions=True)
 
     if cache is not None:
@@ -215,10 +216,10 @@ def get_or_create_driver(full_name, iqama, phone=None, transporter=None,
 
     if not full_name:
         frappe.throw("Driver name is required.")
-    if not iqama_n and not phone_n:
-        frappe.throw(f"Iqama number (or phone) is required for driver {full_name}.")
-    if iqama_n and len(iqama_n) != 10:
-        frappe.throw(f"Iqama number for {full_name} must be 10 digits, got '{iqama_n}'.")
+    # if not iqama_n and not phone_n:
+    #     frappe.throw(f"Iqama number (or phone) is required for driver {full_name}.")
+    # if iqama_n and len(iqama_n) != 10:
+    #     frappe.throw(f"Iqama number for {full_name} must be 10 digits, got '{iqama_n}'.")
 
     ckey = ("driver", iqama_n or phone_n)
     if cache is not None and ckey in cache:
@@ -236,7 +237,6 @@ def get_or_create_driver(full_name, iqama, phone=None, transporter=None,
         "status": "Active",
         DRIVER_IQAMA_FIELD: iqama_n,
         DRIVER_PHONE_FIELD: phone_n,
-        "custom_driver_type":"Hired Employee"
     })
     if transporter:
         doc.transporter = transporter
@@ -263,17 +263,186 @@ def vehicle_warning(vehicle, was_created):
             "so it will not be listed in outsourced waybills")
 
 
+# ------------------------------------------------------------ master record updates ---
+def plan_master_changes(rec, supplier, vehicle, driver, preview=False):
+    """Changes the file asks for on EXISTING Supplier / Vehicle / Driver records.
+
+    Rules: only values that are filled in the file are applied (a blank never wipes a master),
+    the iqama is only filled in when the master has none (it is the matching key),
+    and the vehicle owner follows the transporter only for third-party vehicles.
+    Nothing is written here, so it is safe for the preview."""
+    changes = []
+
+    def add(doctype, name, field, label, old, new):
+        if frappe.get_meta(doctype).has_field(field):
+            changes.append({"doctype": doctype, "name": name, "field": field,
+                            "label": label, "old": clean(old), "new": clean(new)})
+
+    file_supplier_name = clean(rec.get("transporter"))
+    new_supplier = supplier or (f"(new) {file_supplier_name}" if preview and file_supplier_name else None)
+
+    if supplier and not cint(frappe.db.get_value("Supplier", supplier, "is_transporter")):
+        add("Supplier", supplier, "is_transporter", "Is Transporter", "0", "1")
+
+    if vehicle and new_supplier:
+        old = frappe.db.get_value("Vehicle", vehicle, VEHICLE_TRANSPORTER_FIELD)
+        if clean(old) != clean(new_supplier):
+            add("Vehicle", vehicle, VEHICLE_TRANSPORTER_FIELD, "Transporter", old, new_supplier)
+            if is_third_party_vehicle(vehicle):
+                owner_label = (frappe.db.get_value("Supplier", supplier, "supplier_name") if supplier else None) \
+                    or file_supplier_name
+                old_owner = frappe.db.get_value("Vehicle", vehicle, VEHICLE_OWNER_FIELD)
+                if owner_label and clean(old_owner) != clean(owner_label):
+                    add("Vehicle", vehicle, VEHICLE_OWNER_FIELD, "Owner", old_owner, owner_label)
+
+    if driver:
+        data = frappe.db.get_value(
+            "Driver", driver,
+            ["full_name", DRIVER_PHONE_FIELD, DRIVER_TRANSPORTER_FIELD, DRIVER_IQAMA_FIELD],
+            as_dict=True,
+        ) or {}
+
+        new_name = clean(rec.get("driver_name"))
+        if new_name and clean(data.get("full_name")) != new_name:
+            add("Driver", driver, "full_name", "Name", data.get("full_name"), new_name)
+
+        new_phone = normalize_phone(rec.get("phone"))
+        if new_phone and normalize_phone(data.get(DRIVER_PHONE_FIELD)) != new_phone:
+            add("Driver", driver, DRIVER_PHONE_FIELD, "Phone", data.get(DRIVER_PHONE_FIELD), new_phone)
+
+        if new_supplier and clean(data.get(DRIVER_TRANSPORTER_FIELD)) != clean(new_supplier):
+            add("Driver", driver, DRIVER_TRANSPORTER_FIELD, "Transporter",
+                data.get(DRIVER_TRANSPORTER_FIELD), new_supplier)
+
+        new_iqama = normalize_iqama(rec.get("iqama"))
+        if new_iqama and not clean(data.get(DRIVER_IQAMA_FIELD)):
+            add("Driver", driver, DRIVER_IQAMA_FIELD, "Iqama (was empty)", "", new_iqama)
+
+    return changes
+
+
+def apply_master_changes(changes, supplier):
+    """Write the planned changes. One save per record, so validations and version history run."""
+    grouped = {}
+    for ch in changes:
+        grouped.setdefault((ch["doctype"], ch["name"]), []).append(ch)
+
+    for (doctype, name), items in grouped.items():
+        doc = frappe.get_doc(doctype, name)
+        for ch in items:
+            if ch["field"] == "is_transporter":
+                value = 1
+            elif ch["field"] == VEHICLE_OWNER_FIELD:
+                value = get_third_party_owner(supplier)  # find or create the third-party owner
+            else:
+                value = ch["new"]
+            doc.set(ch["field"], value)
+        doc.save(ignore_permissions=True)
+
+
+def describe_master_changes(changes):
+    if not changes:
+        return ""
+    parts = [f"{c['doctype']} {c['name']}: {c['label']} {c['old'] or '-'} -> {c['new'] or '-'}" for c in changes]
+    return "Masters: " + "; ".join(parts)
+
+
+UPDATE_MODE = "Update Existing Items"
+
+# fields of an item that make up its fleet data (a change in any of them makes the row "updated")
+FIELD_LABELS = {
+    "driver": "Driver",
+    "driver_name": "Driver Name",
+    "driver_iqama_number": "Iqama",
+    "driver_phone_number": "Phone",
+    "transporter": "Transporter",
+}
+TRACKED_FIELDS = ("driver", "driver_name", "driver_iqama_number", "driver_phone_number", "vehicle", "transporter")
+
+
+def _diff(row, values):
+    """[(label, old, new)] for every field of `row` whose value differs from `values`."""
+    changes = []
+    for field, label in FIELD_LABELS.items():
+        old, new = clean(row.get(field)), clean(values.get(field))
+        if old != new:
+            changes.append((label, old, new))
+    return changes
+
+
+def _describe(changes):
+    return "; ".join(f"{label}: {old or '-'} -> {new or '-'}" for label, old, new in changes)[:500]
+
+
 class FleetOutsourceTransportImport(Document):
     def before_validate(self):
         self.import_date = self.import_date or today()
-        # stamp the import date on every child row
+        self.import_time = self.import_time or nowtime()
+        # rows that have no stamp yet take the import's date and time
         for row in self.items:
-            row.imported_date = self.import_date
+            row.imported_date = row.imported_date or self.import_date
+            row.imported_time = row.imported_time or self.import_time
 
     def validate(self):
+        self._restamp_changed_rows()
+        self._validate_imported_rows()
         self.remove_duplicate_rows()
         self.total_rows = len(self.items)
         self.error_count = sum(1 for r in self.items if r.import_status == "Error")
+        self.updated_count = sum(1 for r in self.items if r.import_status == "Updated")
+
+    # ------------------------------------------------------------------ manual edits
+    def _restamp_changed_rows(self):
+        """A row edited (or added) by hand on an Imported document becomes the latest data."""
+        if self.is_new() or self.status != "Imported":
+            return
+        before = self.get_doc_before_save()
+        if not before:
+            return
+
+        old_rows = {r.name: r for r in before.get("items") or []}
+        for row in self.items:
+            if row.import_status == "Error":
+                continue
+            prev = old_rows.get(row.name)
+            changed = prev is None or any(
+                clean(row.get(f)) != clean(prev.get(f)) for f in TRACKED_FIELDS
+            )
+            if not changed:
+                continue
+
+            if prev is not None and row.driver != prev.driver and not self.flags.get("skip_snapshot_refresh"):
+                self._refresh_driver_snapshot(row)
+
+            row.imported_date = today()
+            row.imported_time = nowtime()
+            if prev is not None:
+                row.import_status = "Updated"
+                row.message = row.message or "Edited manually"
+
+    def _refresh_driver_snapshot(self, row):
+        """Driver changed by hand: take name / iqama / phone from the new driver."""
+        if not row.driver:
+            return
+        data = frappe.db.get_value(
+            "Driver", row.driver, ["full_name", DRIVER_IQAMA_FIELD, DRIVER_PHONE_FIELD], as_dict=True
+        ) or {}
+        row.driver_name = data.get("full_name") or row.driver_name
+        row.driver_iqama_number = data.get(DRIVER_IQAMA_FIELD) or ""
+        row.driver_phone_number = data.get(DRIVER_PHONE_FIELD) or ""
+
+    def _validate_imported_rows(self):
+        if self.status != "Imported":
+            return
+        for row in self.items:
+            if row.import_status == "Error":
+                continue
+            missing = [
+                label for field, label in (("driver", "Driver"), ("vehicle", "Vehicle"), ("transporter", "Transporter"))
+                if not row.get(field)
+            ]
+            if missing:
+                frappe.throw(f"Row #{row.idx}: {', '.join(missing)} required.")
 
     def remove_duplicate_rows(self):
         """Same driver + vehicle twice in one import is kept once."""
@@ -291,12 +460,8 @@ class FleetOutsourceTransportImport(Document):
             for row in keep:
                 self.append("items", row.as_dict())
 
-    @frappe.whitelist()
-    def run_import(self):
-        """Read the Excel file, create missing masters, fill the child table."""
-        if not self.source_file:
-            frappe.throw("Attach the import file first.")
-
+    # ------------------------------------------------------------------ import / update
+    def _read_file(self):
         rows = read_xlsx_file_from_attached_file(file_url=self.source_file)
         if not rows:
             frappe.throw("The file is empty.")
@@ -307,14 +472,37 @@ class FleetOutsourceTransportImport(Document):
                 + ", ".join(HEADERS)
                 + ". Use the Download Template button."
             )
-        data_rows = rows[1:]  # first row = headers
+        return rows[1:]  # first row = headers
 
+    @staticmethod
+    def _to_rec(line):
+        return dict(zip(COLUMNS, [(str(c).strip() if c is not None else "") for c in line]))
+
+    @frappe.whitelist()
+    def run_import(self):
+        """Read the Excel file, create missing masters, fill or update the child table."""
+        if not self.source_file:
+            frappe.throw("Attach the import file first.")
+
+        # A real import is stamped with the moment it actually runs, so "latest" is accurate
+        # even if this document was created earlier. A dry run keeps its own date and time.
+        if not self.dry_run:
+            self.import_date = today()
+            self.import_time = nowtime()
+
+        data_rows = self._read_file()
+        if self.import_mode == UPDATE_MODE:
+            return self._run_update(data_rows)
+        return self._run_replace(data_rows)
+
+    def _run_replace(self, data_rows):
+        """Rebuild the whole items table from the file."""
         self.items = []
         created = 0
         cache = {}  # one lookup per plate / iqama / supplier for the whole file
 
         for line in data_rows:
-            rec = dict(zip(COLUMNS, [(str(c).strip() if c is not None else "") for c in line]))
+            rec = self._to_rec(line)
             if not any(rec.values()):
                 continue
 
@@ -336,6 +524,7 @@ class FleetOutsourceTransportImport(Document):
 
                 self.append("items", {
                     "imported_date": self.import_date,
+                    "imported_time": self.import_time,
                     "driver": driver,
                     "driver_name": rec["driver_name"],
                     "driver_iqama_number": normalize_iqama(rec["iqama"]),
@@ -347,30 +536,172 @@ class FleetOutsourceTransportImport(Document):
                 })
             except Exception as e:
                 frappe.db.rollback(save_point="row")
-                frappe.log_error(
-                    title="Fleet Outsource Transport Import row failed",
-                    message=f"{self.name}\nRow: {rec}\n\n{frappe.get_traceback()}",
-                )
+                self._log_row_error(rec)
                 # keep the failed row visible in the table with the reason
-                self.append("items", {
-                    "imported_date": self.import_date,
-                    "driver_name": rec.get("driver_name"),
-                    "driver_iqama_number": normalize_iqama(rec.get("iqama")),
-                    "driver_phone_number": normalize_phone(rec.get("phone")),
-                    "import_status": "Error",
-                    "message": str(e)[:500],
-                })
+                self.append("items", self._error_row(rec, e))
 
         self.created_count = created
         self.status = "Previewed" if self.dry_run else "Imported"
         self.save()
         return self.status
 
+    def _run_update(self, data_rows):
+        """Keep the existing items. Rows are matched by vehicle:
+        - same vehicle, different data  -> row updated and re-stamped with the current date/time
+        - same vehicle, same data       -> left untouched (keeps its old date/time)
+        - vehicle not in the table yet  -> added
+        A dry run changes nothing and returns a report for the preview dialog."""
+        if not self.dry_run:
+            # error rows of an earlier run are stale; they come back below if they still fail
+            self.set("items", [r for r in self.items if r.import_status != "Error"])
+            self.flags.skip_snapshot_refresh = True  # keep the values from the file
+
+        existing = {r.vehicle: r for r in self.items if r.vehicle}
+        cache = {}
+        report = []
+        counts = {"New": 0, "Updated": 0, "No change": 0, "Error": 0}
+        created = 0
+
+        for line in data_rows:
+            rec = self._to_rec(line)
+            if not any(rec.values()):
+                continue
+
+            frappe.db.savepoint("row")
+            try:
+                if self.dry_run:
+                    entry = self._preview_update_row(rec, existing)
+                else:
+                    entry = self._apply_update_row(rec, existing, cache)
+                    created += 1 if entry.pop("masters_created", False) else 0
+            except Exception as e:
+                frappe.db.rollback(save_point="row")
+                self._log_row_error(rec)
+                entry = {"action": "Error", "plate": display_plate(rec.get("plate")), "detail": str(e)[:300]}
+                if not self.dry_run:
+                    self.append("items", self._error_row(rec, e))
+
+            counts[entry["action"]] += 1
+            report.append(entry)
+
+        if self.dry_run:
+            # nothing is saved: the user sees the report and decides
+            return {"mode": "update", "preview": report, "counts": counts}
+
+        self.created_count = created
+        self.status = "Imported"
+        self.save()
+        return {"mode": "update", "status": self.status, "counts": counts}
+
+    def _apply_update_row(self, rec, existing, cache):
+        supplier, s_new = get_or_create_supplier(rec["transporter"], cache=cache)
+        vehicle, v_new = get_or_create_vehicle(rec["plate"], transporter=supplier, cache=cache)
+        driver, d_new = get_or_create_driver(
+            rec["driver_name"], rec["iqama"], phone=rec["phone"], transporter=supplier, cache=cache
+        )
+        masters_created = s_new or v_new or d_new
+        plate = display_plate(rec["plate"])
+        values = {
+            "driver": driver,
+            "driver_name": clean(rec["driver_name"]),
+            "driver_iqama_number": normalize_iqama(rec["iqama"]),
+            "driver_phone_number": normalize_phone(rec["phone"]),
+            "transporter": supplier,
+        }
+
+        # opt-in: bring the existing Supplier / Vehicle / Driver records in line with the file
+        master_changes = []
+        if cint(self.update_masters):
+            master_changes = plan_master_changes(rec, supplier, vehicle, driver)
+            apply_master_changes(master_changes, supplier)
+        master_text = describe_master_changes(master_changes)
+
+        row = existing.get(vehicle)
+        if row is None:
+            row = self.append("items", {
+                **values,
+                "vehicle": vehicle,
+                "imported_date": self.import_date,
+                "imported_time": self.import_time,
+                "import_status": "Created" if masters_created else "Linked",
+                "message": " | ".join(x for x in (vehicle_warning(vehicle, v_new), master_text) if x)[:500],
+            })
+            existing[vehicle] = row
+            detail = " | ".join(x for x in ("Added", master_text) if x)
+            return {"action": "New", "plate": plate, "detail": detail, "masters_created": masters_created}
+
+        changes = _diff(row, values)
+        if not changes and not master_changes:
+            return {"action": "No change", "plate": plate, "detail": "", "masters_created": masters_created}
+
+        if not changes:
+            # only the master records changed: the item keeps its date and time
+            return {"action": "Updated", "plate": plate, "detail": master_text,
+                    "masters_created": masters_created}
+
+        for field, value in values.items():
+            row.set(field, value)
+        row.imported_date = self.import_date
+        row.imported_time = self.import_time
+        row.import_status = "Updated"
+        row.message = "; ".join(x for x in (_describe(changes), master_text) if x)[:500]
+        return {"action": "Updated", "plate": plate, "detail": row.message,
+                "masters_created": masters_created}
+
+    def _preview_update_row(self, rec, existing):
+        info = self.preview_row(rec)
+        plate = display_plate(rec["plate"])
+        if info.get("import_status") == "Error":
+            return {"action": "Error", "plate": plate, "detail": info.get("message")}
+
+        master_text = ""
+        if cint(self.update_masters):
+            master_text = describe_master_changes(
+                plan_master_changes(rec, info.get("transporter"), info.get("vehicle"), info.get("driver"),
+                                    preview=True)
+            )
+
+        row = existing.get(info.get("vehicle")) if info.get("vehicle") else None
+        if row is None:
+            detail = " | ".join(x for x in (info.get("message"), master_text) if x)
+            return {"action": "New", "plate": plate, "detail": detail}
+
+        values = {
+            "driver": info.get("driver") or f"(new) {clean(rec['driver_name'])}",
+            "driver_name": clean(rec["driver_name"]),
+            "driver_iqama_number": normalize_iqama(rec["iqama"]),
+            "driver_phone_number": normalize_phone(rec["phone"]),
+            "transporter": info.get("transporter") or f"(new) {clean(rec['transporter'])}",
+        }
+        changes = _diff(row, values)
+        if not changes and not master_text:
+            return {"action": "No change", "plate": plate, "detail": ""}
+        detail = "; ".join(x for x in (_describe(changes), master_text) if x)
+        return {"action": "Updated", "plate": plate, "detail": detail}
+
+    def _log_row_error(self, rec):
+        frappe.log_error(
+            title="Fleet Outsource Transport Import row failed",
+            message=f"{self.name}\nRow: {rec}\n\n{frappe.get_traceback()}",
+        )
+
+    def _error_row(self, rec, error):
+        return {
+            "imported_date": self.import_date,
+            "imported_time": self.import_time,
+            "driver_name": rec.get("driver_name"),
+            "driver_iqama_number": normalize_iqama(rec.get("iqama")),
+            "driver_phone_number": normalize_phone(rec.get("phone")),
+            "import_status": "Error",
+            "message": str(error)[:500],
+        }
+
     def preview_row(self, rec):
         """Describe a row for the dry run without creating anything."""
         iqama, phone = normalize_iqama(rec["iqama"]), normalize_phone(rec["phone"])
         row = {
             "imported_date": self.import_date,
+            "imported_time": self.import_time,
             "driver_name": rec["driver_name"],
             "driver_iqama_number": iqama,
             "driver_phone_number": phone,
@@ -442,7 +773,7 @@ def download_template():
         ["Fill the Data sheet starting from row 2. Do not rename or reorder the headers."],
         [""],
         ["Transporter", "Supplier name. Created as a transporter if it does not exist."],
-        ["Vehicle Number", "Vehicle licence plate. Spaces and dashes are ignored when matching. Example: ABC 1234"],
+        ["Plate Number", "Vehicle licence plate. Spaces and dashes are ignored when matching. Example: ABC 1234"],
         ["Driver Name", "Full name of the driver."],
         ["Iqama Number", "10 digits. Used to find an existing driver. Required unless a phone number is given."],
         ["Phone Number", "Driver primary phone. Used only when the iqama is empty."],

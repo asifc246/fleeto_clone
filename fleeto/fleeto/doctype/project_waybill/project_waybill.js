@@ -166,6 +166,10 @@ frappe.ui.form.on("Project Waybill", {
 				setPostSubmitFieldPermission(frm, fieldname, allowed_role);
 			});
 		});
+
+		// Status indicator beside the Waybill ID (set last so nothing overrides it)
+		set_status_indicator(frm);
+		setTimeout(() => set_status_indicator(frm), 0);
 	},
 
 	validate(frm) {
@@ -4669,4 +4673,15 @@ function setPostSubmitFieldPermission(frm, fieldname, allowedRole) {
 		frm.set_df_property(fieldname, "read_only", canEdit ? 0 : 1);
 		frm.refresh_field(fieldname);
 	}
+}
+
+
+function set_status_indicator(frm) {
+	if (frm.is_new() || !frm.page) return;
+	if (frm.is_dirty()) return; // let Frappe show "Not Saved"
+
+	let status = (frm.doc.status || "Create").trim();
+	if (frm.doc.docstatus === 2) status = "Canceled";
+
+	frm.page.set_indicator(__(status), WAY_BILL_STATUS_COLORS[status] || "gray");
 }
