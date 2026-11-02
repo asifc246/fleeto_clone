@@ -14,6 +14,8 @@
   "waybill_route_container_filter",
   "project_booking_duplicate_entry",
   "advanced_updation_user_role",
+  "column_break_dgqg",
+  "update_similar_container_waybills",
   "project_waybill_container_and_route_limit_section",
   "container_row_limits",
   "column_break_tdwz",
@@ -98,12 +100,22 @@
    "fieldtype": "Link",
    "label": "Advanced Updation User Role",
    "options": "Role"
+  },
+  {
+   "fieldname": "column_break_dgqg",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "update_similar_container_waybills",
+   "fieldtype": "Check",
+   "label": "Update Similar Container Waybills"
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-10-29 09:56:40.493841",
+ "modified": "2026-11-02 23:46:13.744583",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleeto Settings",

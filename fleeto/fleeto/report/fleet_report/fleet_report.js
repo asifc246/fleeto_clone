@@ -1027,45 +1027,6 @@ function render_pfd_pipeline(report, d) {
 	$p.append($strip);
 }
 
-// function render_pfd_donut(report, d) {
-// 	const $d = report._pfd.$donut;
-// 	const total = flt(d.active_trucks) + flt(d.available_trucks) || 1;
-// 	const active_pct = Math.round((flt(d.active_trucks) / total) * 100);
-// 	const available_pct = 100 - active_pct;
-
-// 	let $chartWrap = $d.find(".pfd-donut-canvas");
-// 	let $legend = $d.find(".pfd-donut-legend");
-
-// 	if (!$chartWrap.length) {
-// 		$d.empty();
-// 		$chartWrap = $('<div class="pfd-donut-canvas" style="width:140px; height:140px;"></div>');
-// 		$legend = $('<div class="pfd-donut-legend" style="display:flex; flex-direction:column; gap:8px; font-size:13px;"></div>');
-// 		$d.append($chartWrap).append($legend);
-// 	}
-
-// 	$legend.html(`
-// 		<span><span style="display:inline-block; width:10px; height:10px; border-radius:2px; background:#2a78d6; margin-right:8px;"></span>${__("Active")} — <b>${d.active_trucks}</b> (${active_pct}%)</span>
-// 		<span><span style="display:inline-block; width:10px; height:10px; border-radius:2px; background:#cbd5e1; margin-right:8px;"></span>${__("Available")} — <b>${d.available_trucks}</b> (${available_pct}%)</span>
-// 	`);
-
-// 	const chartData = {
-// 		labels: [__("Active"), __("Available")],
-// 		datasets: [{ values: [flt(d.active_trucks), flt(d.available_trucks)] }],
-// 	};
-
-// 	if (report._donut_chart_instance) {
-// 		report._donut_chart_instance.update(chartData);
-// 	} else {
-// 		report._donut_chart_instance = new frappe.Chart($chartWrap[0], {
-// 			data: chartData,
-// 			type: "donut",
-// 			height: 140,
-// 			colors: ["#2a78d6", "#cbd5e1"],
-// 			maxSlices: 2,
-// 		});
-// 	}
-// }
-
 function render_pfd_donut(report, d) {
 	const $d = report._pfd.$donut;
 	const active = flt(d.active_trucks);
@@ -1180,6 +1141,8 @@ function ensure_pfd_user_style() {
 		.pfd-ua .pfd-ua-scroll { max-height: 260px; overflow-y: auto; }
 		.pfd-ua tr.pfd-ua-click { cursor: pointer; }
 		.pfd-ua tr.pfd-ua-click:hover td { background: #f4f5f7; }
+		.pfd-ua .pfd-ua-proj { display: inline-block; background: #ecfdf5; color: #0f766e; border-radius: 10px; padding: 1px 8px; margin: 1px 3px 1px 0; font-size: 11px; white-space: nowrap; }
+		.pfd-ua .pfd-ua-proj i { font-style: normal; font-weight: 600; opacity: .75; margin-left: 4px; }
 	</style>`).appendTo("head");
 }
 
@@ -1218,6 +1181,11 @@ function render_pfd_user_activity(report, d) {
 				<td>${i + 1}</td>
 				<td>${esc(u.full_name)}</td>
 				<td>${esc(u.role_profile)}</td>
+				<td>${
+					(u.projects || [])
+						.map((p) => `<span class="pfd-ua-proj" title="${esc(p.project)}">${esc(p.project)}<i>${p.waybills}</i></span>`)
+						.join("") || `<span class="text-muted">-</span>`
+				}</td>
 				<td class="num" style="font-weight:600;">${u.waybills}</td>
 			</tr>`
 		)
@@ -1283,9 +1251,10 @@ function render_pfd_user_activity(report, d) {
 										<th>#</th>
 										<th>${__("Name")}</th>
 										<th>${__("Role Profile")}</th>
+										<th>${__("Projects")}</th>
 										<th class="num">${__("Waybills")}</th>
 									</tr></thead>
-									<tbody>${activeRows || empty(4)}</tbody>
+									<tbody>${activeRows || empty(5)}</tbody>
 								</table>
 							</div>
 						</div>
