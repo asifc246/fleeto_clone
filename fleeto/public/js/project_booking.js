@@ -352,8 +352,13 @@ if (frm.doc.docstatus === 1) {
         }
     },
 
+    // custom_container_type(frm) {
+    //     populate_containers(frm);
+    // },
+
     custom_container_type(frm) {
-        populate_containers(frm);
+        if (frm.__is_populating_from_cro) return;
+        open_assign_dialog(frm, frm.doc.custom_container_type);
     },
 
     custom_container_qty(frm) {
@@ -1527,34 +1532,150 @@ function setup_cro_search_autocomplete(frm) {
     });
 }
 
+// function populate_containers(frm) {
+//     if (frm.__is_populating_from_cro) return;
+
+//     const type = frm.doc.custom_container_type || '';
+//     const qty = cint(frm.doc.custom_container_qty);
+//     const table_field = "custom_containers";
+//     let rows = frm.doc[table_field] || [];
+
+//     // 1. Shrink: Remove excess rows using Frappe's clear/splice methods
+//     while (rows.length > qty) {
+//         let last_row = rows[rows.length - 1];
+//         frappe.model.clear_doc(last_row.doctype, last_row.name);
+//         rows.pop();
+//     }
+
+//     // 2. Expand: Add missing rows
+//     while (rows.length < qty) {
+//         let row = frm.add_child(table_field);
+//         row.container_type = type;
+//     }
+
+//     // 3. Sync type across all rows when container_type changes
+//     (frm.doc[table_field] || []).forEach(row => {
+//         frappe.model.set_value(row.doctype, row.name, "container_type", type);
+//     });
+
+//     frm.refresh_field(table_field);
+// }
+
 function populate_containers(frm) {
     if (frm.__is_populating_from_cro) return;
 
-    const type = frm.doc.custom_container_type || '';
     const qty = cint(frm.doc.custom_container_qty);
     const table_field = "custom_containers";
     let rows = frm.doc[table_field] || [];
+    const before = rows.length;
 
-    // 1. Shrink: Remove excess rows using Frappe's clear/splice methods
+    // Shrink: remove blank rows first, then from the end
     while (rows.length > qty) {
-        let last_row = rows[rows.length - 1];
-        frappe.model.clear_doc(last_row.doctype, last_row.name);
-        rows.pop();
+        let idx = rows.map(r => !r.container_type).lastIndexOf(true);
+        if (idx === -1) idx = rows.length - 1;
+        frappe.model.clear_doc(rows[idx].doctype, rows[idx].name);
+        rows.splice(idx, 1);
     }
 
-    // 2. Expand: Add missing rows
+    // Expand: blank rows
     while (rows.length < qty) {
         let row = frm.add_child(table_field);
-        row.container_type = type;
+        row.container_type = '';
     }
 
-    // 3. Sync type across all rows when container_type changes
-    (frm.doc[table_field] || []).forEach(row => {
-        frappe.model.set_value(row.doctype, row.name, "container_type", type);
-    });
-
     frm.refresh_field(table_field);
+    // update_type_summary(frm);
+
+    // New rows added: ask which type they get
+    if (qty > before) {
+        open_assign_dialog(frm, frm.doc.custom_container_type);
+    }
 }
+
+function open_assign_dialog(frm, preset_type) {
+    const rows = frm.doc.custom_containers || [];
+    if (!rows.length || frm.__is_populating_from_cro) return;
+
+    const unassigned = rows.filter(r => !r.container_type);
+    const type_df = frm.fields_dict.custom_container_type.df;
+
+    const d = new frappe.ui.Dialog({
+        title: __('Assign Container Type'),
+        fields: [
+            {
+                fieldtype: 'HTML',
+                options: `<div class="text-muted" style="margin-bottom:10px">
+                    ${__('Total rows')}: <b>${rows.length}</b> &nbsp;|&nbsp;
+                    ${__('Not yet assigned')}: <b>${unassigned.length}</b></div>`
+            },
+            {
+                fieldname: 'container_type',
+                fieldtype: type_df.fieldtype,
+                options: type_df.options,
+                label: __('Container Type'),
+                default: preset_type,
+                reqd: 1
+            },
+            {
+                fieldname: 'apply_to',
+                fieldtype: 'Select',
+                label: __('Apply To'),
+                options: 'Specific Number of Rows\nAll Rows',
+                default: 'Specific Number of Rows'
+            },
+            {
+                fieldname: 'row_count',
+                fieldtype: 'Int',
+                label: __('Number of Rows'),
+                default: unassigned.length || 1,
+                depends_on: "eval:doc.apply_to=='Specific Number of Rows'",
+                mandatory_depends_on: "eval:doc.apply_to=='Specific Number of Rows'"
+            },
+            {
+                fieldname: 'only_unassigned',
+                fieldtype: 'Check',
+                label: __('Use only rows without a type'),
+                default: unassigned.length ? 1 : 0,
+                depends_on: "eval:doc.apply_to=='Specific Number of Rows'"
+            }
+        ],
+        primary_action_label: __('Apply'),
+        primary_action(values) {
+            let targets;
+            if (values.apply_to === 'All Rows') {
+                targets = rows;
+            } else {
+                const pool = values.only_unassigned ? unassigned : rows;
+                const n = cint(values.row_count);
+                if (n < 1 || n > pool.length) {
+                    frappe.msgprint(__('Enter a number between 1 and {0}', [pool.length]));
+                    return;
+                }
+                targets = pool.slice(0, n);
+            }
+
+            targets.forEach(r => { r.container_type = values.container_type; });
+
+            frm.doc.custom_container_type = values.container_type;
+            frm.refresh_field('custom_container_type');
+            frm.dirty();
+            frm.refresh_field('custom_containers');
+            // update_type_summary(frm);
+            d.hide();
+        }
+    });
+    d.show();
+}
+
+// function update_type_summary(frm) {
+//     const counts = {};
+//     (frm.doc.custom_containers || []).forEach(r => {
+//         const t = r.container_type || 'Not set';
+//         counts[t] = (counts[t] || 0) + 1;
+//     });
+//     const summary = Object.entries(counts).map(([t, c]) => `${c} x ${t}`).join(', ');
+//     frm.set_df_property('custom_container_type', 'description', summary);
+// }
 
 // function apply_project_field_visibility(frm) {
 //     reset_sales_order_fields(frm);

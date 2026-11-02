@@ -19,6 +19,7 @@ DRIVER_IQAMA_FIELD = "custom_iqama_number"
 DRIVER_PHONE_FIELD = "custom_primary_phone_number"
 DRIVER_SALARY_CODE_FIELD = "custom_salary_code"
 VEHICLE_OWNER_FIELD = "custom_owner"              # Vehicle -> Vehicles Owner link
+DEFAULT_VEHICLE_OWNER = "PVT"                     # owner given to NEW vehicles (must be third_party = 1)
 OWNER_DOCTYPE = "Vehicles Owner"                  # outsourced waybills only list vehicles whose owner has third_party = 1
 DRIVER_TYPE_FIELD = "custom_driver_type"
 DRIVER_TYPE_VALUE = "Hired Employee"
@@ -94,14 +95,21 @@ def find_vehicle(plate):
     return rows[0][0] if rows else None
 
 
-def find_driver(iqama=None, phone=None):
+def find_driver(iqama=None, phone=None, name=None, transporter=None):
+    """Match by iqama, then by phone (only when no iqama), then by name + transporter
+    (only when the file has neither iqama nor phone)."""
     iqama, phone = normalize_iqama(iqama), normalize_phone(phone)
     if iqama:
         found = frappe.db.get_value("Driver", {DRIVER_IQAMA_FIELD: iqama}, "name")
         if found:
             return found
-    if phone and not iqama:  # phone is only a fallback when no iqama was given
+    if phone and not iqama:
         return frappe.db.get_value("Driver", {DRIVER_PHONE_FIELD: phone}, "name")
+    if not iqama and not phone and clean(name):
+        filters = {"full_name": clean(name)}
+        if transporter:
+            filters[DRIVER_TRANSPORTER_FIELD] = transporter
+        return frappe.db.get_value("Driver", filters, "name")
     return None
 
 
@@ -197,10 +205,9 @@ def get_or_create_vehicle(plate, transporter, make=None, model=None, odometer=0,
         "model": clean(model) or "Unknown",   # mandatory on your form
         "last_odometer": odometer or 0,       # mandatory on your form
         VEHICLE_TRANSPORTER_FIELD: transporter,
-        "custom_owner":"PVT"
     })
-    # if frappe.get_meta("Vehicle").has_field(VEHICLE_OWNER_FIELD):
-    #     doc.set(VEHICLE_OWNER_FIELD, get_third_party_owner(transporter))
+    if frappe.get_meta("Vehicle").has_field(VEHICLE_OWNER_FIELD):
+        doc.set(VEHICLE_OWNER_FIELD, DEFAULT_VEHICLE_OWNER)
     _flag_import(doc)
     doc.insert(ignore_permissions=True)
 
@@ -216,16 +223,14 @@ def get_or_create_driver(full_name, iqama, phone=None, transporter=None,
 
     if not full_name:
         frappe.throw("Driver name is required.")
-    # if not iqama_n and not phone_n:
-    #     frappe.throw(f"Iqama number (or phone) is required for driver {full_name}.")
-    # if iqama_n and len(iqama_n) != 10:
-    #     frappe.throw(f"Iqama number for {full_name} must be 10 digits, got '{iqama_n}'.")
 
-    ckey = ("driver", iqama_n or phone_n)
+    # without iqama and phone the driver is identified by name + transporter,
+    # so rows with no identifiers never collapse into one driver
+    ckey = ("driver", iqama_n or phone_n or f"{full_name.lower()}|{transporter}")
     if cache is not None and ckey in cache:
         return cache[ckey], False
 
-    existing = find_driver(iqama_n, phone_n)
+    existing = find_driver(iqama_n, phone_n, full_name, transporter)
     if existing:
         if cache is not None:
             cache[ckey] = existing
@@ -251,8 +256,6 @@ def get_or_create_driver(full_name, iqama, phone=None, transporter=None,
     if cache is not None:
         cache[ckey] = doc.name
     return doc.name, True
-
-
 
 
 def vehicle_warning(vehicle, was_created):
@@ -357,6 +360,8 @@ FIELD_LABELS = {
     "driver_phone_number": "Phone",
     "transporter": "Transporter",
 }
+# a blank in the file never counts as a change for these (the child table re-fetches them from the Driver)
+OPTIONAL_FIELDS = ("driver_iqama_number", "driver_phone_number")
 TRACKED_FIELDS = ("driver", "driver_name", "driver_iqama_number", "driver_phone_number", "vehicle", "transporter")
 
 
@@ -365,6 +370,8 @@ def _diff(row, values):
     changes = []
     for field, label in FIELD_LABELS.items():
         old, new = clean(row.get(field)), clean(values.get(field))
+        if field in OPTIONAL_FIELDS and not new:
+            continue
         if old != new:
             changes.append((label, old, new))
     return changes
@@ -445,7 +452,7 @@ class FleetOutsourceTransportImport(Document):
                 frappe.throw(f"Row #{row.idx}: {', '.join(missing)} required.")
 
     def remove_duplicate_rows(self):
-        """Same driver + vehicle twice in one import is kept once."""
+        """Same driver + vehicle twice is kept once (the first row wins)."""
         seen, keep = set(), []
         for row in self.items:
             # only rows that already point to a driver and vehicle can be duplicates
@@ -456,11 +463,11 @@ class FleetOutsourceTransportImport(Document):
                 seen.add(key)
             keep.append(row)
         if len(keep) != len(self.items):
-            self.items = []
-            for row in keep:
-                self.append("items", row.as_dict())
+            self.items = keep
+            for i, row in enumerate(self.items, 1):
+                row.idx = i
 
-    # ------------------------------------------------------------------ import / update
+    # ------------------------------------------------------------------ reading the file
     def _read_file(self):
         rows = read_xlsx_file_from_attached_file(file_url=self.source_file)
         if not rows:
@@ -476,16 +483,28 @@ class FleetOutsourceTransportImport(Document):
 
     @staticmethod
     def _to_rec(line):
+        line = list(line) + [None] * (len(COLUMNS) - len(line))  # short rows
         return dict(zip(COLUMNS, [(str(c).strip() if c is not None else "") for c in line]))
 
+    def _records(self, data_rows):
+        """Non-empty rows of the file as dicts, with the Excel row number in `_row`."""
+        for number, line in enumerate(data_rows, start=2):
+            rec = self._to_rec(line)
+            if any(rec.values()):
+                rec["_row"] = number
+                yield rec
+
+    # ------------------------------------------------------------------ entry point
     @frappe.whitelist()
-    def run_import(self):
-        """Read the Excel file, create missing masters, fill or update the child table."""
+    def run_import(self, dry_run=0):
+        """dry_run=1: read the file and return a report. Nothing is created or saved.
+        dry_run=0: create the missing masters and fill / update the child table."""
         if not self.source_file:
             frappe.throw("Attach the import file first.")
 
+        self.dry_run = cint(dry_run)
+
         # A real import is stamped with the moment it actually runs, so "latest" is accurate
-        # even if this document was created earlier. A dry run keeps its own date and time.
         if not self.dry_run:
             self.import_date = today()
             self.import_time = nowtime()
@@ -495,24 +514,24 @@ class FleetOutsourceTransportImport(Document):
             return self._run_update(data_rows)
         return self._run_replace(data_rows)
 
+    # ------------------------------------------------------------------ replace mode
     def _run_replace(self, data_rows):
         """Rebuild the whole items table from the file."""
-        self.items = []
+        if self.dry_run:
+            return self._preview_replace(data_rows)
+
+        # waybill links belong to the vehicle: carry them over to the rebuilt rows
+        waybills = {r.vehicle: r.project_waybill for r in self.items if r.vehicle and r.project_waybill}
+
+        self.set("items", [])
         created = 0
         cache = {}  # one lookup per plate / iqama / supplier for the whole file
+        counts = {"Created": 0, "Linked": 0, "Error": 0}
 
-        for line in data_rows:
-            rec = self._to_rec(line)
-            if not any(rec.values()):
-                continue
-
+        for rec in self._records(data_rows):
             frappe.db.savepoint("row")
+            snapshot = dict(cache)
             try:
-                if self.dry_run:
-                    # preview only: nothing is created, just report what would happen
-                    self.append("items", self.preview_row(rec))
-                    continue
-
                 supplier, s_new = get_or_create_supplier(rec["transporter"], cache=cache)
                 vehicle, v_new = get_or_create_vehicle(rec["plate"], transporter=supplier, cache=cache)
                 driver, d_new = get_or_create_driver(
@@ -521,6 +540,8 @@ class FleetOutsourceTransportImport(Document):
                 )
                 is_new = s_new or v_new or d_new
                 created += 1 if is_new else 0
+                status = "Created" if is_new else "Linked"
+                counts[status] += 1
 
                 self.append("items", {
                     "imported_date": self.import_date,
@@ -531,20 +552,47 @@ class FleetOutsourceTransportImport(Document):
                     "driver_phone_number": normalize_phone(rec["phone"]),
                     "vehicle": vehicle,
                     "transporter": supplier,
-                    "import_status": "Created" if is_new else "Linked",
+                    "project_waybill": waybills.get(vehicle),
+                    "import_status": status,
                     "message": vehicle_warning(vehicle, v_new),
                 })
             except Exception as e:
                 frappe.db.rollback(save_point="row")
+                cache.clear()
+                cache.update(snapshot)  # records created by the failed row no longer exist
                 self._log_row_error(rec)
-                # keep the failed row visible in the table with the reason
+                counts["Error"] += 1
                 self.append("items", self._error_row(rec, e))
 
-        self.created_count = created
-        self.status = "Previewed" if self.dry_run else "Imported"
-        self.save()
-        return self.status
+        # a vehicle that already has a waybill must stay in the table
+        kept = {r.vehicle for r in self.items if r.vehicle}
+        lost = [v for v in waybills if v not in kept]
+        if lost:
+            frappe.throw(
+                "These vehicles are linked to a Project Waybill but are not in the file, "
+                "so Replace All Items would remove them: " + ", ".join(lost)
+                + ". Add them to the file or use Update Existing Items."
+            )
 
+        self.created_count = created
+        self.status = "Imported"
+        self.save()
+        return {"mode": "replace", "status": self.status, "counts": counts}
+
+    def _preview_replace(self, data_rows):
+        report = []
+        counts = {"Created": 0, "Linked": 0, "Error": 0}
+        for rec in self._records(data_rows):
+            info = self.preview_row(rec)
+            status = info["import_status"]
+            counts[status] += 1
+            detail = info.get("message") or ""
+            if status == "Error":
+                detail = f"File row {rec['_row']}: {detail}"
+            report.append({"action": status, "plate": display_plate(rec["plate"]), "detail": detail})
+        return {"mode": "replace", "preview": report, "counts": counts}
+
+    # ------------------------------------------------------------------ update mode
     def _run_update(self, data_rows):
         """Keep the existing items. Rows are matched by vehicle:
         - same vehicle, different data  -> row updated and re-stamped with the current date/time
@@ -557,30 +605,39 @@ class FleetOutsourceTransportImport(Document):
             self.flags.skip_snapshot_refresh = True  # keep the values from the file
 
         existing = {r.vehicle: r for r in self.items if r.vehicle}
-        cache = {}
+        cache, seen = {}, set()
         report = []
         counts = {"New": 0, "Updated": 0, "No change": 0, "Error": 0}
         created = 0
 
-        for line in data_rows:
-            rec = self._to_rec(line)
-            if not any(rec.values()):
-                continue
-
-            frappe.db.savepoint("row")
+        for rec in self._records(data_rows):
+            plate = display_plate(rec.get("plate"))
+            if not self.dry_run:
+                frappe.db.savepoint("row")
+                snapshot = dict(cache)
             try:
+                key = normalize_plate(rec["plate"])
+                if key and key in seen:
+                    raise ValueError("Plate appears more than once in the file")
+                if key:
+                    seen.add(key)
+
                 if self.dry_run:
                     entry = self._preview_update_row(rec, existing)
                 else:
                     entry = self._apply_update_row(rec, existing, cache)
                     created += 1 if entry.pop("masters_created", False) else 0
             except Exception as e:
-                frappe.db.rollback(save_point="row")
-                self._log_row_error(rec)
-                entry = {"action": "Error", "plate": display_plate(rec.get("plate")), "detail": str(e)[:300]}
                 if not self.dry_run:
+                    frappe.db.rollback(save_point="row")
+                    cache.clear()
+                    cache.update(snapshot)
+                    self._log_row_error(rec)
                     self.append("items", self._error_row(rec, e))
+                entry = {"action": "Error", "plate": plate, "detail": str(e)[:300]}
 
+            if entry["action"] == "Error":
+                entry["detail"] = f"File row {rec['_row']}: {entry['detail']}"
             counts[entry["action"]] += 1
             report.append(entry)
 
@@ -640,6 +697,9 @@ class FleetOutsourceTransportImport(Document):
                     "masters_created": masters_created}
 
         for field, value in values.items():
+            # a blank phone / iqama in the file keeps what the row already has
+            if field in OPTIONAL_FIELDS and not clean(value):
+                continue
             row.set(field, value)
         row.imported_date = self.import_date
         row.imported_time = self.import_time
@@ -679,6 +739,7 @@ class FleetOutsourceTransportImport(Document):
         detail = "; ".join(x for x in (_describe(changes), master_text) if x)
         return {"action": "Updated", "plate": plate, "detail": detail}
 
+    # ------------------------------------------------------------------ helpers
     def _log_row_error(self, rec):
         frappe.log_error(
             title="Fleet Outsource Transport Import row failed",
@@ -693,11 +754,12 @@ class FleetOutsourceTransportImport(Document):
             "driver_iqama_number": normalize_iqama(rec.get("iqama")),
             "driver_phone_number": normalize_phone(rec.get("phone")),
             "import_status": "Error",
-            "message": str(error)[:500],
+            "message": f"File row {rec.get('_row', '?')}: {str(error)}"[:500],
         }
 
     def preview_row(self, rec):
-        """Describe a row for the dry run without creating anything."""
+        """Describe a row for the preview without creating anything.
+        Uses the same rules as the real import."""
         iqama, phone = normalize_iqama(rec["iqama"]), normalize_phone(rec["phone"])
         row = {
             "imported_date": self.import_date,
@@ -707,7 +769,6 @@ class FleetOutsourceTransportImport(Document):
             "driver_phone_number": phone,
         }
 
-        # same validations the real import will apply
         errors = []
         if not clean(rec["transporter"]):
             errors.append("Transporter is missing")
@@ -715,17 +776,17 @@ class FleetOutsourceTransportImport(Document):
             errors.append("Plate number is missing")
         if not clean(rec["driver_name"]):
             errors.append("Driver name is missing")
-        if not iqama and not phone:
-            errors.append("Iqama or phone is required")
-        if iqama and len(iqama) != 10:
-            errors.append(f"Iqama must be 10 digits (got {len(iqama)})")
         if errors:
             row.update({"import_status": "Error", "message": "; ".join(errors)})
             return row
 
         supplier = find_supplier(rec["transporter"])
         vehicle = find_vehicle(rec["plate"])
-        driver = find_driver(iqama, phone)
+        # name + transporter matching needs a known transporter
+        if iqama or phone or supplier:
+            driver = find_driver(iqama, phone, rec["driver_name"], supplier)
+        else:
+            driver = None
         row.update({"driver": driver, "vehicle": vehicle, "transporter": supplier})
 
         will_create = []
@@ -738,10 +799,18 @@ class FleetOutsourceTransportImport(Document):
 
         row["import_status"] = "Created" if will_create else "Linked"
         row["message"] = ("Will create: " + ", ".join(will_create)) if will_create else "All found"
+
+        notes = []
+        if iqama and len(iqama) != 10:
+            notes.append(f"Iqama has {len(iqama)} digits (expected 10)")
+        if not iqama and not phone:
+            notes.append("No iqama or phone: driver is matched by name + transporter")
         if vehicle:
             warning = vehicle_warning(vehicle, False)
             if warning:
-                row["message"] += ". " + warning
+                notes.append(warning)
+        if notes:
+            row["message"] += ". " + ". ".join(notes)
         return row
 
 
@@ -775,11 +844,13 @@ def download_template():
         ["Transporter", "Supplier name. Created as a transporter if it does not exist."],
         ["Plate Number", "Vehicle licence plate. Spaces and dashes are ignored when matching. Example: ABC 1234"],
         ["Driver Name", "Full name of the driver."],
-        ["Iqama Number", "10 digits. Used to find an existing driver. Required unless a phone number is given."],
+        ["Iqama Number", "10 digits. Used to find an existing driver. If empty, the phone number is used."],
         ["Phone Number", "Driver primary phone. Used only when the iqama is empty."],
         [""],
+        ["If both iqama and phone are empty, the driver is matched by name + transporter."],
         ["Missing Supplier, Vehicle and Driver records are created automatically."],
         ["Vehicle Make and Model are set to Unknown and Odometer to 0 for new vehicles."],
+        ["In Update mode a plate may appear only once in the file."],
     ]:
         info.append(line)
     info.column_dimensions["A"].width = 24

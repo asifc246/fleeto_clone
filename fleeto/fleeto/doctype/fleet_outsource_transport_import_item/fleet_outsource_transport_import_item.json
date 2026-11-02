@@ -6,108 +6,109 @@
  "editable_grid": 1,
  "engine": "InnoDB",
  "field_order": [
-  "imported_date",
-  "imported_time",
-  "driver",
-  "driver_name",
-  "driver_iqama_number",
-  "driver_phone_number",
-  "vehicle",
-  "transporter",
-  "project_waybill",
-  "import_status",
-  "message"
- ],
- "fields": [
-  {
-   "columns": 1,
-   "fieldname": "imported_date",
-   "fieldtype": "Date",
-   "in_list_view": 1,
-   "label": "Imported Date",
-   "read_only": 1
-  },
-  {
-   "columns": 1,
-   "fieldname": "driver",
-   "fieldtype": "Link",
-   "in_list_view": 1,
-   "label": "Driver",
-   "options": "Driver"
-  },
-  {
-   "columns": 1,
-   "fetch_from": "driver.full_name",
-   "fetch_if_empty": 1,
-   "fieldname": "driver_name",
-   "fieldtype": "Data",
-   "in_list_view": 1,
-   "label": "Driver Name"
-  },
-  {
-   "columns": 1,
-   "fetch_from": "driver.custom_iqama_number",
-   "fetch_if_empty": 1,
-   "fieldname": "driver_iqama_number",
-   "fieldtype": "Data",
-   "in_list_view": 1,
-   "label": "Driver Iqama Number"
-  },
-  {
-   "columns": 1,
-   "fetch_from": "driver.custom_primary_phone_number",
-   "fetch_if_empty": 1,
-   "fieldname": "driver_phone_number",
-   "fieldtype": "Data",
-   "in_list_view": 1,
-   "label": "Driver Phone Number"
-  },
-  {
-   "columns": 2,
-   "fieldname": "vehicle",
-   "fieldtype": "Link",
-   "in_list_view": 1,
-   "label": "Vehicle",
-   "options": "Vehicle"
-  },
-  {
-   "columns": 1,
-   "fieldname": "transporter",
-   "fieldtype": "Link",
-   "in_list_view": 1,
-   "label": "Transporter",
-   "options": "Supplier"
-  },
-  {
-   "fieldname": "project_waybill",
-   "fieldtype": "Link",
-   "label": "Project Waybill",
-   "options": "Project Waybill",
-   "read_only": 1
-  },
-  {
-   "columns": 1,
-   "fieldname": "import_status",
-   "fieldtype": "Select",
-   "label": "Import Status",
-   "options": "\nLinked\nCreated\nError\nUpdated",
-   "read_only": 1
-  },
-  {
-   "fieldname": "message",
-   "fieldtype": "Small Text",
-   "label": "Message",
-   "read_only": 1
-  },
-  {
-   "columns": 1,
-   "fieldname": "imported_time",
-   "fieldtype": "Time",
-   "in_list_view": 1,
-   "label": "Imported Time",
-   "read_only": 1
-  }
- ],
+    "imported_date",
+    "imported_time",
+    "driver",
+    "driver_name",
+    "driver_iqama_number",
+    "driver_phone_number",
+    "vehicle",
+    "transporter",
+    "project_waybill",
+    "import_status",
+    "message"
+  ],
+  "fields": [
+    {
+      "columns": 1,
+      "fieldname": "imported_date",
+      "fieldtype": "Date",
+      "in_list_view": 1,
+      "label": "Imported Date",
+      "read_only": 1
+    },
+    {
+      "columns": 1,
+      "fieldname": "driver",
+      "fieldtype": "Link",
+      "in_list_view": 1,
+      "label": "Driver",
+      "options": "Driver"
+    },
+    {
+      "columns": 1,
+      "fetch_from": "driver.full_name",
+      "fetch_if_empty": 1,
+      "fieldname": "driver_name",
+      "fieldtype": "Data",
+      "in_list_view": 1,
+      "label": "Driver Name"
+    },
+    {
+      "columns": 1,
+      "fetch_from": "driver.custom_iqama_number",
+      "fetch_if_empty": 1,
+      "fieldname": "driver_iqama_number",
+      "fieldtype": "Data",
+      "in_list_view": 1,
+      "label": "Driver Iqama Number"
+    },
+    {
+      "columns": 1,
+      "fetch_from": "driver.custom_primary_phone_number",
+      "fetch_if_empty": 1,
+      "fieldname": "driver_phone_number",
+      "fieldtype": "Data",
+      "in_list_view": 1,
+      "label": "Driver Phone Number"
+    },
+    {
+      "columns": 2,
+      "fieldname": "vehicle",
+      "fieldtype": "Link",
+      "in_list_view": 1,
+      "label": "Vehicle",
+      "options": "Vehicle"
+    },
+    {
+      "columns": 1,
+      "fieldname": "transporter",
+      "fieldtype": "Link",
+      "in_list_view": 1,
+      "label": "Transporter",
+      "options": "Supplier"
+    },
+    {
+      "fieldname": "project_waybill",
+      "fieldtype": "Link",
+      "label": "Project Waybill",
+      "options": "Project Waybill",
+      "read_only": 1
+    },
+    {
+      "columns": 1,
+      "fieldname": "import_status",
+      "fieldtype": "Select",
+      "in_list_view": 1,
+      "label": "Import Status",
+      "options": "\nLinked\nCreated\nError\nUpdated",
+      "read_only": 1
+    },
+    {
+      "fieldname": "message",
+      "fieldtype": "Small Text",
+      "label": "Message",
+      "read_only": 1
+    },
+    {
+      "columns": 1,
+      "fieldname": "imported_time",
+      "fieldtype": "Time",
+      "in_list_view": 1,
+      "label": "Imported Time",
+      "read_only": 1
+    }
+  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "istable": 1,

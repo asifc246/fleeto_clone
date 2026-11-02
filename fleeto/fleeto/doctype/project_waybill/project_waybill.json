@@ -68,6 +68,7 @@
   "column_break_gigt",
   "shipping_line",
   "pol",
+  "collection_point",
   "column_break_lawq",
   "vessel",
   "plant",
@@ -860,6 +861,13 @@
    "label": "Material Movement",
    "options": "\nMaterial-In\nMaterial-Out\nDirect",
    "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "collection_point",
+   "fieldtype": "Link",
+   "label": "Collection Point",
+   "options": "Fleeto Collection Point"
   }
  ],
  "grid_page_length": 50,
@@ -871,7 +879,7 @@
    "link_fieldname": "project_waybill"
   }
  ],
- "modified": "2026-10-31 10:06:53.630489",
+ "modified": "2026-11-01 15:00:38.493126",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",

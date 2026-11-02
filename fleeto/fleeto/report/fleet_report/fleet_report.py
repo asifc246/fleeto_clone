@@ -900,11 +900,13 @@ def export_styled_excel(filters=None, columns=None):
 	frappe.response["type"] = "binary"
 
 
-def get_user_activity_summary(created_by_rows):
+def get_user_activity_summary(created_by_rows, project_rows=None):
 	"""Active vs silent breakdown for users whose module profile is USER_MODULE_PROFILE.
 
 	`created_by_rows` is the per-creator waybill count for the CURRENT report filters, so
 	"active" means: created at least one waybill within those filters; "silent" means none.
+	`project_rows` is the per (creator, project) waybill count for the same filters; it feeds
+	the unique "projects worked on" list shown for each active user.
 	Only enabled users (excluding Administrator / Guest) are counted.
 	"""
 	user_meta = frappe.get_meta("User")
@@ -931,6 +933,13 @@ def get_user_activity_summary(created_by_rows):
 
 	counts = {r.get("owner"): int(r.get("value") or 0) for r in (created_by_rows or [])}
 
+	# owner -> [{"project": name, "waybills": n}, ...] (already ordered by waybill count)
+	projects_by_owner = defaultdict(list)
+	for pr in (project_rows or []):
+		projects_by_owner[pr.get("owner")].append(
+			{"project": pr.get("project"), "waybills": int(pr.get("waybills") or 0)}
+		)
+
 	active_users = []
 	silent_users = []
 	role_map = {}
@@ -942,6 +951,7 @@ def get_user_activity_summary(created_by_rows):
 			"full_name": u.full_name,
 			"role_profile": u.role_profile,
 			"waybills": wb_count,
+			"projects": projects_by_owner.get(u.name, []),
 		}
 
 		role = role_map.setdefault(
@@ -1133,8 +1143,29 @@ def get_dashboard_summary(filters=None):
 		as_dict=True,
 	)
 
+	# Unique projects each creator worked on (within the current filters)
+	project_rows = frappe.db.sql(
+		f"""
+		SELECT
+			pw.owner AS owner,
+			COALESCE(proj.project_name, proj_by_name.project_name, pw.project) AS project,
+			COUNT(pw.name) AS waybills
+		FROM `tabProject Waybill` pw
+		LEFT JOIN `tabVehicle` veh ON veh.name = pw.vehicle
+		LEFT JOIN `tabProject` proj ON proj.name = pw.project
+		LEFT JOIN `tabProject` proj_by_name ON proj_by_name.project_name = pw.project
+		LEFT JOIN `tabSales Order` so ON so.name = pw.booking_number
+		WHERE pw.project IS NOT NULL AND pw.project != ''
+			{conditions}
+		GROUP BY pw.owner, COALESCE(proj.project_name, proj_by_name.project_name, pw.project)
+		ORDER BY waybills DESC, project ASC
+		""",
+		values,
+		as_dict=True,
+	)
+
 	try:
-		user_activity = get_user_activity_summary(created_by_rows)
+		user_activity = get_user_activity_summary(created_by_rows, project_rows)
 	except Exception:
 		frappe.log_error(frappe.get_traceback(), "Fleet Report: user activity summary failed")
 		user_activity = None

@@ -216,6 +216,7 @@ class ProjectWaybill(Document):
 
 	def on_update(self):
 		self._update_vehicle_transporter()
+		self._sync_collection_point_to_same_container_waybills()
 		if getattr(self, "_action", None) == "submit":
 			return
 		self._sync_trip_allocation_if_needed()
@@ -226,6 +227,7 @@ class ProjectWaybill(Document):
 
 	def on_update_after_submit(self):
 		self._update_vehicle_transporter()
+		self._sync_collection_point_to_same_container_waybills()
 		self._sync_trip_allocation_if_needed()
 		self.update_booking_status_by_route_completion()
 		self._handle_expense_adjustments_after_submit()
@@ -1449,6 +1451,79 @@ class ProjectWaybill(Document):
 		elif not has_in and not has_out:
 			self.material_movement = ""
 
+	def _sync_collection_point_to_same_container_waybills(self):
+		"""
+		When collection_point changes on this waybill, copy it to every other active
+		waybill (draft or submitted) that has one of the same container numbers.
+		"""
+		if not self.meta.has_field("collection_point"):
+			return
+		if self.flags.get("from_collection_point_sync"):
+			return
+
+		if not cint(frappe.db.get_single_value("Fleeto Settings", "update_similar_container_waybills")):
+			return
+
+		new_value = self.get("collection_point") or ""
+		previous = None if self.is_new() else self.get_doc_before_save()
+
+		if previous:
+			if (previous.get("collection_point") or "") == new_value:
+				return
+		elif not new_value:
+			return  # brand new waybill with nothing to push
+
+		numbers = {
+			(c.get("container_number") or "").strip()
+			for c in (self.get("containers") or [])
+			if (c.get("container_number") or "").strip()
+		}
+		if not numbers:
+			return
+
+		# match regardless of case
+		candidates = list(numbers | {n.upper() for n in numbers})
+
+		parents = frappe.get_all(
+			"Waybill Container",
+			filters={
+				"parenttype": "Project Waybill",
+				"parent": ["!=", self.name],
+				"container_number": ["in", candidates],
+			},
+			pluck="parent",
+			distinct=True,
+		)
+		if not parents:
+			return
+
+		targets = frappe.get_all(
+			"Project Waybill",
+			filters={
+				"name": ["in", parents],
+				"docstatus": ["<", 2],
+				"collection_point": ["!=", new_value],
+			},
+			pluck="name",
+		)
+
+		for name in targets:
+			# db.set_value bypasses validate / submit locks, so it also works on submitted waybills
+			frappe.db.set_value("Project Waybill", name, "collection_point", new_value)
+			frappe.get_doc("Project Waybill", name).add_comment(
+				"Info",
+				_("Collection Point changed to {0} from {1} (same container).").format(
+					new_value or _("(empty)"), self.name
+				),
+			)
+
+		if targets:
+			frappe.msgprint(
+				_("Collection Point also updated in: {0}").format(", ".join(targets)),
+				alert=True,
+				indicator="green",
+			)
+
 
 @frappe.whitelist()
 def get_row_limits():
@@ -2124,3 +2199,104 @@ def search_sales_orders_for_waybill(search_text=""):
 		{"term": search_term},
 		as_dict=True,
 	)
+
+# ---------------------------------------------------------------------------
+# Booking (Sales Order) route + container helpers
+# ---------------------------------------------------------------------------
+@frappe.whitelist()
+def get_booking_routes(booking_number):
+	"""Rows of Sales Order.custom_route_details (used to filter and fill Route Details)."""
+	if not booking_number or not frappe.db.exists("Sales Order", booking_number):
+		return []
+
+	frappe.has_permission("Sales Order", "read", booking_number, throw=True)
+
+	return frappe.get_all(
+		"Booking Route Details",
+		filters={
+			"parent": booking_number,
+			"parenttype": "Sales Order",
+			"parentfield": "custom_route_details",
+		},
+		fields=[
+			"name",
+			"idx",
+			"project_route",
+			"route_name",
+			"loading",
+			"off_loading",
+			"activity",
+			"route_type",
+			"required_time",
+			"km",
+			"fuel_average",
+			"diesel_liters",
+			"diesel_price",
+			"diesel_amount",
+			"trip_amount",
+			"is_waybill",
+		],
+		order_by="idx asc",
+	)
+
+
+@frappe.whitelist()
+def update_sales_order_container(booking_number, old_number=None, new_number=None, new_type=None):
+	"""
+	Renames / retypes a container row on the Sales Order (works on submitted SOs).
+	The row is matched by its old container number.
+	"""
+	if not booking_number or not frappe.db.exists("Sales Order", booking_number):
+		frappe.throw(_("Sales Order {0} was not found.").format(booking_number or ""))
+
+	frappe.has_permission("Sales Order", "write", booking_number, throw=True)
+
+	old_number = (old_number or "").strip()
+	new_number = (new_number or "").strip()
+	new_type = (new_type or "").strip()
+
+	if not new_number:
+		frappe.throw(_("Container Number cannot be empty."))
+
+	child_doctype = "Booking Container"
+	meta = frappe.get_meta(child_doctype)
+	no_field = "container_number" if meta.has_field("container_number") else "container_no"
+
+	rows = frappe.get_all(
+		child_doctype,
+		filters={
+			"parent": booking_number,
+			"parenttype": "Sales Order",
+			"parentfield": "custom_containers",
+		},
+		fields=["name", no_field, "container_type"],
+		order_by="idx asc",
+	)
+
+	def _no(r):
+		return (r.get(no_field) or "").strip().upper()
+
+	target = next((r for r in rows if old_number and _no(r) == old_number.upper()), None)
+	if not target and not old_number:
+		target = next((r for r in rows if not _no(r)), None)
+	if not target:
+		frappe.throw(
+			_("Container {0} was not found on Sales Order {1}.").format(old_number, booking_number),
+			title=_("Container Not Found"),
+		)
+
+	for r in rows:
+		if r.name != target.name and _no(r) == new_number.upper():
+			frappe.throw(
+				_("Container {0} already exists on Sales Order {1}.").format(new_number, booking_number),
+				title=_("Duplicate Container"),
+			)
+
+	values = {no_field: new_number}
+	if new_type:
+		values["container_type"] = new_type
+
+	frappe.db.set_value(child_doctype, target.name, values)
+	frappe.db.set_value("Sales Order", booking_number, "modified", frappe.utils.now(), update_modified=False)
+
+	return {"status": "success"}

@@ -34,6 +34,29 @@ const ALL_ACTIVITIES = [
 	"Live Loading",
 ];
 
+// Indicator colours (local copy so this file does not depend on another script)
+const PWB_STATUS_COLORS = {
+	Create: "gray",
+	Loading: "orange",
+	Leave: "blue",
+	Arrive: "purple",
+	Delivered: "green",
+	Canceled: "red",
+	Damaged: "red",
+	Invoiced: "green",
+};
+
+// Save after a confirmed change.
+// Skips the route/container filter dialog (a rename / re-rate does not need it).
+function auto_save_waybill(frm) {
+	frm.flags = frm.flags || {};
+	frm.flags.route_validation_done = true;
+	frm.flags.container_validation_done = true;
+	if (frm.doc.docstatus === 1) return frm.save("Update");
+	if (frm.doc.docstatus === 0) return frm.save();
+	return Promise.resolve();
+}
+
 frappe.ui.form.on("Project Waybill", {
 	onload(frm) {
 		// ONLY auto-populate defaults and sync scope on BRAND NEW docs.
@@ -69,7 +92,7 @@ frappe.ui.form.on("Project Waybill", {
 			setup_unlock_button(frm);
 			apply_grid_controls(frm);
 			lock_submitted_child_rows(frm, "containers");
-			lock_submitted_child_rows(frm, "route_details"); // replace with your actual fieldname
+			lock_submitted_child_rows(frm, "route_details");
 			set_yard_options(frm);
 		}
 	},
@@ -90,6 +113,11 @@ frappe.ui.form.on("Project Waybill", {
 		if (frm.doc.docstatus === 0) {
 			calculate_trip_totals_silent(frm);
 		}
+
+		// Booking (Sales Order) routes -> used to filter/fill Route Details (works after submit too)
+		load_booking_routes(frm, () => set_fleet_queries(frm));
+		build_container_snapshot(frm);
+		build_route_snapshot(frm);
 
 		setup_trip_expense_actions(frm);
 		set_fleet_queries(frm);
@@ -137,11 +165,10 @@ frappe.ui.form.on("Project Waybill", {
 			setup_unlock_button(frm);
 			apply_grid_controls(frm);
 			lock_submitted_child_rows(frm, "containers");
-			lock_submitted_child_rows(frm, "route_details"); // replace with your actual fieldname
+			lock_submitted_child_rows(frm, "route_details");
 		}
 
 		show_missing_pod_issue(frm);
-		// setPostSubmitFieldPermission(frm, "transporter", "System Manager");
 
 		frappe.db.get_single_value("Fleeto Settings", "advanced_updation_user_role")
 		.then(role => {
@@ -292,7 +319,7 @@ frappe.ui.form.on("Project Waybill", {
 		set_vehicle_from_driver(frm);
 	},
 
-	// UPDATED: transporter now fetched from the Vehicle master for BOTH
+	// Transporter is fetched from the Vehicle master for BOTH
 	// outsourced and internal vehicles (e.g. a vehicle just created from the waybill).
 	vehicle(frm) {
 		if (frm._fleeto_syncing_fleet) return;
@@ -445,82 +472,47 @@ frappe.ui.form.on("Project Waybill", {
 	pallet_qty: function (frm) {
 		generate_material_rows(frm);
 	},
+	booking_number(frm) {
+		load_booking_routes(frm, () => set_fleet_queries(frm), true);
+	},
 });
 
 frappe.ui.form.on("Route Details", {
+	// Route change on an already-saved row asks for confirmation, then auto-saves.
 	route_master(frm, cdt, cdn) {
 		const row = locals[cdt][cdn];
+		const snap = (frm._route_snapshot || {})[row.name];
 
-		// 1. Guard check: Neither project nor customer is selected
-		if (!frm.doc.project && !frm.doc.customer) {
-			frappe.msgprint(__("Select a Project or Customer before choosing a route."));
-			frappe.model.set_value(cdt, cdn, "route_master", "");
+		// No confirmation for: internal resets, new rows, rows with no saved route, unchanged value
+		if (
+			frm.flags.route_internal ||
+			!snap ||
+			!snap.route_master ||
+			row.route_master === snap.route_master
+		) {
+			process_route_master_change(frm, cdt, cdn);
 			return;
 		}
 
-		// 2. Clear rates if route_master is cleared
-		if (!row.route_master) {
-			clear_project_route_rates_on_row(cdt, cdn);
-			if (frm.doc.docstatus === 0) {
-				calculate_trip_totals_silent(frm, true);
+		if (frm._route_confirm_open) return;
+		frm._route_confirm_open = true;
+
+		frappe.confirm(
+			__(
+				"Change route from <b>{0}</b> to <b>{1}</b>?<br><br>Route rates will be replaced and the Waybill will be saved.",
+				[snap.route_master, row.route_master || "-"]
+			),
+			() => {
+				frm._route_confirm_open = false;
+				process_route_master_change(frm, cdt, cdn, (ok) => {
+					if (ok) auto_save_waybill(frm);
+				});
+			},
+			() => {
+				frm._route_confirm_open = false;
+				revert_route_row(frm, cdt, cdn, snap);
 			}
-			return;
-		}
-
-		const flags = check_master_flags(frm);
-
-		// 1. Project-specific rates (if project exists AND all routes is NOT allowed)
-		if (frm.doc.project && !flags.allow_all_routes) {
-			frappe.call({
-				method: "fleeto.api.project_route.get_project_route_rates",
-				args: {
-					project: frm.doc.project,
-					transport_route: row.route_master,
-				},
-				callback(r) {
-					handle_route_rate_response(
-						frm,
-						cdt,
-						cdn,
-						row,
-						r.message || {},
-						__("current Project")
-					);
-				},
-			});
-		}
-		// 2. Customer-specific rates (if customer exists AND all routes is NOT allowed)
-		else if (frm.doc.customer && !flags.allow_all_routes && !frm.doc.project) {
-			frappe.call({
-				method: "fleeto.api.project_route.get_customer_route_rates",
-				args: {
-					customer: frm.doc.customer,
-					transport_route: row.route_master,
-				},
-				callback(r) {
-					handle_route_rate_response(
-						frm,
-						cdt,
-						cdn,
-						row,
-						r.message || {},
-						__("current Customer")
-					);
-				},
-			});
-		}
-		// 3. Fallback: runs when allow_all_routes is true, OR neither project nor customer is present
-		else {
-			frappe.db.get_value(
-				"Transport Route",
-				row.route_master,
-				["route_name", "activity", "loading", "off_loading", "route_type"],
-				(rates) => {
-					apply_booking_rates_to_row(frm, cdt, cdn, rates || {});
-				}
-			);
-		}
-		update_activity_options(frm);
+		);
 	},
 
 	km(frm, cdt, cdn) {
@@ -605,12 +597,6 @@ frappe.ui.form.on("Route Details", {
 			}
 		);
 	},
-	total_trip_amount: function (frm) {
-		console.log("hi");
-	},
-	total_diesel_cost: function (frm) {
-		console.log("new");
-	},
 });
 
 frappe.ui.form.on("Route Branch Detail", {
@@ -635,14 +621,20 @@ frappe.ui.form.on("Waybill Container", {
 	container_number: function (frm, cdt, cdn) {
 		let row = locals[cdt][cdn];
 		if (row.container_number && /\s/.test(row.container_number)) {
-			// Silently strips all spaces (including spaces from paste)
+			// Strip spaces; this re-triggers the handler with the clean value
 			frappe.model.set_value(
 				cdt,
 				cdn,
 				"container_number",
 				row.container_number.replace(/\s+/g, "")
 			);
+			return;
 		}
+		confirm_container_change(frm, cdt, cdn);
+	},
+
+	container_type: function (frm, cdt, cdn) {
+		confirm_container_change(frm, cdt, cdn);
 	},
 });
 
@@ -655,12 +647,134 @@ frappe.ui.form.on("Waybill Material Details", {
 	},
 });
 
-function handle_route_rate_response(frm, cdt, cdn, row, rates, scope_label) {
+// ---------------- Route change helpers (confirm + auto-save) ----------------
+function build_route_snapshot(frm) {
+	frm._route_snapshot = {};
+	(frm.doc.route_details || []).forEach((r) => {
+		if (!r.name || (r.name || "").startsWith("new-")) return;
+		const s = { route_master: r.route_master || "", activity: r.activity || "" };
+		PROJECT_ROUTE_RATE_FIELDS.forEach((f) => (s[f] = r[f]));
+		frm._route_snapshot[r.name] = s;
+	});
+}
+
+function revert_route_row(frm, cdt, cdn, snap) {
+	const row = locals[cdt][cdn];
+	if (!row) return;
+	Object.keys(snap).forEach((k) => (row[k] = snap[k]));
+	frm.refresh_field("route_details");
+	calculate_trip_totals_silent(frm, false);
+}
+
+function reject_route_selection(frm, cdt, cdn, message) {
+	frappe.msgprint(message);
+	frm.flags.route_internal = true; // stops the confirm from re-opening
+	frappe.model.set_value(cdt, cdn, "route_master", "");
+	frm.flags.route_internal = false;
+}
+
+function process_route_master_change(frm, cdt, cdn, on_done) {
+	const done = (ok) => on_done && on_done(ok);
+	const row = locals[cdt][cdn];
+
+	// Clear rates if route_master is cleared
+	if (!row.route_master) {
+		clear_project_route_rates_on_row(cdt, cdn);
+		calculate_trip_totals_silent(frm, true);
+		done(false);
+		return;
+	}
+
+	// ---- A) Waybill is linked to a Booking: take everything from Sales Order > custom_route_details ----
+	if (frm.doc.booking_number && (frm._booking_routes || []).length) {
+		const src = pick_booking_route_row(frm, row);
+		if (!src) {
+			reject_route_selection(
+				frm,
+				cdt,
+				cdn,
+				__("Selected route does not belong to Booking {0}.", [frm.doc.booking_number])
+			);
+			done(false);
+			return;
+		}
+		apply_booking_route_to_row(row, src);
+		frm.refresh_field("route_details");
+		update_activity_options(frm);
+		calculate_trip_totals_silent(frm, true); // works for draft and submitted docs
+		done(true);
+		return;
+	}
+
+	// ---- B) No booking: Project / Customer logic ----
+	if (!frm.doc.project && !frm.doc.customer) {
+		reject_route_selection(
+			frm,
+			cdt,
+			cdn,
+			__("Select a Project or Customer before choosing a route.")
+		);
+		done(false);
+		return;
+	}
+
+	const flags = check_master_flags(frm);
+
+	if (frm.doc.project && !flags.allow_all_routes) {
+		frappe.call({
+			method: "fleeto.api.project_route.get_project_route_rates",
+			args: { project: frm.doc.project, transport_route: row.route_master },
+			callback(r) {
+				handle_route_rate_response(
+					frm,
+					cdt,
+					cdn,
+					row,
+					r.message || {},
+					__("current Project"),
+					done
+				);
+			},
+		});
+	} else if (frm.doc.customer && !flags.allow_all_routes && !frm.doc.project) {
+		frappe.call({
+			method: "fleeto.api.project_route.get_customer_route_rates",
+			args: { customer: frm.doc.customer, transport_route: row.route_master },
+			callback(r) {
+				handle_route_rate_response(
+					frm,
+					cdt,
+					cdn,
+					row,
+					r.message || {},
+					__("current Customer"),
+					done
+				);
+			},
+		});
+	} else {
+		frappe.db.get_value(
+			"Transport Route",
+			row.route_master,
+			["route_name", "activity", "loading", "off_loading", "route_type"],
+			(rates) => {
+				apply_booking_rates_to_row(frm, cdt, cdn, rates || {});
+				done(true);
+			}
+		);
+	}
+	update_activity_options(frm);
+}
+
+function handle_route_rate_response(frm, cdt, cdn, row, rates, scope_label, on_done) {
 	if (!rates.transport_route) {
-		frappe.msgprint(
+		reject_route_selection(
+			frm,
+			cdt,
+			cdn,
 			__("Selected route does not belong to the {0}.").replace("{0}", scope_label)
 		);
-		frappe.model.set_value(cdt, cdn, "route_master", "");
+		on_done && on_done(false);
 		return;
 	}
 
@@ -675,6 +789,7 @@ function handle_route_rate_response(frm, cdt, cdn, row, rates, scope_label) {
 	} else {
 		calculate_row_fuel(frm, cdt, cdn);
 	}
+	on_done && on_done(true);
 }
 
 function update_activity_options(frm) {
@@ -1243,6 +1358,7 @@ function clear_way_bill_status_buttons(frm) {
 }
 
 function setup_way_bill_status_ui(frm) {
+	setup_way_bill_shortcuts(frm);
 	frm.set_df_property("status", "read_only", 1);
 	clear_way_bill_status_buttons(frm);
 
@@ -1374,9 +1490,14 @@ function cancel_waybill_with_reason(frm) {
 	});
 }
 
-function prompt_advance_way_bill_status(frm, next_status) {
+function prompt_advance_way_bill_status(frm, next_status, skip_confirm = false) {
 	if (next_status === "Delivered") {
 		prompt_pod_before_delivered(frm, next_status);
+		return;
+	}
+
+	if (skip_confirm) {
+		handle_status_expense_prompts(frm, next_status);
 		return;
 	}
 
@@ -1387,6 +1508,44 @@ function prompt_advance_way_bill_status(frm, next_status) {
 			handle_status_expense_prompts(frm, next_status);
 		}
 	);
+}
+
+function trigger_way_bill_status_shortcut(frm, skip_confirm) {
+	// Only for submitted, non-terminal waybills, and not while a dialog is already open
+	if (frm.is_new() || frm.doc.docstatus !== 1) return;
+	if (frm.is_dirty && frm.is_dirty()) return;
+	if (window.cur_dialog) return;
+
+	const next_status = get_next_way_bill_status(frm.doc.status);
+	if (!next_status) return;
+
+	prompt_advance_way_bill_status(frm, next_status, skip_confirm);
+}
+
+let way_bill_shortcut_handler = null;
+
+function setup_way_bill_shortcuts(frm) {
+	// Remove any old listener so refresh never stacks duplicates
+	if (way_bill_shortcut_handler) {
+		document.removeEventListener("keydown", way_bill_shortcut_handler, true);
+	}
+
+	way_bill_shortcut_handler = function (e) {
+		if (e.key !== "F9" || e.repeat || e.shiftKey || e.altKey) return;
+
+		// Only act when this waybill form is the one on screen
+		if (!window.cur_frm || window.cur_frm !== frm) return;
+		if (!frm.page || !frm.page.wrapper.is(":visible")) return;
+
+		e.preventDefault();
+		e.stopPropagation();
+
+		const with_confirmation = e.ctrlKey || e.metaKey;
+		trigger_way_bill_status_shortcut(frm, !with_confirmation);
+	};
+
+	// capture = true so it runs before the browser or other handlers
+	document.addEventListener("keydown", way_bill_shortcut_handler, true);
 }
 
 function prompt_pod_before_delivered(frm, next_status) {
@@ -1843,10 +2002,14 @@ function clear_invalid_project_routes(frm) {
 }
 
 function set_fleet_queries(frm) {
-	if (frm.doc.docstatus === 1) return;
-
-	// 1. Route Master Query
 	frm.set_query("route_master", "route_details", () => {
+		// Booking linked -> only routes from Sales Order > custom_route_details
+		const booking_routes = frm._booking_routes || [];
+		if (frm.doc.booking_number && booking_routes.length) {
+			const names = [...new Set(booking_routes.map((r) => r.project_route).filter(Boolean))];
+			return { filters: { name: ["in", names] } };
+		}
+
 		const { allow_all_routes } = check_master_flags(frm);
 
 		if (allow_all_routes) {
@@ -1869,6 +2032,7 @@ function set_fleet_queries(frm) {
 			},
 		};
 	});
+	if (frm.doc.docstatus === 1) return;
 
 	// 2. Vehicle Query
 	frm.set_query("vehicle", () => {
@@ -2590,7 +2754,7 @@ async function get_completed_pairs_for_booking(booking_number, current_docname) 
 			});
 		});
 	} catch (e) {
-		console.warn("Could not load Sales Order materials", e);
+		console.warn("Could not load Project Booking materials", e);
 	}
 
 	let filters = {
@@ -4078,8 +4242,6 @@ function update_container_qty(frm) {
 	silent_set_value(frm, "container_qty", count);
 }
 
-// FIXED: removed the nested duplicate function definitions that were pasted
-// inside the mandatory_fields loop.
 function apply_project_field_visibility(frm) {
 	reset_all_fields_visibility(frm);
 
@@ -4203,7 +4365,7 @@ function setup_unlock_button(frm) {
 	if (frm.doc.docstatus !== 1) return;
 
 	frm.add_custom_button(
-		__("Update & Lock Tables"),
+		__("Update and Lock Tables"),
 		() => {
 			frappe.confirm(__("Lock existing rows and allow adding new rows?"), () => {
 				frappe.call({
@@ -4217,13 +4379,10 @@ function setup_unlock_button(frm) {
 					callback: function (r) {
 						if (r.message) {
 							frm.custom_tables_unlocked = true;
-							frm.reload_doc().then(() => {
-								apply_grid_controls(frm);
-								frappe.show_alert({
-									message: __("Existing rows locked. Adding new rows enabled."),
-									indicator: "green",
-								});
-							});
+							refresh_after_lock_change(
+								frm,
+								__("Existing rows locked. Adding new rows enabled.")
+							);
 						}
 					},
 				});
@@ -4246,21 +4405,8 @@ function setup_unlock_button(frm) {
 					freeze_message: __("Unlocking records..."),
 					callback: function (r) {
 						if (r.message) {
-							const tables = ["custom_containers", "custom_route_details"];
 							frm.custom_tables_unlocked = true;
-
-							tables.forEach((fieldname) => {
-								(frm.doc[fieldname] || []).forEach((row) => {
-									row.is_submitted_record = 0;
-								});
-							});
-
-							apply_grid_controls(frm);
-
-							frappe.show_alert({
-								message: __("Child rows unlocked successfully."),
-								indicator: "green",
-							});
+							refresh_after_lock_change(frm, __("Child rows unlocked successfully."));
 						}
 					},
 				});
@@ -4268,6 +4414,19 @@ function setup_unlock_button(frm) {
 		},
 		__("Actions")
 	);
+}
+
+function refresh_after_lock_change(frm, message) {
+	return frm.reload_doc().then(() => {
+		apply_grid_controls(frm);
+		lock_submitted_child_rows(frm, "containers");
+		lock_submitted_child_rows(frm, "route_details");
+		["containers", "route_details"].forEach((f) => {
+			const g = frm.fields_dict[f]?.grid;
+			if (g) g.refresh();
+		});
+		frappe.show_alert({ message: message, indicator: "green" });
+	});
 }
 
 function apply_grid_controls(frm) {
@@ -4340,56 +4499,68 @@ function apply_grid_controls(frm) {
 
 function lock_submitted_child_rows(frm, table_fieldname) {
 	const grid = frm.fields_dict[table_fieldname]?.grid;
-	if (!grid) return;
+	if (!grid || !grid.wrapper) return;
 
 	function enforce_lock() {
-		grid.grid_rows.forEach((row) => {
-			if (row.doc && cint(row.doc.is_submitted_record)) {
-				// 1. Permanently override the row's select method
+		(grid.grid_rows || []).forEach((row) => {
+			if (!row || !row.doc || !row.row) return;
+			const $check = row.row.find(".grid-row-check");
+
+			if (cint(row.doc.is_submitted_record)) {
+				// LOCKED: block selection
+				row._select_locked = true;
 				row.select = function () {
 					this.wrapper.removeClass("grid-row-selected");
 					this.row.find(".grid-row-check").prop("checked", false);
 					return false;
 				};
-
-				// 2. Uncheck and disable the UI element
-				const $check = row.row.find(".grid-row-check");
-				$check.prop("checked", false);
-				$check.prop("disabled", true);
-				$check.css({
+				$check.prop("checked", false).prop("disabled", true).css({
 					"pointer-events": "none",
 					opacity: "0.3",
 					cursor: "not-allowed",
 				});
 				row.wrapper.removeClass("grid-row-selected");
+			} else if (row._select_locked) {
+				// UNLOCKED: undo everything the lock did
+				delete row.select; // falls back to the original prototype method
+				row._select_locked = false;
+				$check.prop("disabled", false).css({
+					"pointer-events": "",
+					opacity: "",
+					cursor: "",
+				});
 			}
 		});
 
-		// 3. Keep Delete button hidden if no editable rows are selected
 		const valid_checked = grid.wrapper.find(".grid-row-check:checked:not(:disabled)").length;
 		if (valid_checked === 0) {
 			grid.wrapper.find(".grid-delete-row").hide();
 		}
 	}
 
-	// Intercept the Header "Select All" checkbox
+	// Always point to the latest closure (avoids stale/stacked handlers)
+	grid._enforce_lock = enforce_lock;
+
 	grid.wrapper
 		.off("change.lock_header")
 		.on("change.lock_header", ".grid-header .grid-row-check", function () {
-			setTimeout(enforce_lock, 0);
+			setTimeout(() => grid._enforce_lock && grid._enforce_lock(), 0);
 		});
 
-	// Run whenever the grid re-renders rows
-	const original_refresh = grid.refresh.bind(grid);
-	grid.refresh = function () {
-		original_refresh();
-		enforce_lock();
-	};
+	// Patch grid.refresh only ONCE (the old code wrapped it again on every refresh)
+	if (!grid._lock_refresh_patched) {
+		grid._lock_refresh_patched = true;
+		const original_refresh = grid.refresh.bind(grid);
+		grid.refresh = function () {
+			original_refresh.apply(grid, arguments);
+			grid._enforce_lock && grid._enforce_lock();
+		};
+	}
 
 	enforce_lock();
 }
 
-// NEW: fetch the transporter from the Vehicle master (works for outsourced AND internal vehicles,
+// Fetch the transporter from the Vehicle master (works for outsourced AND internal vehicles,
 // including a vehicle that was just created from the waybill).
 function fetch_transporter_from_vehicle(frm) {
 	if (!frm.doc.vehicle || frm.doc.transporter) return;
@@ -4675,7 +4846,6 @@ function setPostSubmitFieldPermission(frm, fieldname, allowedRole) {
 	}
 }
 
-
 function set_status_indicator(frm) {
 	if (frm.is_new() || !frm.page) return;
 	if (frm.is_dirty()) return; // let Frappe show "Not Saved"
@@ -4683,5 +4853,173 @@ function set_status_indicator(frm) {
 	let status = (frm.doc.status || "Create").trim();
 	if (frm.doc.docstatus === 2) status = "Canceled";
 
-	frm.page.set_indicator(__(status), WAY_BILL_STATUS_COLORS[status] || "gray");
+	frm.page.set_indicator(__(status), PWB_STATUS_COLORS[status] || "gray");
+}
+
+// ---------------- Booking routes (Sales Order > custom_route_details) ----------------
+function load_booking_routes(frm, callback, force) {
+	const booking = frm.doc.booking_number;
+
+	if (!booking) {
+		frm._booking_routes = [];
+		frm._booking_routes_for = "";
+		callback && callback();
+		return;
+	}
+
+	if (!force && frm._booking_routes_for === booking) {
+		callback && callback();
+		return;
+	}
+
+	frappe.call({
+		method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_booking_routes",
+		args: { booking_number: booking },
+		callback(r) {
+			frm._booking_routes = r.message || [];
+			frm._booking_routes_for = booking;
+			callback && callback();
+		},
+		error() {
+			frm._booking_routes = [];
+			callback && callback();
+		},
+	});
+}
+
+// If the same route appears twice on the booking (different activities),
+// prefer the one whose activity is not already used in this table.
+function pick_booking_route_row(frm, row) {
+	const matches = (frm._booking_routes || []).filter(
+		(r) => (r.project_route || "") === row.route_master
+	);
+	if (!matches.length) return null;
+
+	const used = new Set(
+		(frm.doc.route_details || [])
+			.filter((r) => r.name !== row.name && r.route_master === row.route_master)
+			.map((r) => (r.activity || "").trim().toUpperCase())
+	);
+	return matches.find((m) => !used.has((m.activity || "").trim().toUpperCase())) || matches[0];
+}
+
+function apply_booking_route_to_row(row, src) {
+	row.route_name = src.route_name || src.project_route || "";
+	row.activity = src.activity || "";
+	row.loading = src.loading || "";
+	row.off_loading = src.off_loading || "";
+	row.route_type = src.route_type || "OneWay";
+	row.required_time = flt(src.required_time);
+	row.km = flt(src.km);
+	row.fuel_average = flt(src.fuel_average);
+	row.diesel_liters = flt(src.diesel_liters);
+	row.diesel_price = flt(src.diesel_price);
+	row.diesel_amount = flt(src.diesel_amount);
+	row.trip_amount = flt(src.trip_amount);
+}
+
+// ---------------- Container change -> confirm Sales Order update + auto-save ----------------
+function build_container_snapshot(frm) {
+	frm._container_snapshot = {};
+	(frm.doc.containers || []).forEach((c) => {
+		if (!c.name || (c.name || "").startsWith("new-")) return;
+		frm._container_snapshot[c.name] = {
+			container_number: (c.container_number || "").trim(),
+			container_type: c.container_type || "",
+		};
+	});
+}
+
+function revert_container_row(frm, cdt, cdn, snap) {
+	frm.flags.reverting_container = true;
+	return frappe.model
+		.set_value(cdt, cdn, {
+			container_number: snap.container_number,
+			container_type: snap.container_type,
+		})
+		.then(() => {
+			frm.flags.reverting_container = false;
+			frm.refresh_field("containers");
+		});
+}
+
+function confirm_container_change(frm, cdt, cdn) {
+	if (frm.flags.reverting_container || frm._container_confirm_open) return;
+
+	const row = locals[cdt][cdn];
+	const booking = frm.doc.booking_number;
+	if (!row || !booking) return;
+
+	const snap = (frm._container_snapshot || {})[row.name];
+	if (!snap || !snap.container_number) return; // new row / blank slot: handled by the normal save sync
+
+	const new_no = (row.container_number || "").trim();
+	const new_type = row.container_type || "";
+	if (new_no === snap.container_number && new_type === snap.container_type) return;
+
+	if (!new_no) {
+		frappe.msgprint(__("Container Number cannot be empty."));
+		revert_container_row(frm, cdt, cdn, snap);
+		return;
+	}
+
+	const changes = [];
+	if (new_no !== snap.container_number) {
+		changes.push(
+			__("Container Number: <b>{0}</b> &rarr; <b>{1}</b>", [snap.container_number, new_no])
+		);
+	}
+	if (new_type !== snap.container_type) {
+		changes.push(
+			__("Container Type: <b>{0}</b> &rarr; <b>{1}</b>", [snap.container_type || "-", new_type || "-"])
+		);
+	}
+
+	frm._container_confirm_open = true;
+	frappe.confirm(
+		__("Update this container in Project Booking <b>{0}</b> as well?<br><br>{1}<br><br>The Waybill will be saved.", [
+			booking,
+			changes.join("<br>"),
+		]),
+		() => {
+			frm._container_confirm_open = false;
+			frappe.call({
+				method: "fleeto.fleeto.doctype.project_waybill.project_waybill.update_sales_order_container",
+				args: {
+					booking_number: booking,
+					old_number: snap.container_number,
+					new_number: new_no,
+					new_type: new_type,
+				},
+				freeze: true,
+				freeze_message: __("Updating Project Booking..."),
+				callback(r) {
+					if (r.message && r.message.status === "success") {
+						frm._container_snapshot[row.name] = {
+							container_number: new_no,
+							container_type: new_type,
+						};
+						frappe.show_alert(
+							{
+								message: __("Project Booking {0} updated.", [booking]),
+								indicator: "green",
+							},
+							4
+						);
+						auto_save_waybill(frm); // save the Waybill right after the booking is updated
+					} else {
+						revert_container_row(frm, cdt, cdn, snap);
+					}
+				},
+				error() {
+					revert_container_row(frm, cdt, cdn, snap);
+				},
+			});
+		},
+		() => {
+			// "No": keep Waybill and Sales Order consistent by reverting the edit
+			frm._container_confirm_open = false;
+			revert_container_row(frm, cdt, cdn, snap);
+		}
+	);
 }
