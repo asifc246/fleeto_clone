@@ -12,6 +12,7 @@
   "project",
   "customer",
   "customer_name",
+  "operation",
   "column_break_header",
   "status",
   "vehicle",
@@ -161,12 +162,17 @@
    "fieldname": "released_date",
    "fieldtype": "Date",
    "label": "Released Date"
+  },
+  {
+   "fieldname": "operation",
+   "fieldtype": "Data",
+   "label": "Operation"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-09-13 20:34:00.000000",
+ "modified": "2026-11-03 10:56:26.235572",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleet Truck Driver Assign",
@@ -221,6 +227,7 @@
   }
  ],
  "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [],
