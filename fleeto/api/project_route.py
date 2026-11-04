@@ -281,22 +281,44 @@ def _get_customer_transport_route_names(customer: str) -> list[str]:
     return []
 
 
+# def validate_project_routes(doc, method=None):
+#     if doc.custom_cstatus:
+#         doc.status = doc.custom_cstatus
+# 	seen: set[str] = set()
+# 	for row in doc.get(PROJECT_ROUTE_TABLE_FIELD) or []:
+# 		transport_route = (row.transport_route or "").strip()
+# 		if not transport_route:
+# 			frappe.throw(_("Route is required for each Fleeto project route row."))
+# 		if not frappe.db.exists(TRANSPORT_ROUTE_DOCTYPE, transport_route):
+# 			frappe.throw(_("Transport Route {0} was not found.").format(transport_route))
+# 		if transport_route in seen:
+# 			frappe.throw(
+# 				_("Route {0} is duplicated on this project.").format(
+# 					frappe.db.get_value(TRANSPORT_ROUTE_DOCTYPE, transport_route, "route_name")
+# 					or transport_route
+# 				)
+# 			)
+# 		seen.add(transport_route)
+
 def validate_project_routes(doc, method=None):
-	seen: set[str] = set()
-	for row in doc.get(PROJECT_ROUTE_TABLE_FIELD) or []:
-		transport_route = (row.transport_route or "").strip()
-		if not transport_route:
-			frappe.throw(_("Route is required for each Fleeto project route row."))
-		if not frappe.db.exists(TRANSPORT_ROUTE_DOCTYPE, transport_route):
-			frappe.throw(_("Transport Route {0} was not found.").format(transport_route))
-		if transport_route in seen:
-			frappe.throw(
-				_("Route {0} is duplicated on this project.").format(
-					frappe.db.get_value(TRANSPORT_ROUTE_DOCTYPE, transport_route, "route_name")
-					or transport_route
-				)
-			)
-		seen.add(transport_route)
+    if doc.custom_cstatus and doc.custom_cstatus != "Hold":
+        doc.status = doc.custom_cstatus
+
+    seen: set[str] = set()
+    for row in doc.get(PROJECT_ROUTE_TABLE_FIELD) or []:
+        transport_route = (row.transport_route or "").strip()
+        if not transport_route:
+            frappe.throw(_("Route is required for each Fleeto project route row."))
+        if not frappe.db.exists(TRANSPORT_ROUTE_DOCTYPE, transport_route):
+            frappe.throw(_("Transport Route {0} was not found.").format(transport_route))
+        if transport_route in seen:
+            frappe.throw(
+                _("Route {0} is duplicated on this project.").format(
+                    frappe.db.get_value(TRANSPORT_ROUTE_DOCTYPE, transport_route, "route_name")
+                    or transport_route
+                )
+            )
+        seen.add(transport_route)
 
 
 # @frappe.whitelist()

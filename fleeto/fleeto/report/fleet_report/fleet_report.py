@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import io
+from copy import copy
 import json
 import re
 from collections import defaultdict
@@ -13,11 +14,15 @@ from openpyxl.utils import get_column_letter
 import frappe
 from frappe import _
 from frappe.utils import flt
+from frappe.utils.pdf import get_pdf
 
 TRUCK_OWNER_ID_ON_ESTIMARA = "7011038994"
 
 # Users counted in the dashboard "User Activity" section
 USER_MODULE_PROFILE = "FLEETO"
+
+# Colours of the trip pipeline stages (Create, Loading, Leave, Arrive, Delivered)
+PIPELINE_COLORS = ["#c7cbd1", "#2a78d6", "#e0a239", "#1f9d92", "#2fa84f"]
 
 
 def execute(filters=None):
@@ -233,7 +238,7 @@ def get_material_breakdown_expr():
 		)"""
 
 
-def get_data(filters):
+def get_data(filters, needed_fields=None):
 	conditions, values = get_conditions(filters)
 
 	pw_meta = frappe.get_meta("Project Waybill")
@@ -386,6 +391,30 @@ def get_data(filters):
 		if has_lolo
 		else "0"
 	)
+
+	# The Excel export only writes some columns: the heavy sub-selects of the others are skipped
+	# (needed_fields is None for the normal report view, which keeps every expression).
+	if needed_fields is not None:
+		if "material_breakdown" not in needed_fields:
+			material_breakdown_expr = "NULL"
+		if "container_number" not in needed_fields:
+			container_num_expr = "NULL"
+		if "container_types" not in needed_fields:
+			container_type_expr = "NULL"
+		if "container_weights" not in needed_fields:
+			container_weight_expr = "0"
+		if "route" not in needed_fields:
+			route_expr = "NULL"
+		if "loading_location" not in needed_fields:
+			loading_expr = "NULL"
+		if "off_loading_location" not in needed_fields:
+			off_loading_expr = "NULL"
+		if "route_revenue" not in needed_fields:
+			total_revenue_expr = "0"
+		if "route_lolo" not in needed_fields:
+			total_lolo_expr = "0"
+		if "activity" not in needed_fields:
+			activity_expr = "NULL"
 
 	has_tda = frappe.db.table_exists("Fleet Truck Driver Assign")
 	tda_meta = frappe.get_meta("Fleet Truck Driver Assign") if has_tda else None
@@ -774,35 +803,63 @@ def export_styled_excel(filters=None, columns=None):
 	else:
 		columns = get_columns(filters)
 
-	data = get_data(filters)
-
-	wb = openpyxl.Workbook()
-	ws = wb.active
-	ws.title = "Fleet Report"
-	ws.views.sheetView[0].showGridLines = True
-
-	header_fill = PatternFill(start_color="1D4ED8", end_color="1D4ED8", fill_type="solid")
-	header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
-	center_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
-	left_align = Alignment(horizontal="left", vertical="center")
-	right_align = Alignment(horizontal="right", vertical="center")
-
-	leg_row_fill = PatternFill(start_color="F0F9FF", end_color="F0F9FF", fill_type="solid")
-	regular_row_fill = PatternFill(start_color="FFFFFF", end_color="FFFFFF", fill_type="solid")
-
-	thin_border = Border(
-		left=Side(style="thin", color="E2E8F0"),
-		right=Side(style="thin", color="E2E8F0"),
-		top=Side(style="thin", color="E2E8F0"),
-		bottom=Side(style="thin", color="E2E8F0"),
-	)
-
 	# Skip the select column and every column hidden by the report filters
 	export_cols = [
 		c for c in columns
 		if c.get("fieldname") != "_select" and not c.get("hidden")
 	]
 	headers = [c.get("label") for c in export_cols]
+
+	# only the exported columns are computed by the query (the heavy sub-selects are skipped)
+	data = get_data(filters, {c.get("fieldname") for c in export_cols})
+
+	wb = openpyxl.Workbook()
+	ws = wb.active
+	ws.title = "Fleet Report"
+
+	header_fill = PatternFill(start_color="1D4ED8", end_color="1D4ED8", fill_type="solid")
+	header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+	center_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
+	left_align = Alignment(horizontal="left", vertical="center")
+	right_align = Alignment(horizontal="right", vertical="center")
+	leg_row_fill = PatternFill(start_color="F0F9FF", end_color="F0F9FF", fill_type="solid")
+
+	_edge = Side(style="thin", color="E2E8F0")
+	thin_border = Border(left=_edge, right=_edge, top=_edge, bottom=_edge)
+
+	# Styling cell by cell (fill + border + alignment + number format on every cell) is what made
+	# the export slow. Each distinct look is built ONCE on a scratch sheet and its style array is
+	# copied onto the cells, which is far cheaper.
+	scratch = wb.create_sheet("_styles")
+	style_count = [0]
+
+	def make_style(fill=None, font=None, align=None, fmt=None):
+		style_count[0] += 1
+		c = scratch.cell(row=1, column=style_count[0])
+		c.border = thin_border
+		if fill:
+			c.fill = fill
+		if font:
+			c.font = font
+		if align:
+			c.alignment = align
+		if fmt:
+			c.number_format = fmt
+		return c._style
+
+	regular_styles = []
+	leg_styles = []
+	for c in export_cols:
+		ftype = c.get("fieldtype")
+		if ftype in ("Currency", "Float"):
+			align, fmt = right_align, "#,##0.00"
+		elif ftype == "Int":
+			align, fmt = center_align, "#,##0"
+		else:
+			align, fmt = left_align, None
+		regular_styles.append(make_style(align=align, fmt=fmt))
+		leg_styles.append(make_style(fill=leg_row_fill, align=align, fmt=fmt))
+	header_style = make_style(fill=header_fill, font=header_font, align=center_align)
 
 	# ---- heading: one centred line across the sheet: "<from> - <to>  Fleet Operation Report" ----
 	title_font = Font(name="Calibri", size=16, bold=True, color="1D4ED8")
@@ -829,55 +886,39 @@ def export_styled_excel(filters=None, columns=None):
 		ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(export_cols))
 
 	header_row = 2
-	ws.append(headers)
 	ws.row_dimensions[header_row].height = 28
+	for col_num, h in enumerate(headers, start=1):
+		cell = ws.cell(row=header_row, column=col_num, value=h)
+		cell._style = copy(header_style)
 
-	for col_num in range(1, len(headers) + 1):
-		cell = ws.cell(row=header_row, column=col_num)
-		cell.fill = header_fill
-		cell.font = header_font
-		cell.alignment = center_align
-		cell.border = thin_border
+	leg_fields = {"route", "loading_location", "off_loading_location", "activity", "route_revenue", "route_lolo"}
+	fieldnames = [c.get("fieldname") for c in export_cols]
+	max_len = [len(str(h or "")) for h in headers]  # widest value per column, tracked while writing
 
 	row_idx = header_row + 1
 	for row in data:
 		is_leg = row.get("_is_leg_row")
-		current_fill = leg_row_fill if is_leg else regular_row_fill
+		styles = leg_styles if is_leg else regular_styles
 
-		row_values = []
-		for c in export_cols:
-			val = row.get(c.get("fieldname"))
-			if is_leg and c.get("fieldname") not in ["route", "loading_location", "off_loading_location", "activity", "route_revenue", "route_lolo"]:
-				row_values.append("")
+		for col_idx, fn in enumerate(fieldnames):
+			if is_leg and fn not in leg_fields:
+				val = None
 			else:
-				row_values.append(val if val is not None else "")
+				val = row.get(fn)
 
-		ws.append(row_values)
-		ws.row_dimensions[row_idx].height = 20
+			cell = ws.cell(row=row_idx, column=col_idx + 1, value=val)
+			cell._style = copy(styles[col_idx])
 
-		for col_num, c in enumerate(export_cols, start=1):
-			cell = ws.cell(row=row_idx, column=col_num)
-			cell.fill = current_fill
-			cell.border = thin_border
-
-			if c.get("fieldtype") in ["Currency", "Float"]:
-				cell.alignment = right_align
-				cell.number_format = "#,##0.00"
-			elif c.get("fieldtype") in ["Int"]:
-				cell.alignment = center_align
-				cell.number_format = "#,##0"
-			else:
-				cell.alignment = left_align
+			if val is not None:
+				n = len(str(val))
+				if n > max_len[col_idx]:
+					max_len[col_idx] = n
 
 		row_idx += 1
 
 	# widths come from the header + data rows only (the long title must not widen column A)
-	for col_idx in range(1, len(export_cols) + 1):
-		max_len = max(
-			len(str(ws.cell(row=r, column=col_idx).value or ""))
-			for r in range(header_row, ws.max_row + 1)
-		)
-		ws.column_dimensions[get_column_letter(col_idx)].width = max(max_len + 4, 14)
+	for col_idx, n in enumerate(max_len, start=1):
+		ws.column_dimensions[get_column_letter(col_idx)].width = min(max(n + 4, 14), 80)
 
 	# few columns selected: make sure the sheet is wide enough to show the whole centred title
 	total_width = sum(
@@ -890,6 +931,15 @@ def export_styled_excel(filters=None, columns=None):
 
 	ws.freeze_panes = ws.cell(row=header_row + 1, column=1)
 	ws.auto_filter.ref = f"A{header_row}:{get_column_letter(len(export_cols))}{max(ws.max_row, header_row)}"
+
+	# ---- second sheet: the dashboard cards (same numbers as the dashboard on screen) ----
+	try:
+		add_dashboard_sheet(wb, filters, get_dashboard_summary(filters))
+	except Exception:
+		# the main report must still download if the dashboard sheet fails
+		frappe.log_error(frappe.get_traceback(), "Fleet Report: dashboard sheet export failed")
+
+	wb.remove(scratch)
 
 	output = io.BytesIO()
 	wb.save(output)
@@ -991,14 +1041,9 @@ def get_dashboard_summary(filters=None):
 
 	summary_rows = frappe.db.sql(
 		f"""
-		SELECT 
+		SELECT
 			pw.status AS status,
-			COUNT(pw.name) AS trip_count,
-			COUNT(DISTINCT CASE 
-				WHEN pw.status NOT IN ('Delivered', 'Canceled') AND pw.vehicle IS NOT NULL 
-				THEN pw.vehicle 
-				ELSE NULL 
-			END) AS active_trucks_in_filter
+			COUNT(pw.name) AS trip_count
 		FROM `tabProject Waybill` pw
 		LEFT JOIN `tabVehicle` veh ON veh.name = pw.vehicle
 		LEFT JOIN `tabProject` proj ON proj.name = pw.project
@@ -1013,11 +1058,28 @@ def get_dashboard_summary(filters=None):
 	)
 
 	counts = {}
-	active_trucks = 0
 	for row in summary_rows:
 		counts[row.status] = row.trip_count
-		if row.active_trucks_in_filter:
-			active_trucks += row.active_trucks_in_filter
+
+	# Unique trucks on a live trip. This is ONE query across all statuses: counting distinct
+	# trucks per status and adding them up counted a truck twice when it had waybills in
+	# two statuses (e.g. Leave and Arrive).
+	active_row = frappe.db.sql(
+		f"""
+		SELECT COUNT(DISTINCT pw.vehicle) AS cnt
+		FROM `tabProject Waybill` pw
+		LEFT JOIN `tabVehicle` veh ON veh.name = pw.vehicle
+		LEFT JOIN `tabProject` proj ON proj.name = pw.project
+		LEFT JOIN `tabProject` proj_by_name ON proj_by_name.project_name = pw.project
+		LEFT JOIN `tabSales Order` so ON so.name = pw.booking_number
+		WHERE pw.vehicle IS NOT NULL AND pw.vehicle != ''
+			AND pw.status NOT IN ('Delivered', 'Canceled')
+			{conditions}
+		""",
+		values,
+		as_dict=True,
+	)
+	active_trucks = active_row[0].cnt if active_row else 0
 
 	total_trips = sum(counts.values())
 	ready_to_dispatch = counts.get("Create", 0) + counts.get("Loading", 0)
@@ -1055,7 +1117,7 @@ def get_dashboard_summary(filters=None):
 		f"""
 		SELECT COUNT(veh.name) AS cnt
 		FROM `tabVehicle` veh
-		LEFT JOIN `tabFleet Truck Driver Assign` tda 
+		LEFT JOIN `tabFleet Truck Driver Assign` tda
 			ON tda.vehicle = veh.name AND tda.status = 'Active'
 		WHERE veh.docstatus < 2
 			AND tda.name IS NULL
@@ -1105,7 +1167,7 @@ def get_dashboard_summary(filters=None):
 			f"""
 			SELECT COUNT(veh.name) AS cnt
 			FROM `tabVehicle` veh
-			LEFT JOIN `tabFleet Truck Driver Assign` tda 
+			LEFT JOIN `tabFleet Truck Driver Assign` tda
 				ON tda.vehicle = veh.name AND tda.status = 'Active'
 			WHERE veh.docstatus < 2
 				AND veh.custom_is_asset = 1
@@ -1198,6 +1260,399 @@ def get_dashboard_summary(filters=None):
 		"created_by_breakdown": created_by_rows,
 		"user_activity": user_activity,
 	}
+
+
+# ---------------------------------------------------------------------------
+# Dashboard export (PDF + Excel sheet). Both use get_dashboard_cards(), so the
+# exported cards always match the dashboard on screen.
+# ---------------------------------------------------------------------------
+
+def _pct(part, total):
+	return round(flt(part) / flt(total) * 100) if flt(total) > 0 else 0
+
+
+def get_report_title(filters):
+	fd = frappe.utils.formatdate(filters.get("from_date")) if filters.get("from_date") else ""
+	td = frappe.utils.formatdate(filters.get("to_date")) if filters.get("to_date") else ""
+	if fd and td:
+		return f"{fd} - {td}  Fleet Report"
+	if fd:
+		return f"From {fd}  Fleet Report"
+	if td:
+		return f"Up to {td}  Fleet Report"
+	return "Fleet Report"
+
+
+def get_dashboard_cards(d):
+	"""Same cards as the dashboard on screen: [{title, cards: [{label, value, sub, bg, fg}]}]"""
+	total = d.get("total_trips") or 0
+	tt = d.get("total_trucks") or 0
+
+	def card(label, value, bg, fg, sub):
+		return {"label": label, "value": value or 0, "bg": bg, "fg": fg, "sub": sub}
+
+	def of_trips(v):
+		return f"{_pct(v, total)}% of trips"
+
+	return [
+		{
+			"title": "Trip Status",
+			"cards": [
+				card("Total Trips", d["total_trips"], "#eef0f2", "#3b4353", "All statuses"),
+				card("Ready to Dispatch", d["ready_to_dispatch"], "#e3edfb", "#1c5ab5", of_trips(d["ready_to_dispatch"])),
+				card("In Transit", d["in_transit"], "#fdecd2", "#a15c07", of_trips(d["in_transit"])),
+				card("At Site", d["at_site"], "#dcf3f1", "#106b63", of_trips(d["at_site"])),
+				card("Delivered", d["delivered"], "#dff5e3", "#1e7d34", of_trips(d["delivered"])),
+				card("Pending Trips", d["pending_trips"], "#fbe2e0", "#b5341c", of_trips(d["pending_trips"])),
+			],
+		},
+		{
+			"title": "Fleet (Filtered)",
+			"cards": [
+				card("Total Trucks", d["total_trucks"], "#ece7fb", "#5b34b5", "Active assignments"),
+				card("Active Trucks", d["active_trucks"], "#e3edfb", "#1c5ab5",
+					f"In current filter · {_pct(d['active_trucks'], tt)}% utilization"),
+				card("Available Trucks", d["available_trucks"], "#dff5e3", "#1e7d34",
+					f"In current filter · {_pct(d['available_trucks'], tt)}% idle"),
+			],
+		},
+		{
+			"title": "Fleet Overview — All Trucks (company-wide, not affected by filters)",
+			"cards": [
+				card("Total Fleet", d["total_fleet"], "#ece7fb", "#5b34b5", "All vehicles"),
+				card("Assigned", d["assigned_trucks"], "#e3edfb", "#1c5ab5", "Active project/customer assignment"),
+				card("Unassigned", d["unassigned_trucks"], "#fdecd2", "#a15c07", "No active assignment"),
+				card("Available Now", d["available_now"], "#dff5e3", "#1e7d34", "Not on a live trip right now"),
+			],
+		},
+		{
+			"title": "Own Fleet (Asset Trucks)",
+			"cards": [
+				card("Own Fleet", d["own_total_fleet"], "#e0f2fe", "#0369a1", "Total own asset vehicles"),
+				card("Own Assigned", d["own_assigned_trucks"], "#ede9fe", "#6d28d9", "Own trucks assigned"),
+				card("Own Active", d["own_active_trucks"], "#fef3c7", "#b45309", "Own trucks on trip"),
+				card("Own Available", d["own_available_now"], "#dcfce7", "#15803d", "Own unassigned & ready"),
+			],
+		},
+	]
+
+
+# ------------------------------- Excel sheet -------------------------------
+
+def add_dashboard_sheet(wb, filters, d):
+	"""Plain black-and-white sheet (no fills, no coloured text) with the dashboard numbers."""
+	ws = wb.create_sheet("Dashboard Summary")
+	ncols = 5
+	edge = Side(style="thin", color="000000")
+	border = Border(left=edge, right=edge, top=edge, bottom=edge)
+	bold = Font(name="Calibri", size=11, bold=True)
+	normal = Font(name="Calibri", size=11)
+	dark_blue = "1D4ED8"
+	sec_font = Font(name="Calibri", size=13, bold=True, color=dark_blue)
+	# table headers: dark-blue background with white bold text
+	head_fill = PatternFill(start_color=dark_blue, end_color=dark_blue, fill_type="solid")
+	head_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+
+	r = 1
+	c = ws.cell(row=r, column=1, value=get_report_title(filters))
+	c.font = Font(name="Calibri", size=16, bold=True, color=dark_blue)
+	c.alignment = Alignment(horizontal="center", vertical="center")
+	ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=ncols)
+	ws.row_dimensions[r].height = 30
+	r += 2
+
+	def section(title):
+		nonlocal r
+		ws.cell(row=r, column=1, value=title).font = sec_font
+		r += 1
+
+	def header(labels):
+		nonlocal r
+		for i, lab in enumerate(labels, start=1):
+			cell = ws.cell(row=r, column=i, value=lab)
+			cell.font, cell.border, cell.fill = head_font, border, head_fill
+			cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+		r += 1
+
+	def line(values, num_cols=()):
+		nonlocal r
+		for i, v in enumerate(values, start=1):
+			cell = ws.cell(row=r, column=i, value=v)
+			cell.font, cell.border = normal, border
+			cell.alignment = Alignment(
+				horizontal="right" if i in num_cols else "left", vertical="center", wrap_text=True
+			)
+		r += 1
+
+	# --- the dashboard cards ---
+	for sec in get_dashboard_cards(d):
+		section(sec["title"])
+		header(["Card", "Value", "Detail"])
+		for cd in sec["cards"]:
+			line([cd["label"], cd["value"], cd["sub"]], num_cols=(2,))
+		r += 1
+
+	# --- pipeline ---
+	section("Trip Pipeline")
+	header(["Stage", "Trips", "% of Trips"])
+	pipe = d.get("pipeline", [])
+	pipe_total = sum(p["value"] for p in pipe)
+	for p in pipe:
+		line([p["label"], p["value"], f"{_pct(p['value'], pipe_total)}%"], num_cols=(2,))
+	r += 1
+
+	# --- fleet utilisation ---
+	active, available = flt(d.get("active_trucks")), flt(d.get("available_trucks"))
+	util_total = active + available
+	section("Fleet Utilization")
+	header(["Metric", "Value", "Share"])
+	line(["Active", int(active), f"{_pct(active, util_total)}%"], num_cols=(2,))
+	line(["Available", int(available), f"{_pct(available, util_total)}%"], num_cols=(2,))
+	line(["Total trucks", int(util_total), ""], num_cols=(2,))
+	r += 1
+
+	# --- waybills by creator ---
+	creators = d.get("created_by_breakdown") or []
+	section(f"Waybills by Creator ({len(creators)})")
+	header(["Creator", "Waybills"])
+	for row in creators:
+		line([row.get("label"), row.get("value")], num_cols=(2,))
+	r += 1
+
+	# --- user activity ---
+	ua = d.get("user_activity")
+	if ua:
+		section(f"User Activity · {ua['module_profile']} module profile")
+		header(["Metric", "Value"])
+		line(["Total users", ua["total_users"]], num_cols=(2,))
+		line(["Active users (created waybills)", ua["active_count"]], num_cols=(2,))
+		line(["Silent users (no waybills)", ua["silent_count"]], num_cols=(2,))
+		line(["Waybills by these users", ua["total_waybills"]], num_cols=(2,))
+		r += 1
+
+		section("Role Profile wise count")
+		header(["Role Profile", "Users", "Active", "Silent", "Waybills"])
+		for x in ua["role_wise"]:
+			line([x["role_profile"], x["total"], x["active"], x["silent"], x["waybills"]], num_cols=(2, 3, 4, 5))
+		r += 1
+
+		section(f"Active users ({ua['active_count']})")
+		header(["Name", "Role Profile", "Projects", "", "Waybills"])
+		for u in ua["active_users"]:
+			projects = ", ".join(f"{p['project']} ({p['waybills']})" for p in u["projects"])
+			line([u["full_name"], u["role_profile"], projects, "", u["waybills"]], num_cols=(5,))
+		r += 1
+
+		section(f"Silent users ({ua['silent_count']})")
+		header(["Name", "Role Profile"])
+		for u in ua["silent_users"]:
+			line([u["full_name"], u["role_profile"]])
+
+	for col, w in zip("ABCDE", (34, 28, 40, 40, 14)):
+		ws.column_dimensions[col].width = w
+	ws.sheet_view.showGridLines = False
+
+
+# --------------------------------- PDF ---------------------------------
+
+def _cards_html(cards, per_row=4):
+	esc = frappe.utils.escape_html
+	out = ['<table style="width:100%; border-collapse:collapse; table-layout:fixed;">']
+	for i in range(0, len(cards), per_row):
+		chunk = cards[i : i + per_row]
+		out.append("<tr>")
+		for cd in chunk:
+			out.append(
+				f'<td style="padding:4px; vertical-align:top;">'
+				f'<div style="background:{cd["bg"]}; color:{cd["fg"]}; border-radius:8px; padding:10px 12px;">'
+				f'<div style="font-size:11px;">{esc(cd["label"])}</div>'
+				f'<div style="font-size:24px; font-weight:bold; line-height:1.2;">{cd["value"]}</div>'
+				f'<div style="font-size:10px;">{esc(cd["sub"])}</div></div></td>'
+			)
+		out.extend(['<td style="padding:4px;"></td>'] * (per_row - len(chunk)))
+		out.append("</tr>")
+	out.append("</table>")
+	return "".join(out)
+
+
+def _simple_table(headers, rows, num_cols=(), widths=None, chunk=10):
+	"""Table for the PDF. Long tables are cut into blocks of `chunk` rows, each its own
+	small table inside a no-break div, because this wkhtmltopdf ignores page-break-inside on
+	table rows and slices a row in half at the page edge. `widths` (percent per column) keeps
+	the columns of the separate blocks lined up."""
+	if not widths or len(rows) <= chunk:
+		return _simple_table_plain(headers, rows, num_cols)
+
+	esc = frappe.utils.escape_html
+	cols = "".join(f'<col style="width:{w}%;">' for w in widths)
+	th = "".join(
+		f'<th style="text-align:{"right" if i in num_cols else "left"}; padding:5px 8px; background:#1d4ed8; color:#fff; font-size:11px;">{esc(h)}</th>'
+		for i, h in enumerate(headers)
+	)
+
+	blocks = []
+	for start in range(0, len(rows), chunk):
+		body = ""
+		for row in rows[start : start + chunk]:
+			tds = "".join(
+				f'<td style="text-align:{"right" if i in num_cols else "left"}; padding:5px 8px; border-bottom:1px solid #e2e8f0; font-size:11px; word-wrap:break-word;">{esc(str(v))}</td>'
+				for i, v in enumerate(row)
+			)
+			body += f"<tr>{tds}</tr>"
+		blocks.append(
+			'<div style="page-break-inside:avoid;">'
+			f'<table style="width:100%; border-collapse:collapse; table-layout:fixed;"><colgroup>{cols}</colgroup>'
+			f"{f'<thead><tr>{th}</tr></thead>' if start == 0 else ''}<tbody>{body}</tbody></table></div>"
+		)
+	return "".join(blocks)
+
+
+def _simple_table_plain(headers, rows, num_cols=()):
+	esc = frappe.utils.escape_html
+	th = "".join(
+		f'<th style="text-align:{"right" if i in num_cols else "left"}; padding:5px 8px; background:#1d4ed8; color:#fff; font-size:11px;">{esc(h)}</th>'
+		for i, h in enumerate(headers)
+	)
+	body = ""
+	for row in rows:
+		tds = "".join(
+			f'<td style="text-align:{"right" if i in num_cols else "left"}; padding:5px 8px; border-bottom:1px solid #e2e8f0; font-size:11px;">{esc(str(v))}</td>'
+			for i, v in enumerate(row)
+		)
+		body += f'<tr style="page-break-inside:avoid;">{tds}</tr>'
+	if not rows:
+		body = f'<tr><td colspan="{len(headers)}" style="padding:5px 8px; color:#64748b; font-size:11px;">None</td></tr>'
+	return (
+		'<table style="width:100%; border-collapse:collapse;">'
+		f'<thead style="display:table-header-group;"><tr>{th}</tr></thead>'
+		f"<tbody>{body}</tbody></table>"
+	)
+
+
+def build_dashboard_pdf_html(filters, d):
+	esc = frappe.utils.escape_html
+	h2 = 'style="font-size:14px; color:#1d4ed8; margin:16px 0 6px;"'
+	parts = [
+		"""<style>
+			table { page-break-inside: auto; }
+			tr, td, th { page-break-inside: avoid !important; }
+			thead { display: table-header-group; }
+			tfoot { display: table-row-group; }
+			h2 { page-break-after: avoid; }
+		</style>""",
+		'<div style="font-family:Arial, sans-serif; direction:auto;">',
+		f'<h1 style="text-align:center; color:#1d4ed8; font-size:22px; margin:0 0 4px;">{esc(get_report_title(filters))}</h1>',
+		f'<p style="text-align:center; color:#64748b; font-size:10px; margin:0 0 12px;">Generated on {frappe.utils.format_datetime(frappe.utils.now_datetime())}</p>',
+	]
+
+	for sec in get_dashboard_cards(d):
+		per_row = 3 if len(sec["cards"]) in (3, 6) else 4
+		parts.append(
+			f'<div style="page-break-inside:avoid;"><h2 {h2}>{esc(sec["title"])}</h2>{_cards_html(sec["cards"], per_row)}</div>'
+		)
+
+	# pipeline
+	pipe = d.get("pipeline", [])
+	pipe_total = sum(p["value"] for p in pipe) or 1
+	cells = "".join(
+		f'<td style="width:{max(round(p["value"] / pipe_total * 100), 8)}%; background:{col}; color:#fff; padding:8px;">'
+		f'<div style="font-size:11px;">{esc(p["label"])}</div><div style="font-size:16px; font-weight:bold;">{p["value"]}</div></td>'
+		for p, col in zip(pipe, PIPELINE_COLORS)
+	)
+	parts.append(
+		f'<div style="page-break-inside:avoid;"><h2 {h2}>Trip Pipeline</h2>'
+		f'<table style="width:100%; border-collapse:collapse;"><tr>{cells}</tr></table></div>'
+	)
+
+	# utilisation
+	active, available = flt(d.get("active_trucks")), flt(d.get("available_trucks"))
+	util_total = active + available
+	parts.append(
+		f'<div style="page-break-inside:avoid;"><h2 {h2}>Fleet Utilization</h2>'
+		+ _simple_table(
+			["Metric", "Value", "Share"],
+			[
+				["Active", int(active), f"{_pct(active, util_total)}%"],
+				["Available", int(available), f"{_pct(available, util_total)}%"],
+				["Total trucks", int(util_total), ""],
+			],
+			num_cols=(1, 2),
+		)
+		+ "</div>"
+	)
+
+	# creators (chips)
+	creators = d.get("created_by_breakdown") or []
+	chips = "".join(
+		f'<span style="display:inline-block; background:#f4f5f7; border-radius:6px; padding:4px 10px; margin:2px 4px 2px 0; font-size:11px;">'
+		f'{esc(c.get("label") or "")} <b>{c.get("value")}</b></span>'
+		for c in creators
+	)
+	parts.append(f'<h2 {h2}>Waybills by Creator ({len(creators)})</h2><div>{chips or "None"}</div>')
+
+	# user activity
+	ua = d.get("user_activity")
+	if ua:
+		stats = [
+			{"label": "Total users", "value": ua["total_users"], "bg": "#e0f2fe", "fg": "#0369a1", "sub": ""},
+			{"label": "Active users (created waybills)", "value": ua["active_count"], "bg": "#dcfce7", "fg": "#15803d", "sub": ""},
+			{"label": "Silent users (no waybills)", "value": ua["silent_count"], "bg": "#fef3c7", "fg": "#b45309", "sub": ""},
+			{"label": "Waybills by these users", "value": ua["total_waybills"], "bg": "#eef0f2", "fg": "#3b4353", "sub": ""},
+		]
+		parts.append(f'<h2 {h2}>User Activity · {esc(ua["module_profile"])} module profile</h2>{_cards_html(stats, 4)}')
+
+		parts.append(
+			f"<h2 {h2}>Role Profile wise count</h2>"
+			+ _simple_table(
+				["Role Profile", "Users", "Active", "Silent", "Waybills"],
+				[[x["role_profile"], x["total"], x["active"], x["silent"], x["waybills"]] for x in ua["role_wise"]],
+				num_cols=(1, 2, 3, 4),
+				widths=(40, 15, 15, 15, 15),
+			)
+		)
+		parts.append(
+			f'<h2 {h2}>Active users ({ua["active_count"]})</h2>'
+			+ _simple_table(
+				["#", "Name", "Role Profile", "Projects", "Waybills"],
+				[
+					[
+						i,
+						u["full_name"],
+						u["role_profile"],
+						", ".join(f"{p['project']} ({p['waybills']})" for p in u["projects"]),
+						u["waybills"],
+					]
+					for i, u in enumerate(ua["active_users"], 1)
+				],
+				num_cols=(4,),
+				widths=(5, 22, 15, 50, 8),
+			)
+		)
+		parts.append(
+			f'<h2 {h2}>Silent users ({ua["silent_count"]})</h2>'
+			+ _simple_table(
+				["#", "Name", "Role Profile"],
+				[[i, u["full_name"], u["role_profile"]] for i, u in enumerate(ua["silent_users"], 1)],
+				widths=(6, 50, 44),
+			)
+		)
+
+	parts.append("</div>")
+	return "".join(parts)
+
+
+@frappe.whitelist()
+def export_dashboard_pdf(filters=None):
+	filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
+	d = get_dashboard_summary(filters)
+	html = build_dashboard_pdf_html(filters, d)
+
+	frappe.local.response.filename = f"Fleet_Report_Dashboard_{frappe.utils.today()}.pdf"
+	frappe.local.response.filecontent = get_pdf(
+		html,
+		{"orientation": "Landscape", "page-size": "A4", "margin-top": "10mm", "margin-bottom": "10mm"},
+	)
+	frappe.local.response.type = "pdf"
 
 
 def get_truck_conditions(filters):

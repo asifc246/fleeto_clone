@@ -63,6 +63,7 @@ class ProjectWaybill(Document):
 		self.calculate_weight_and_truck_qty()
 		self.sync_materials_to_sales_order()
 		self.set_material_movement()
+		self.validate_project_hold()
 
 	def before_update_after_submit(self):
 		self._validate_container_renames_against_eir()
@@ -1524,6 +1525,23 @@ class ProjectWaybill(Document):
 				indicator="green",
 			)
 
+	def validate_project_hold(self):
+		"""Block creating a Project Waybill for a Project that is on Hold."""
+		# if not self.is_new():
+		# 	return
+
+		project = self.get("project")  # replace with your real project field name
+		if not project:
+			return
+
+		if frappe.db.get_value("Project", project, "custom_cstatus") == "Hold":
+			frappe.throw(
+				_("Project {0} is on Hold. You cannot create a Waybill for it.").format(
+					frappe.bold(project)
+				),
+				title=_("Project on Hold"),
+			)
+
 
 @frappe.whitelist()
 def get_row_limits():
@@ -2161,6 +2179,45 @@ def get_or_create_reverse_route(project_name, row_data):
 	}
 
 
+# @frappe.whitelist()
+# def search_sales_orders_for_waybill(search_text=""):
+# 	search_term = f"%{(search_text or '').strip()}%"
+
+# 	return frappe.db.sql(
+# 		"""
+# 		SELECT
+# 			so.name,
+# 			so.customer,
+# 			so.project,
+# 			so.custom_booking_project,
+# 			so.custom_order_number_or_cro_number,
+# 			so.custom_cro_number,
+# 			so.custom_operation_type,
+# 			GROUP_CONCAT(DISTINCT bc.container_number SEPARATOR ', ') AS container_numbers
+# 		FROM `tabSales Order` so
+# 		LEFT JOIN `tabBooking Container` bc
+# 			ON bc.parent = so.name
+# 			AND bc.parentfield = 'custom_containers'
+# 			AND IFNULL(bc.container_number, '') != ''
+# 		WHERE so.docstatus = 1
+# 		  AND (
+# 				so.name LIKE %(term)s
+# 				OR IFNULL(so.custom_order_number_or_cro_number, '') LIKE %(term)s
+# 				OR IFNULL(so.custom_cro_number, '') LIKE %(term)s
+# 				OR IFNULL(so.customer, '') LIKE %(term)s
+# 				OR IFNULL(so.project, '') LIKE %(term)s
+# 				OR IFNULL(so.custom_booking_project, '') LIKE %(term)s
+# 				OR IFNULL(so.custom_operation_type, '') LIKE %(term)s
+# 				OR IFNULL(bc.container_number, '') LIKE %(term)s
+# 		  )
+# 		GROUP BY so.name
+# 		ORDER BY so.creation DESC
+# 		LIMIT 25
+# 	""",
+# 		{"term": search_term},
+# 		as_dict=True,
+# 	)
+
 @frappe.whitelist()
 def search_sales_orders_for_waybill(search_text=""):
 	search_term = f"%{(search_text or '').strip()}%"
@@ -2182,6 +2239,11 @@ def search_sales_orders_for_waybill(search_text=""):
 			AND bc.parentfield = 'custom_containers'
 			AND IFNULL(bc.container_number, '') != ''
 		WHERE so.docstatus = 1
+		  AND NOT EXISTS (
+				SELECT 1 FROM `tabProject` p
+				WHERE p.name IN (IFNULL(so.custom_booking_project, ''), IFNULL(so.project, ''))
+				  AND p.custom_cstatus = 'Hold'
+		  )
 		  AND (
 				so.name LIKE %(term)s
 				OR IFNULL(so.custom_order_number_or_cro_number, '') LIKE %(term)s

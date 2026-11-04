@@ -10,7 +10,6 @@ const WAY_BILL_STATUS_COLORS = {
 	Cancel: "red",
 };
 
-// Matches fleeto.api.project_waybill.validate_way_bill_status_transition defaults.
 fleeto.way_bill.get_default_status = function (doc) {
 	if (doc.docstatus === 2) {
 		return "Canceled";
@@ -45,23 +44,37 @@ fleeto.way_bill.set_form_indicator = function (frm) {
 };
 
 frappe.listview_settings["Project Waybill"] = {
-	has_indicator_for_draft: true,
-	has_indicator_for_cancelled: true,
 	add_fields: ["status"],
 	get_indicator(doc) {
 		return fleeto.way_bill.get_status_indicator(doc);
 	},
 	onload(listview) {
-		listview.page.add_field({
-			fieldtype: "Data",
-			label: __("Container No"),
-			fieldname: "container_number",
-			doctype: "Waybill Container",
-			condition: "like",
-			onchange() {
-				listview.start = 0;
-				listview.refresh();
-			},
+		let $filter_area = listview.page.wrapper.find(".standard-filter-section");
+		if (!$filter_area.length) {
+			$filter_area = listview.page.page_form;
+		}
+
+		const $wrapper = $(`
+			<div class="frappe-control" style="width: 140px; display: inline-block; margin-right: 8px; vertical-align: top;">
+				<input type="text" class="input-with-feedback form-control" placeholder="Container No.">
+			</div>
+		`);
+		$filter_area.append($wrapper);
+
+		const $input = $wrapper.find("input");
+		let timeout;
+
+		$input.on("input", function () {
+			clearTimeout(timeout);
+			const value = $input.val();
+			timeout = setTimeout(() => {
+				listview.filter_area.remove("container_number");
+				if (value) {
+					listview.filter_area.add([
+						["Waybill Container", "container_number", "like", "%" + value + "%"],
+					]);
+				}
+			}, 600);
 		});
 	},
 };

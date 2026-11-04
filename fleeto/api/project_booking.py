@@ -97,6 +97,19 @@ def sync_fields_to_waybills(doc):
 
 
 def validate_sales_order_routes(doc, method=None):
+    if doc.is_new():
+        for fieldname in ("project", "custom_booking_project"):
+            project = doc.get(fieldname)
+            if not project:
+                continue
+
+            if frappe.db.get_value("Project", project, "custom_cstatus") == "Hold":
+                frappe.throw(
+                    _("Project {0} is on Hold. You cannot create a Project Booking for it.").format(
+                        frappe.bold(project)
+                    ),
+                    title=_("Project on Hold"),
+                )
     # --- 1. Route Validation & Status Update ---
     routes = doc.get("custom_route_details") or []
     doc.custom_total_routes = len(routes)
@@ -984,9 +997,58 @@ def get_or_create_reverse_route(project_name, row_data):
     }
 
 
+# @frappe.whitelist()
+# def search_sales_orders_for_cro(search_text="", exclude_name=None):
+#     conditions = ["so.docstatus != 2"]
+#     values = {}
+
+#     if exclude_name and not exclude_name.startswith("new-"):
+#         conditions.append("so.name != %(exclude_name)s")
+#         values["exclude_name"] = exclude_name
+
+#     if search_text:
+#         values["term"] = f"%{search_text.strip()}%"
+#         conditions.append("""(
+#             so.name LIKE %(term)s
+#             OR IFNULL(so.custom_order_number_or_cro_number, '') LIKE %(term)s
+#             OR IFNULL(so.custom_cro_number, '') LIKE %(term)s
+#             OR IFNULL(so.customer, '') LIKE %(term)s
+#             OR IFNULL(so.custom_operation_type, '') LIKE %(term)s
+#             OR IFNULL(bc.container_number, '') LIKE %(term)s
+#         )""")
+
+#     where_clause = " AND ".join(conditions)
+
+#     return frappe.db.sql(f"""
+#         SELECT 
+#             so.name,
+#             so.customer,
+#             so.custom_order_number_or_cro_number,
+#             so.custom_cro_number,
+#             so.custom_operation_type,
+#             GROUP_CONCAT(DISTINCT bc.container_number SEPARATOR ', ') AS container_numbers
+#         FROM `tabSales Order` so
+#         LEFT JOIN `tabBooking Container` bc 
+#             ON bc.parent = so.name 
+#             AND bc.parentfield = 'custom_containers'
+#             AND IFNULL(bc.container_number, '') != ''
+#         WHERE {where_clause}
+#         GROUP BY so.name
+#         ORDER BY so.creation DESC
+#         LIMIT 25
+#     """, values, as_dict=True)
+
 @frappe.whitelist()
 def search_sales_orders_for_cro(search_text="", exclude_name=None):
-    conditions = ["so.docstatus != 2"]
+    conditions = [
+        "so.docstatus != 2",
+        # Hide bookings whose project is on Hold
+        """NOT EXISTS (
+            SELECT 1 FROM `tabProject` p
+            WHERE p.name IN (IFNULL(so.custom_booking_project, ''), IFNULL(so.project, ''))
+              AND p.custom_cstatus = 'Hold'
+        )""",
+    ]
     values = {}
 
     if exclude_name and not exclude_name.startswith("new-"):

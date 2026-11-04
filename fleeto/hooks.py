@@ -60,6 +60,7 @@ doctype_js = {
 }
 doctype_list_js = {
 	"Project Waybill": "public/js/project_waybill_status.js",
+    "Project": "public/js/project_list.js",
 }
 
 doc_events = {

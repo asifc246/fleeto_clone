@@ -48,6 +48,23 @@ frappe.ui.form.on("Project", {
 		render_project_pricing_ui(frm);
 		setup_field_copy_buttons(frm);
 		set_inbound_route_filter(frm);
+		set_status_indicator(frm);
+
+		const replace_button = () => {
+            // Remove the ERPNext button from the Actions group, then add ours in the same group
+            frm.remove_custom_button(__("Set Project Status"), __("Actions"));
+            frm.add_custom_button(
+                __("Set Project Status"),
+                () => open_status_dialog(frm),
+                __("Actions")
+            );
+            set_status_indicator(frm);
+        };
+
+        replace_button();
+
+        // Safety net in case core adds its button/indicator after this handler runs
+        setTimeout(replace_button, 200);
 	},
 
 	before_save(frm) {
@@ -55,6 +72,7 @@ frappe.ui.form.on("Project", {
 			frm.set_value("custom_trip_pricing_rules", JSON.stringify(frm.project_trip_rules));
 		}
 	},
+	
 });
 
 frappe.ui.form.on("Fleet Route", {
@@ -2035,4 +2053,71 @@ function set_inbound_route_filter(frm) {
             }
         };
     });
+}
+
+function set_status_indicator(frm) {
+    const status_colors = {
+        "Open": "red",
+        "Hold": "yellow",
+        "Completed": "green",
+        "Cancelled": "grey"
+    };
+
+    const status = frm.doc.custom_cstatus;
+    if (status) {
+        const color = status_colors[status] || "grey";
+        frm.page.set_indicator(__(status), color);
+    } else {
+        frm.page.clear_indicator();
+    }
+}
+
+function open_status_dialog(frm) {
+    const d = new frappe.ui.Dialog({
+        title: __("Set Project Status"),
+        fields: [
+            {
+                fieldname: "status",
+                fieldtype: "Select",
+                label: __("Status"),
+                reqd: 1,
+                options: ["", "Open", "Hold", "Completed", "Cancelled"].join("\n"),
+                default: frm.doc.custom_cstatus || "",
+            },
+        ],
+        primary_action_label: __("Update Status"),
+        primary_action(values) {
+            d.hide();
+            const status = values.status;
+
+            const update_custom_status = () =>
+                frappe.db.set_value("Project", frm.doc.name, "custom_cstatus", status);
+
+            const done = () => {
+                frappe.show_alert({
+                    message: __("Status updated to {0}", [status]),
+                    indicator: "green",
+                });
+                frm.reload_doc();
+            };
+
+            if (status === "Open" || status === "Hold") {
+                update_custom_status().then(done);
+            } else {
+                frappe.confirm(
+                    __("Set Project and all Tasks to status {0}?", [status.bold()]),
+                    () => {
+                        frappe
+                            .xcall("erpnext.projects.doctype.project.project.set_project_status", {
+                                project: frm.doc.name,
+                                status: status,
+                            })
+                            .then(update_custom_status)
+                            .then(done);
+                    }
+                );
+            }
+        },
+    });
+    d.show();
 }
