@@ -5023,3 +5023,63 @@ function confirm_container_change(frm, cdt, cdn) {
 		}
 	);
 }
+// ==========================================
+// PetroApp Integration - Diesel Allocation
+// ==========================================
+frappe.ui.form.on('Project Waybill', {
+    refresh: function(frm) {
+        // Appends the button to the existing refresh lifecycle
+        if (!frm.is_new() && flt(frm.doc.total_diesel_cost) > 0) {
+            frm.add_custom_button(__('Send Diesel to PetroApp'), function() {
+                frm.trigger('send_diesel_to_petroapp');
+            }, __('PetroApp'));
+        }
+    },
+
+    send_diesel_to_petroapp: function(frm) {
+        if (frm.is_dirty()) {
+            frappe.msgprint({
+                title: __('Unsaved Changes'),
+                message: __('يرجى حفظ التعديلات على بوليصة الشحن أولاً قبل الإرسال إلى PetroApp.'),
+                indicator: 'orange'
+            });
+            return;
+        }
+
+        if (!frm.doc.vehicle) {
+            frappe.msgprint(__('يرجى تحديد المركبة (Vehicle) في البوليصة أولاً.'));
+            return;
+        }
+
+        if (flt(frm.doc.total_diesel_cost) <= 0) {
+            frappe.msgprint(__('يرجى تحديد قيمة مخصص الديزل (Total Diesel Cost).'));
+            return;
+        }
+
+        frappe.confirm(
+            __('هل أنت متأكد من إرسال مخصص ديزل بقيمة <b>{0} ريال</b> للمركبة <b>{1}</b> في PetroApp؟', [
+                format_currency(frm.doc.total_diesel_cost, frm.doc.currency || 'SAR'),
+                frm.doc.vehicle
+            ]),
+            function() {
+                frappe.call({
+                    method: 'fleeto.fleeto.doctype.project_waybill.project_waybill.allocate_diesel_to_petroapp',
+                    args: {
+                        waybill_name: frm.doc.name
+                    },
+                    freeze: true,
+                    freeze_message: __('جاري تحديث مخصص الديزل في PetroApp...'),
+                    callback: function(r) {
+                        if (!r.exc && r.message) {
+                            frappe.show_alert({
+                                message: r.message.message || __('تم تحديث مخصص الديزل بنجاح'),
+                                indicator: 'green'
+                            });
+                            frm.reload_doc();
+                        }
+                    }
+                });
+            }
+        );
+    }
+});
