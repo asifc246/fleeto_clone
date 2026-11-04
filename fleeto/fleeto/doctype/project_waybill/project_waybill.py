@@ -6,7 +6,7 @@ from datetime import time as _time
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, flt, get_datetime, get_link_to_form, get_time, getdate, now_datetime
+from frappe.utils import cint, flt, get_datetime, get_link_to_form, get_time, getdate, now_datetime , add_days
 
 from fleeto.api.project_route import get_project_route_billing_amounts
 from fleeto.api.project_waybill import apply_way_bill_status_timestamps, validate_way_bill_status_transition
@@ -2300,3 +2300,76 @@ def update_sales_order_container(booking_number, old_number=None, new_number=Non
 	frappe.db.set_value("Sales Order", booking_number, "modified", frappe.utils.now(), update_modified=False)
 
 	return {"status": "success"}
+@frappe.whitelist()
+def allocate_diesel_to_petroapp(waybill_name):
+    """إضافة رحلة جديدة ومخصص الديزل للمركبة في PetroApp عبر insert_trip"""
+    from frappe.utils import flt, getdate, add_days, nowdate, now_datetime
+
+    wb = frappe.get_doc("Project Waybill", waybill_name)
+
+    if not wb.total_diesel_cost or flt(wb.total_diesel_cost) <= 0:
+        frappe.throw(_("يرجى تحديد قيمة مخصص الديزل (Total Diesel Cost)."))
+
+    if not wb.vehicle:
+        frappe.throw(_("يجب تحديد المركبة (Vehicle) في البوليصة أولاً."))
+
+    vehicle_doc = frappe.get_doc("Vehicle", wb.vehicle)
+    
+    # 1. تجهيز صيغة اللوحة المتوافقة مع بتروأب (مثال: X R A 1 3 7 8)
+    plate_formatted = getattr(vehicle_doc, "custom_petroapp_plate", None)
+    if not plate_formatted:
+        raw_plate = (vehicle_doc.license_plate or "").strip()
+        plate_formatted = " ".join(list(raw_plate.replace(" ", "").replace("-", "")))
+
+    # 2. تحديد تواريخ بداية ونهاية الرحلة بأمان
+    start_date = str(wb.posting_date or nowdate())
+    if wb.vessel_departure_date:
+        end_date = str(wb.vessel_departure_date)
+    else:
+        end_date = str(add_days(getdate(start_date), 7))
+
+    settings = frappe.get_single("PetroApp Settings")
+    if not settings.enabled:
+        frappe.throw(_("تكامل PetroApp غير مفعّل في الإعدادات."))
+
+    payload = {
+        "plate": plate_formatted,
+        "trip_number": wb.name,
+        "max_trip_consumption_rial": flt(wb.total_diesel_cost),
+        "start_date": start_date,
+        "end_date": end_date
+    }
+
+    try:
+        response = settings.make_request("POST", "insert_trip", payload=payload)
+
+        if response.get("success") is True or response.get("status") in [True, "success", 200]:
+            success_msg = response.get("message") or _("Trip has been inserted successfully.")
+            
+            # تحديث حقول الحالة إذا كانت موجودة في الـ DocType
+            if hasattr(wb, "petroapp_sync_status"):
+                wb.db_set("petroapp_sync_status", "Success")
+                wb.db_set("petroapp_response_message", success_msg)
+                wb.db_set("petroapp_synced_on", now_datetime())
+                frappe.db.commit()
+
+            wb.add_comment(
+                "Comment",
+                text=f"تم ربط الرحلة بنجاح في PetroApp بمخصص ديزل {wb.total_diesel_cost} ريال للمركبة {plate_formatted}."
+            )
+            return {"status": "success", "message": success_msg}
+        else:
+            err_msg = response.get("message") or str(response)
+            if hasattr(wb, "petroapp_sync_status"):
+                wb.db_set("petroapp_sync_status", "Failed")
+                wb.db_set("petroapp_response_message", str(err_msg)[:500])
+                frappe.db.commit()
+            frappe.throw(_("فشل إضافة الرحلة في PetroApp: {0}").format(err_msg))
+
+    except Exception as e:
+        if hasattr(wb, "petroapp_sync_status"):
+            wb.db_set("petroapp_sync_status", "Failed")
+            wb.db_set("petroapp_response_message", str(e)[:500])
+            frappe.db.commit()
+        frappe.log_error(frappe.get_traceback(), "PetroApp Insert Trip Error")
+        frappe.throw(str(e))
