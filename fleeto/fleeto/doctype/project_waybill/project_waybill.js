@@ -102,6 +102,10 @@ frappe.ui.form.on("Project Waybill", {
 		frm.flags.route_validation_done = false;
 		frm.flags.container_validation_done = false;
 		frm.flags.route_validation_in_progress = false;
+
+		frm.set_query("project", () => ({
+            filters: { custom_cstatus: ["!=", "Hold"] }
+        }));
 	},
 
 	refresh(frm) {

@@ -53,6 +53,10 @@ frappe.ui.form.on("Sales Order", {
                 },
             };
         });
+
+        frm.set_query("custom_booking_project", () => ({
+            filters: { custom_cstatus: ["!=", "Hold"] }
+        }));
     },
 
     refresh(frm) {

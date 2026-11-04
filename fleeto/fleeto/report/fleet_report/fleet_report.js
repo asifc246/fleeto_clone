@@ -750,7 +750,7 @@ function build_pfd_dashboard(report) {
 	</div>
 </div>
 
-			
+
 
 			<hr style="margin-bottom: 16px;">
 		</div>
@@ -1420,6 +1420,20 @@ function setup_excel_export_button(report) {
 		__("Export Excel (Select Columns)"),
 		function () {
 			open_export_columns_dialog(report);
+		},
+		__("Actions")
+	);
+
+	// PDF of every dashboard card, headed "<from date> - <to date> Fleet Report"
+	report.page.add_inner_button(
+		__("Export Dashboard PDF"),
+		function () {
+			const filters = get_current_filters(report);
+			const url = frappe.urllib.get_full_url(
+				"/api/method/fleeto.fleeto.report.fleet_report.fleet_report.export_dashboard_pdf?" +
+				$.param({ filters: JSON.stringify(filters) })
+			);
+			window.open(url, "_blank");
 		},
 		__("Actions")
 	);
