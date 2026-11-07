@@ -23,6 +23,7 @@
   "material_movement",
   "sales_invoice",
   "status",
+  "waybill_type",
   "invoicing_status",
   "remarks",
   "cancel_reason",
@@ -57,6 +58,7 @@
   "material",
   "customer_name",
   "shipment_type",
+  "connected_waybill",
   "column_break_izjo",
   "truck_qty",
   "pallet_qty",
@@ -199,6 +201,7 @@
    "label": "Fleet & Personnel"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "truck_driver_assign",
    "fieldtype": "Link",
    "label": "Fleet Truck Driver Assign",
@@ -206,6 +209,7 @@
    "read_only": 1
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "vehicle",
    "fieldtype": "Link",
    "in_list_view": 1,
@@ -214,6 +218,7 @@
    "reqd": 1
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "driver",
    "fieldtype": "Link",
    "in_list_view": 1,
@@ -515,6 +520,7 @@
    "fieldtype": "Column Break"
   },
   {
+   "allow_on_submit": 1,
    "default": "0",
    "fieldname": "outsource_transport",
    "fieldtype": "Check",
@@ -609,6 +615,7 @@
    "read_only": 1
   },
   {
+   "allow_on_submit": 1,
    "fetch_from": "driver.full_name",
    "fieldname": "driver_name",
    "fieldtype": "Data",
@@ -624,6 +631,7 @@
    "read_only": 1
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "invoicing_status",
    "fieldtype": "Select",
    "label": "Invoicing Status",
@@ -811,18 +819,21 @@
    "fieldtype": "Column Break"
   },
   {
+   "allow_on_submit": 1,
    "fetch_from": "driver.custom_iqama_number",
    "fieldname": "driver_iqama_number",
    "fieldtype": "Data",
    "label": "Driver Iqama Number"
   },
   {
+   "allow_on_submit": 1,
    "fetch_from": "driver.custom_primary_phone_number",
    "fieldname": "driver_phone_number",
    "fieldtype": "Data",
    "label": "Driver Phone Number"
   },
   {
+   "allow_on_submit": 1,
    "fetch_from": "driver.custom_salary_code",
    "fieldname": "driver_salary_code",
    "fieldtype": "Data",
@@ -868,6 +879,20 @@
    "fieldtype": "Link",
    "label": "Collection Point",
    "options": "Fleeto Collection Point"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "connected_waybill",
+   "fieldtype": "Data",
+   "label": "Connected Waybill",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "waybill_type",
+   "fieldtype": "Select",
+   "label": "Waybill Type",
+   "options": "\nNon-chargeable\nChargeable"
   }
  ],
  "grid_page_length": 50,
@@ -879,7 +904,7 @@
    "link_fieldname": "project_waybill"
   }
  ],
- "modified": "2026-11-01 15:00:38.493126",
+ "modified": "2026-11-07 14:26:27.066813",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",
