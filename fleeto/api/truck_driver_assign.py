@@ -81,6 +81,32 @@ def sync_trip_allocation(
 		)
 
 
+# def sync_trip_allocation_for_way_bill(way_bill, previous=None):
+# 	pending_way_bill = None
+# 	if getattr(way_bill, "name", None):
+# 		pending_way_bill = (way_bill.name, way_bill.status)
+
+# 	outsource = cint(getattr(way_bill, "outsource_transport", 0))
+# 	vehicle = None if outsource else getattr(way_bill, "vehicle", None)
+# 	sync_trip_allocation(
+# 		vehicle,
+# 		getattr(way_bill, "driver", None),
+# 		pending_way_bill=pending_way_bill,
+# 	)
+# 	if previous:
+# 		previous_vehicle = (getattr(previous, "vehicle", None) or "").strip()
+# 		previous_driver = (getattr(previous, "driver", None) or "").strip()
+# 		current_vehicle = (getattr(way_bill, "vehicle", None) or "").strip()
+# 		current_driver = (getattr(way_bill, "driver", None) or "").strip()
+# 		previous_outsource = cint(getattr(previous, "outsource_transport", 0))
+
+# 		if previous_vehicle and previous_vehicle != current_vehicle and not previous_outsource:
+# 			sync_trip_allocation(vehicle=previous_vehicle, pending_way_bill=pending_way_bill)
+# 		if previous_driver and previous_driver != current_driver:
+# 			sync_trip_allocation(driver=previous_driver, pending_way_bill=pending_way_bill)
+
+# 	sync_live_project_for_way_bill(way_bill, pending_way_bill=pending_way_bill)
+
 def sync_trip_allocation_for_way_bill(way_bill, previous=None):
 	pending_way_bill = None
 	if getattr(way_bill, "name", None):
@@ -102,11 +128,36 @@ def sync_trip_allocation_for_way_bill(way_bill, previous=None):
 
 		if previous_vehicle and previous_vehicle != current_vehicle and not previous_outsource:
 			sync_trip_allocation(vehicle=previous_vehicle, pending_way_bill=pending_way_bill)
+			_restore_fleet_live_project(vehicle=previous_vehicle)
 		if previous_driver and previous_driver != current_driver:
 			sync_trip_allocation(driver=previous_driver, pending_way_bill=pending_way_bill)
+			_restore_fleet_live_project(driver=previous_driver)
 
 	sync_live_project_for_way_bill(way_bill, pending_way_bill=pending_way_bill)
 
+def _restore_fleet_live_project(vehicle: str | None = None, driver: str | None = None):
+	"""A vehicle/driver was taken off a waybill: put its live project back to its
+	active assignment's project (or clear it), unless it is on another open trip."""
+	vehicle = (vehicle or "").strip()
+	driver = (driver or "").strip()
+
+	if vehicle and frappe.db.exists("Vehicle", vehicle) and not _vehicle_has_open_trip(vehicle):
+		assignment = _get_active_assignment_for_vehicle(vehicle)
+		project = None
+		if assignment:
+			project = _resolve_live_project(
+				frappe.db.get_value("Fleet Truck Driver Assign", assignment, "project")
+			)
+		frappe.db.set_value("Vehicle", vehicle, "custom_live_project", project)
+
+	if driver and frappe.db.exists("Driver", driver) and not _driver_has_open_trip(driver):
+		assignment = _get_active_assignment_for_driver(driver)
+		project = None
+		if assignment:
+			project = _resolve_live_project(
+				frappe.db.get_value("Fleet Truck Driver Assign", assignment, "project")
+			)
+		frappe.db.set_value("Driver", driver, "custom_live_project", project)
 
 def sync_all_trip_allocations():
 	vehicles = frappe.get_all("Vehicle", pluck="name")

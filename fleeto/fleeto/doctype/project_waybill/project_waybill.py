@@ -6,10 +6,14 @@ from datetime import time as _time
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, flt, get_datetime, get_link_to_form, get_time, getdate, now_datetime , add_days
+from frappe.utils import add_days, cint, flt, get_datetime, get_link_to_form, get_time, getdate, now_datetime
 
 from fleeto.api.project_route import get_project_route_billing_amounts
-from fleeto.api.project_waybill import apply_way_bill_status_timestamps, validate_way_bill_status_transition
+from fleeto.api.project_waybill import (
+	apply_way_bill_status_timestamps,
+	is_terminal_way_bill_status,
+	validate_way_bill_status_transition,
+)
 from fleeto.api.trip_expense import (
 	DIESEL_EXPENSE_TYPE,
 	TRIP_MONEY_EXPENSE_TYPE,
@@ -40,6 +44,7 @@ class ProjectWaybill(Document):
 		self._sync_scope_from_assignment()
 		self._sync_allow_branch_deliveries()
 		self._clear_branch_deliveries_if_disabled()
+		self._sync_waybill_type_from_project()
 		self._sync_invoicing_status_from_project()
 		self._sync_route_billing_amounts()
 		self._validate_containers()
@@ -48,7 +53,7 @@ class ProjectWaybill(Document):
 		self._validate_row_limits()
 		self._validate_duplicate_route_activities()
 		self._sync_pod_audit_fields()
-		self._sync_transporter_from_vehicle()  # NEW (optional safety net)
+		self._sync_transporter_from_vehicle()
 
 		# Always calculate route and fuel totals on backend validation
 		self._calculate_and_set_trip_totals()
@@ -69,16 +74,19 @@ class ProjectWaybill(Document):
 		self._validate_container_renames_against_eir()
 		self._validate_row_limits()
 		self._sync_pod_audit_fields()
+		self._sync_fleet_after_submit()
 		self._sync_transporter_from_vehicle()
+		self._sync_internal_supplier_flag()
+		self._sync_invoicing_status_after_waybill_type_change()
 		# Totals must be calculated BEFORE the write so they are persisted
 		self._calculate_and_set_trip_totals()
 		self._round_trip_totals()
 		validate_way_bill_status_transition(self)
 		apply_way_bill_status_timestamps(self)
-		self.sync_containers_to_sales_order()  # NEW: seal edits after submit also sync to SO
+		self.sync_containers_to_sales_order()
 
 	def _sync_transporter_from_vehicle(self):
-		"""NEW: if the transporter is empty, take it from the Vehicle master."""
+		"""If the transporter is empty, take it from the Vehicle master."""
 		if self.transporter or not self.vehicle:
 			return
 		transporter = frappe.db.get_value("Vehicle", self.vehicle, "custom_transporter")
@@ -87,6 +95,51 @@ class ProjectWaybill(Document):
 			self.is_internal_supplier = cint(
 				frappe.db.get_value("Supplier", transporter, "is_internal_supplier")
 			)
+
+	def _sync_internal_supplier_flag(self):
+		"""Keep is_internal_supplier correct when the transporter is changed after submit."""
+		if self.transporter:
+			self.is_internal_supplier = cint(
+				frappe.db.get_value("Supplier", self.transporter, "is_internal_supplier")
+			)
+
+	def _sync_fleet_after_submit(self):
+		"""Vehicle / driver / outsource / assignment edits on a submitted waybill."""
+		previous = self.get_doc_before_save()
+		if not previous:
+			return
+
+		def _v(doc, field):
+			return (doc.get(field) or "").strip()
+
+		vehicle_changed = _v(previous, "vehicle") != _v(self, "vehicle")
+		driver_changed = _v(previous, "driver") != _v(self, "driver")
+		outsource_changed = cint(previous.get("outsource_transport")) != cint(self.outsource_transport)
+		assignment_changed = _v(previous, "truck_driver_assign") != _v(self, "truck_driver_assign")
+
+		# Outsourced waybills never carry an assignment
+		if cint(self.outsource_transport):
+			self.truck_driver_assign = None
+			return
+
+		if not (vehicle_changed or driver_changed or outsource_changed):
+			self._validate_truck_driver_assign()  # covers a manual assignment change
+			return
+
+		# Only check what actually changed; this waybill is excluded from the open-trip check
+		if not is_terminal_way_bill_status(self.status):
+			assert_allocation_available(
+				self.vehicle if (vehicle_changed or outsource_changed) else None,
+				self.driver if (driver_changed or outsource_changed) else None,
+				exclude_way_bill=self.name,
+			)
+
+		# If the assignment was not set by hand, the old one no longer applies:
+		# clear it so it is looked up again for the new vehicle / driver.
+		if not assignment_changed:
+			self.truck_driver_assign = None
+		self.truck_driver_assign = find_active_assignment_for_way_bill(self)
+		self._validate_truck_driver_assign()
 
 	def _update_vehicle_transporter(self):
 		"""
@@ -218,6 +271,7 @@ class ProjectWaybill(Document):
 	def on_update(self):
 		self._update_vehicle_transporter()
 		self._sync_collection_point_to_same_container_waybills()
+		self._sync_connected_waybills()
 		if getattr(self, "_action", None) == "submit":
 			return
 		self._sync_trip_allocation_if_needed()
@@ -229,11 +283,13 @@ class ProjectWaybill(Document):
 	def on_update_after_submit(self):
 		self._update_vehicle_transporter()
 		self._sync_collection_point_to_same_container_waybills()
+		self._sync_connected_waybills()
 		self._sync_trip_allocation_if_needed()
 		self.update_booking_status_by_route_completion()
 		self._handle_expense_adjustments_after_submit()
 
 	def on_trash(self):
+		self._sync_connected_waybills(removing=True)
 		self.update_booking_status_by_route_completion()
 		if self.docstatus != 2:  # If deleting while still Draft (0), also unlink
 			self.unlink_materials_from_sales_order()
@@ -256,36 +312,50 @@ class ProjectWaybill(Document):
 		self.update_booking_status_by_route_completion()
 		self.update_sales_order_route_details()
 		self.unlink_materials_from_sales_order()
+		self._sync_connected_waybills(removing=True)
 
 	def before_cancel(self):
 		validate_cancel_reason(self.cancel_reason, self.cancel_reason_detail)
 
+	# ------------------------------------------------------------------
+	# Expense handling after submit
+	# ------------------------------------------------------------------
 	def _handle_expense_adjustments_after_submit(self):
 		"""
-		Rebuild trip expenses only when needed:
-		1. Totals differ from the active expenses  -> cancel + recreate
-		2. Transporter / is_internal_supplier just changed, internal supplier is
-			now set, and no active expense exists  -> create
-		A status-only save does neither.
+		Rebuild trip expenses after submit (also after Delivered).
+
+		Diesel      (Fleet Trip Expense) depends on: vehicle, total_diesel_cost
+		Trip Money  (Expense Claim)      depends on: driver (employee), vehicle (dimension), total_trip_amount
+
+		- Unpaid expenses are cancelled and recreated.
+		- Paid / partly paid expenses are never touched: a warning and a comment are added.
+		- Switching to Outsource cancels unpaid expenses and creates nothing.
+		- Switching back to Internal creates only what the current status calls for
+		  (Diesel from Leave, Trip Money from Arrive).
 		"""
 		if self.flags.get("skip_expense_adjustment"):
-			return
-		if cint(getattr(self, "outsource_transport", 0)):
 			return
 
 		waybill_field = _expense_claim_waybill_field()
 		precision = 2
-
 		previous = self.get_doc_before_save()
+
+		def _v(doc, field):
+			return (doc.get(field) or "").strip() if doc else ""
+
+		vehicle_changed = bool(previous) and _v(previous, "vehicle") != _v(self, "vehicle")
+		driver_changed = bool(previous) and _v(previous, "driver") != _v(self, "driver")
+		outsource_changed = bool(previous) and cint(previous.get("outsource_transport")) != cint(
+			self.outsource_transport
+		)
 		fleet_scope_changed = bool(
 			previous
 			and (
 				(previous.get("transporter") or "") != (self.transporter or "")
 				or cint(previous.get("is_internal_supplier")) != cint(self.is_internal_supplier)
+				or outsource_changed
 			)
 		)
-		# Expenses are only allowed for internal fleet: no transporter, or an internal supplier
-		expenses_allowed = (not self.transporter) or cint(self.is_internal_supplier)
 
 		# --- Active Diesel expenses ---
 		active_fleet_expenses = frappe.get_all(
@@ -296,7 +366,7 @@ class ProjectWaybill(Document):
 				"status": ["!=", "Cancelled"],
 				"expense_type": DIESEL_EXPENSE_TYPE,
 			},
-			fields=["name", "amount"],
+			fields=["name", "amount", "payment_status", "paid_amount", "payment_entry"],
 		)
 
 		# --- Active Trip Money claims ---
@@ -305,43 +375,141 @@ class ProjectWaybill(Document):
 			active_claims = frappe.get_all(
 				"Expense Claim",
 				filters={waybill_field: self.name, "docstatus": ["<", 2]},
-				fields=["name", "grand_total"],
+				fields=["name", "grand_total", "status", "total_amount_reimbursed"],
 			)
+
+		paid_fleet = [
+			e
+			for e in active_fleet_expenses
+			if flt(e.paid_amount) > 0
+			or (e.payment_entry or "").strip()
+			or (e.payment_status or "") in ("Paid", "Partially Paid")
+		]
+		paid_claims = [
+			c for c in active_claims if c.status == "Paid" or flt(c.total_amount_reimbursed) > 0
+		]
+
+		# ---- Switched to Outsource: cancel unpaid internal expenses, create nothing ----
+		if cint(getattr(self, "outsource_transport", 0)):
+			if outsource_changed:
+				self._warn_paid_expenses(paid_fleet, paid_claims)
+				fleet_names = [e.name for e in active_fleet_expenses if e not in paid_fleet]
+				claim_names = [c.name for c in active_claims if c not in paid_claims]
+				if fleet_names or claim_names:
+					self._safe_cancel_linked_expenses(
+						fleet_names,
+						claim_names,
+						reason=_("Switched to Outsource Transport after submit"),
+					)
+			return
+
+		# ---- Internal fleet ----
+		expenses_allowed = (not self.transporter) or cint(self.is_internal_supplier)
+		status = (self.status or "").strip()
+
+		# When switching back to Internal, follow the normal flow: Diesel from Leave, Trip Money from Arrive
+		diesel_stage_ok = (not outsource_changed) or status in ("Leave", "Arrive", "Delivered")
+		trip_stage_ok = (not outsource_changed) or status in ("Arrive", "Delivered")
 
 		diesel_cost = flt(self.total_diesel_cost, precision)
 		trip_amount = flt(self.total_trip_amount, precision)
 		existing_diesel = flt(sum(flt(e.amount) for e in active_fleet_expenses), precision)
 		existing_trip = flt(sum(flt(c.grand_total) for c in active_claims), precision)
 
-		# Case 1: existing expenses whose amount no longer matches
-		diesel_changed = bool(active_fleet_expenses) and existing_diesel != diesel_cost
-		trip_changed = bool(active_claims) and existing_trip != trip_amount
+		# Diesel follows the vehicle; Trip Money follows the driver AND the vehicle dimension
+		diesel_changed = bool(active_fleet_expenses) and (
+			existing_diesel != diesel_cost or vehicle_changed
+		)
+		trip_changed = bool(active_claims) and (
+			existing_trip != trip_amount or driver_changed or vehicle_changed
+		)
 
-		# Case 2: nothing exists yet, but the transporter/internal flag just changed
-		# and the waybill is now eligible for expenses
 		create_diesel_fresh = (
-			fleet_scope_changed and expenses_allowed and not active_fleet_expenses and diesel_cost > 0
+			fleet_scope_changed
+			and expenses_allowed
+			and diesel_stage_ok
+			and not active_fleet_expenses
+			and diesel_cost > 0
 		)
 		create_trip_fresh = (
-			fleet_scope_changed and expenses_allowed and not active_claims and trip_amount > 0
+			fleet_scope_changed
+			and expenses_allowed
+			and trip_stage_ok
+			and not active_claims
+			and trip_amount > 0
 		)
 
 		if not (diesel_changed or trip_changed or create_diesel_fresh or create_trip_fresh):
 			return
 
+		# Paid expenses are never auto-cancelled or duplicated
+		diesel_blocked = diesel_changed and bool(paid_fleet)
+		trip_blocked = trip_changed and bool(paid_claims)
+		if diesel_blocked or trip_blocked:
+			self._warn_paid_expenses(
+				paid_fleet if diesel_blocked else [],
+				paid_claims if trip_blocked else [],
+			)
+
+		rebuild_diesel = diesel_changed and not diesel_blocked
+		rebuild_trip = trip_changed and not trip_blocked
+
+		reason = (
+			_("Vehicle / driver changed after submit")
+			if (vehicle_changed or driver_changed)
+			else _("Revised route totals after submit")
+		)
+
+		fleet_names = [e.name for e in active_fleet_expenses] if rebuild_diesel else []
+		claim_names = [c.name for c in active_claims] if rebuild_trip else []
+
 		fleet_cancel_failed = claims_cancel_failed = False
-
-		fleet_names = [e.name for e in active_fleet_expenses] if diesel_changed else []
-		claim_names = [c.name for c in active_claims] if trip_changed else []
-
 		if fleet_names or claim_names:
 			fleet_cancel_failed, claims_cancel_failed = self._safe_cancel_linked_expenses(
-				fleet_names, claim_names
+				fleet_names, claim_names, reason=reason
+			)
+
+		# Diesel needs a vehicle, Trip Money needs a driver (Employee) - otherwise posting would fail
+		missing = []
+		if (rebuild_diesel or create_diesel_fresh) and not self.vehicle:
+			missing.append(_("Vehicle (Diesel)"))
+		if (rebuild_trip or create_trip_fresh) and not self.driver:
+			missing.append(_("Driver (Trip Money)"))
+		if missing:
+			frappe.msgprint(
+				_("Expenses were not recreated because these are empty: {0}").format(", ".join(missing)),
+				alert=True,
+				indicator="orange",
 			)
 
 		self._safe_create_expenses_from_totals(
-			skip_diesel=not (diesel_changed or create_diesel_fresh) or fleet_cancel_failed,
-			skip_claim=not (trip_changed or create_trip_fresh) or claims_cancel_failed,
+			skip_diesel=not (rebuild_diesel or create_diesel_fresh)
+			or fleet_cancel_failed
+			or not self.vehicle,
+			skip_claim=not (rebuild_trip or create_trip_fresh)
+			or claims_cancel_failed
+			or not self.driver,
+			reason=reason,
+		)
+
+	def _warn_paid_expenses(self, paid_fleet, paid_claims):
+		"""Paid expenses are left as they are; tell the user and leave a trail on the waybill."""
+		names = [e.name for e in paid_fleet] + [c.name for c in paid_claims]
+		if not names:
+			return
+		frappe.msgprint(
+			_(
+				"These expenses are already paid and were not changed: {0}. "
+				"Please adjust them manually in Accounts."
+			).format(", ".join(names)),
+			alert=True,
+			indicator="orange",
+		)
+		self.add_comment(
+			"Info",
+			_("Vehicle / driver / outsource changed after submit. Paid expenses left untouched: {0}").format(
+				", ".join(names)
+			),
 		)
 
 	def _safe_cancel_linked_expenses(self, fleet_expenses, claims, reason="Revised route totals after submit"):
@@ -398,7 +566,9 @@ class ProjectWaybill(Document):
 
 		return fleet_failed, claim_failed
 
-	def _safe_create_expenses_from_totals(self, skip_diesel: bool = False, skip_claim: bool = False):
+	def _safe_create_expenses_from_totals(
+		self, skip_diesel: bool = False, skip_claim: bool = False, reason: str | None = None
+	):
 		"""
 		Generates new expenses combining original remark (driver/vehicle)
 		with the auto-creation reason.
@@ -409,7 +579,7 @@ class ProjectWaybill(Document):
 
 		# Build combined remark: original driver/vehicle details + creation reason
 		orig_remark = _get_way_bill_expense_remark(self)
-		creation_reason = _("Auto-created due to revised route totals after submit")
+		creation_reason = reason or _("Auto-created due to revised route totals after submit")
 		full_remark = f"{orig_remark} | {creation_reason}" if orig_remark else creation_reason
 
 		# 1. Diesel Expense
@@ -469,6 +639,9 @@ class ProjectWaybill(Document):
 				indicator="green",
 			)
 
+	# ------------------------------------------------------------------
+	# Totals / scope / validation helpers
+	# ------------------------------------------------------------------
 	def _calculate_and_set_trip_totals(self):
 		"""Calculates total_trip_km, total_diesel_cost, total_trip_amount, and legs from child tables."""
 		if self.transporter and not self.is_internal_supplier:
@@ -632,9 +805,43 @@ class ProjectWaybill(Document):
 			frappe.db.get_value("Project", self.project, "custom_allow_branch_deliveries")
 		)
 
+	def _sync_waybill_type_from_project(self):
+		"""If the waybill type is empty, take it from Project.custom_waybill_type."""
+		if (self.get("waybill_type") or "").strip():
+			return
+		if not self.project:
+			return
+		if not frappe.get_meta("Project").has_field("custom_waybill_type"):
+			return
+
+		waybill_type = frappe.db.get_value("Project", self.project, "custom_waybill_type")
+		if waybill_type:
+			self.waybill_type = waybill_type
+
+	def _apply_invoicing_status_from_waybill_type(self):
+		"""
+		Non-chargeable waybill type -> invoicing status Non-chargeable
+		Chargeable waybill type     -> invoicing status Uninvoiced
+		Returns True when the waybill type decided the status.
+		"""
+		waybill_type = (self.get("waybill_type") or "").strip()
+		if waybill_type == "Non-chargeable":
+			self.invoicing_status = "Non-chargeable"
+			return True
+		if waybill_type == "Chargeable":
+			self.invoicing_status = "Uninvoiced"
+			return True
+		return False
+
 	def _sync_invoicing_status_from_project(self):
 		if (self.invoicing_status or "") == "Invoiced":
 			return
+
+		# Waybill Type decides first
+		if self._apply_invoicing_status_from_waybill_type():
+			return
+
+		# Fallback: Project chargeable flag (used only when Waybill Type is empty)
 		if not self.project:
 			return
 		if not frappe.get_meta("Project").has_field("custom_is_chargeable"):
@@ -645,6 +852,17 @@ class ProjectWaybill(Document):
 			self.invoicing_status = "Non-chargeable"
 		elif (self.invoicing_status or "") == "Non-chargeable":
 			self.invoicing_status = "Uninvoiced"
+
+	def _sync_invoicing_status_after_waybill_type_change(self):
+		"""After submit: only react when the Waybill Type itself was changed."""
+		previous = self.get_doc_before_save()
+		if not previous:
+			return
+		if (previous.get("waybill_type") or "") == (self.get("waybill_type") or ""):
+			return
+		if (self.invoicing_status or "") == "Invoiced":
+			return
+		self._apply_invoicing_status_from_waybill_type()
 
 	def _clear_branch_deliveries_if_disabled(self):
 		if self.allow_branch_deliveries:
@@ -1452,6 +1670,107 @@ class ProjectWaybill(Document):
 		elif not has_in and not has_out:
 			self.material_movement = ""
 
+	def _sync_connected_waybills(self, removing=False):
+		"""
+		Fills `connected_waybill` on every active waybill of this booking.
+
+		Two waybills are connected when they carry the SAME material line
+		(matched by unique_name, falling back to material::customer) and one has
+		Material In while the other has Material Out.
+		A waybill connected to several others gets a comma separated list.
+
+		When this waybill is cancelled / deleted (`removing`), it is left out of the
+		calculation so the other waybills lose the link to it, and its own field is cleared.
+		"""
+		booking = self.get("booking_number")
+		if not booking:
+			return
+		if not frappe.get_meta("Project Waybill").has_field("connected_waybill"):
+			return
+
+		in_delete = bool(getattr(self, "flags", None) and self.flags.get("in_delete"))
+		exclude_self = bool(removing or self.docstatus == 2 or in_delete)
+
+		names = frappe.get_all(
+			"Project Waybill",
+			filters={"booking_number": booking, "docstatus": ["!=", 2]},
+			pluck="name",
+		)
+		if exclude_self:
+			names = [n for n in names if n != self.name]
+		elif self.name and self.name not in names:
+			names.append(self.name)
+
+		def _material_key(row):
+			key = (row.get("unique_name") or "").strip()
+			if key:
+				return key
+			mat = (row.get("material") or "").strip().upper()
+			cust = (row.get("customer_name") or "").strip().upper()
+			if not mat and not cust:
+				return ""
+			return f"{mat}::{cust}"
+
+		# waybill -> material key -> {"in": 0/1, "out": 0/1}
+		flows = {}
+		if names:
+			rows = frappe.get_all(
+				"Waybill Material Details",
+				filters={"parent": ["in", names], "parenttype": "Project Waybill"},
+				fields=["parent", "unique_name", "material", "customer_name", "material_in", "material_out"],
+			)
+			for r in rows:
+				key = _material_key(r)
+				if not key:
+					continue
+				entry = flows.setdefault(r.parent, {}).setdefault(key, {"in": 0, "out": 0})
+				if cint(r.get("material_in")):
+					entry["in"] = 1
+				if cint(r.get("material_out")):
+					entry["out"] = 1
+
+		connected = {name: "" for name in names}
+		for wb, materials in flows.items():
+			links = set()
+			for other, other_materials in flows.items():
+				if other == wb:
+					continue
+				for key, flow in materials.items():
+					other_flow = other_materials.get(key)
+					if not other_flow:
+						continue
+					if (flow["in"] and other_flow["out"]) or (flow["out"] and other_flow["in"]):
+						links.add(other)
+						break
+			connected[wb] = ", ".join(sorted(links))
+
+		if names:
+			current = frappe.get_all(
+				"Project Waybill",
+				filters={"name": ["in", names]},
+				fields=["name", "connected_waybill"],
+			)
+			for row in current:
+				new_value = connected.get(row.name, "")
+				if (row.connected_waybill or "") != new_value:
+					frappe.db.set_value(
+						"Project Waybill",
+						row.name,
+						"connected_waybill",
+						new_value,
+						update_modified=False,
+					)
+
+		if exclude_self:
+			# Clear this waybill's own link (on delete the row is going away anyway)
+			if self.name and not in_delete:
+				frappe.db.set_value(
+					"Project Waybill", self.name, "connected_waybill", "", update_modified=False
+				)
+			self.connected_waybill = ""
+		else:
+			self.connected_waybill = connected.get(self.name, "")
+
 	def _sync_collection_point_to_same_container_waybills(self):
 		"""
 		When collection_point changes on this waybill, copy it to every other active
@@ -1527,10 +1846,7 @@ class ProjectWaybill(Document):
 
 	def validate_project_hold(self):
 		"""Block creating a Project Waybill for a Project that is on Hold."""
-		# if not self.is_new():
-		# 	return
-
-		project = self.get("project")  # replace with your real project field name
+		project = self.get("project")
 		if not project:
 			return
 
@@ -2179,45 +2495,6 @@ def get_or_create_reverse_route(project_name, row_data):
 	}
 
 
-# @frappe.whitelist()
-# def search_sales_orders_for_waybill(search_text=""):
-# 	search_term = f"%{(search_text or '').strip()}%"
-
-# 	return frappe.db.sql(
-# 		"""
-# 		SELECT
-# 			so.name,
-# 			so.customer,
-# 			so.project,
-# 			so.custom_booking_project,
-# 			so.custom_order_number_or_cro_number,
-# 			so.custom_cro_number,
-# 			so.custom_operation_type,
-# 			GROUP_CONCAT(DISTINCT bc.container_number SEPARATOR ', ') AS container_numbers
-# 		FROM `tabSales Order` so
-# 		LEFT JOIN `tabBooking Container` bc
-# 			ON bc.parent = so.name
-# 			AND bc.parentfield = 'custom_containers'
-# 			AND IFNULL(bc.container_number, '') != ''
-# 		WHERE so.docstatus = 1
-# 		  AND (
-# 				so.name LIKE %(term)s
-# 				OR IFNULL(so.custom_order_number_or_cro_number, '') LIKE %(term)s
-# 				OR IFNULL(so.custom_cro_number, '') LIKE %(term)s
-# 				OR IFNULL(so.customer, '') LIKE %(term)s
-# 				OR IFNULL(so.project, '') LIKE %(term)s
-# 				OR IFNULL(so.custom_booking_project, '') LIKE %(term)s
-# 				OR IFNULL(so.custom_operation_type, '') LIKE %(term)s
-# 				OR IFNULL(bc.container_number, '') LIKE %(term)s
-# 		  )
-# 		GROUP BY so.name
-# 		ORDER BY so.creation DESC
-# 		LIMIT 25
-# 	""",
-# 		{"term": search_term},
-# 		as_dict=True,
-# 	)
-
 @frappe.whitelist()
 def search_sales_orders_for_waybill(search_text=""):
 	search_term = f"%{(search_text or '').strip()}%"
@@ -2261,6 +2538,7 @@ def search_sales_orders_for_waybill(search_text=""):
 		{"term": search_term},
 		as_dict=True,
 	)
+
 
 # ---------------------------------------------------------------------------
 # Booking (Sales Order) route + container helpers
@@ -2362,76 +2640,81 @@ def update_sales_order_container(booking_number, old_number=None, new_number=Non
 	frappe.db.set_value("Sales Order", booking_number, "modified", frappe.utils.now(), update_modified=False)
 
 	return {"status": "success"}
+
+
+# ---------------------------------------------------------------------------
+# PetroApp integration - diesel allocation
+# ---------------------------------------------------------------------------
 @frappe.whitelist()
 def allocate_diesel_to_petroapp(waybill_name):
-    """إضافة رحلة جديدة ومخصص الديزل للمركبة في PetroApp عبر insert_trip"""
-    from frappe.utils import flt, getdate, add_days, nowdate, now_datetime
+	"""إضافة رحلة جديدة ومخصص الديزل للمركبة في PetroApp عبر insert_trip"""
+	from frappe.utils import add_days, flt, getdate, now_datetime, nowdate
 
-    wb = frappe.get_doc("Project Waybill", waybill_name)
+	wb = frappe.get_doc("Project Waybill", waybill_name)
 
-    if not wb.total_diesel_cost or flt(wb.total_diesel_cost) <= 0:
-        frappe.throw(_("يرجى تحديد قيمة مخصص الديزل (Total Diesel Cost)."))
+	if not wb.total_diesel_cost or flt(wb.total_diesel_cost) <= 0:
+		frappe.throw(_("يرجى تحديد قيمة مخصص الديزل (Total Diesel Cost)."))
 
-    if not wb.vehicle:
-        frappe.throw(_("يجب تحديد المركبة (Vehicle) في البوليصة أولاً."))
+	if not wb.vehicle:
+		frappe.throw(_("يجب تحديد المركبة (Vehicle) في البوليصة أولاً."))
 
-    vehicle_doc = frappe.get_doc("Vehicle", wb.vehicle)
-    
-    # 1. تجهيز صيغة اللوحة المتوافقة مع بتروأب (مثال: X R A 1 3 7 8)
-    plate_formatted = getattr(vehicle_doc, "custom_petroapp_plate", None)
-    if not plate_formatted:
-        raw_plate = (vehicle_doc.license_plate or "").strip()
-        plate_formatted = " ".join(list(raw_plate.replace(" ", "").replace("-", "")))
+	vehicle_doc = frappe.get_doc("Vehicle", wb.vehicle)
 
-    # 2. تحديد تواريخ بداية ونهاية الرحلة بأمان
-    start_date = str(wb.posting_date or nowdate())
-    if wb.vessel_departure_date:
-        end_date = str(wb.vessel_departure_date)
-    else:
-        end_date = str(add_days(getdate(start_date), 7))
+	# 1. تجهيز صيغة اللوحة المتوافقة مع بتروأب (مثال: X R A 1 3 7 8)
+	plate_formatted = getattr(vehicle_doc, "custom_petroapp_plate", None)
+	if not plate_formatted:
+		raw_plate = (vehicle_doc.license_plate or "").strip()
+		plate_formatted = " ".join(list(raw_plate.replace(" ", "").replace("-", "")))
 
-    settings = frappe.get_single("PetroApp Settings")
-    if not settings.enabled:
-        frappe.throw(_("تكامل PetroApp غير مفعّل في الإعدادات."))
+	# 2. تحديد تواريخ بداية ونهاية الرحلة بأمان
+	start_date = str(wb.posting_date or nowdate())
+	if wb.vessel_departure_date:
+		end_date = str(wb.vessel_departure_date)
+	else:
+		end_date = str(add_days(getdate(start_date), 7))
 
-    payload = {
-        "plate": plate_formatted,
-        "trip_number": wb.name,
-        "max_trip_consumption_rial": flt(wb.total_diesel_cost),
-        "start_date": start_date,
-        "end_date": end_date
-    }
+	settings = frappe.get_single("PetroApp Settings")
+	if not settings.enabled:
+		frappe.throw(_("تكامل PetroApp غير مفعّل في الإعدادات."))
 
-    try:
-        response = settings.make_request("POST", "insert_trip", payload=payload)
+	payload = {
+		"plate": plate_formatted,
+		"trip_number": wb.name,
+		"max_trip_consumption_rial": flt(wb.total_diesel_cost),
+		"start_date": start_date,
+		"end_date": end_date,
+	}
 
-        if response.get("success") is True or response.get("status") in [True, "success", 200]:
-            success_msg = response.get("message") or _("Trip has been inserted successfully.")
-            
-            # تحديث حقول الحالة إذا كانت موجودة في الـ DocType
-            if hasattr(wb, "petroapp_sync_status"):
-                wb.db_set("petroapp_sync_status", "Success")
-                wb.db_set("petroapp_response_message", success_msg)
-                wb.db_set("petroapp_synced_on", now_datetime())
-                frappe.db.commit()
+	try:
+		response = settings.make_request("POST", "insert_trip", payload=payload)
 
-            wb.add_comment(
-                "Comment",
-                text=f"تم ربط الرحلة بنجاح في PetroApp بمخصص ديزل {wb.total_diesel_cost} ريال للمركبة {plate_formatted}."
-            )
-            return {"status": "success", "message": success_msg}
-        else:
-            err_msg = response.get("message") or str(response)
-            if hasattr(wb, "petroapp_sync_status"):
-                wb.db_set("petroapp_sync_status", "Failed")
-                wb.db_set("petroapp_response_message", str(err_msg)[:500])
-                frappe.db.commit()
-            frappe.throw(_("فشل إضافة الرحلة في PetroApp: {0}").format(err_msg))
+		if response.get("success") is True or response.get("status") in [True, "success", 200]:
+			success_msg = response.get("message") or _("Trip has been inserted successfully.")
 
-    except Exception as e:
-        if hasattr(wb, "petroapp_sync_status"):
-            wb.db_set("petroapp_sync_status", "Failed")
-            wb.db_set("petroapp_response_message", str(e)[:500])
-            frappe.db.commit()
-        frappe.log_error(frappe.get_traceback(), "PetroApp Insert Trip Error")
-        frappe.throw(str(e))
+			# تحديث حقول الحالة إذا كانت موجودة في الـ DocType
+			if hasattr(wb, "petroapp_sync_status"):
+				wb.db_set("petroapp_sync_status", "Success")
+				wb.db_set("petroapp_response_message", success_msg)
+				wb.db_set("petroapp_synced_on", now_datetime())
+				frappe.db.commit()
+
+			wb.add_comment(
+				"Comment",
+				text=f"تم ربط الرحلة بنجاح في PetroApp بمخصص ديزل {wb.total_diesel_cost} ريال للمركبة {plate_formatted}.",
+			)
+			return {"status": "success", "message": success_msg}
+		else:
+			err_msg = response.get("message") or str(response)
+			if hasattr(wb, "petroapp_sync_status"):
+				wb.db_set("petroapp_sync_status", "Failed")
+				wb.db_set("petroapp_response_message", str(err_msg)[:500])
+				frappe.db.commit()
+			frappe.throw(_("فشل إضافة الرحلة في PetroApp: {0}").format(err_msg))
+
+	except Exception as e:
+		if hasattr(wb, "petroapp_sync_status"):
+			wb.db_set("petroapp_sync_status", "Failed")
+			wb.db_set("petroapp_response_message", str(e)[:500])
+			frappe.db.commit()
+		frappe.log_error(frappe.get_traceback(), "PetroApp Insert Trip Error")
+		frappe.throw(str(e))
