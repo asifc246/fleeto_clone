@@ -104,8 +104,8 @@ frappe.ui.form.on("Project Waybill", {
 		frm.flags.route_validation_in_progress = false;
 
 		frm.set_query("project", () => ({
-            filters: { custom_cstatus: ["!=", "Hold"] }
-        }));
+			filters: { custom_cstatus: ["!=", "Hold"] },
+		}));
 	},
 
 	refresh(frm) {
@@ -174,31 +174,59 @@ frappe.ui.form.on("Project Waybill", {
 
 		show_missing_pod_issue(frm);
 
-		frappe.db.get_single_value("Fleeto Settings", "advanced_updation_user_role")
-		.then(role => {
-			const allowed_role = role || "System Manager";
+		frappe.db
+			.get_single_value("Fleeto Settings", "advanced_updation_user_role")
+			.then((role) => {
+				const allowed_role = role || "System Manager";
 
-			const waybill_fields = [
-				"customer_po", "cro_number", "yard", "operation_type", "remarks",
-				"delivery_number", "yard_location", "container_qty", "shipment_number",
-				"weight", "material", "customer_name", "shipment_type", "truck_qty",
-				"pallet_qty", "to_type", "shipping_line", "vessel", "voy", "pol",
-				"plant", "vessel_departure_date","driver","driver_name","truck_driver_assign",
-				"driver_iqama_number","driver_phone_number","driver_salary_code","outsource_transport",
-				"vehicle"
-			];
+				const waybill_fields = [
+					"customer_po",
+					"cro_number",
+					"yard",
+					"operation_type",
+					"remarks",
+					"delivery_number",
+					"yard_location",
+					"container_qty",
+					"shipment_number",
+					"weight",
+					"material",
+					"customer_name",
+					"shipment_type",
+					"truck_qty",
+					"pallet_qty",
+					"to_type",
+					"shipping_line",
+					"vessel",
+					"voy",
+					"pol",
+					"plant",
+					"vessel_departure_date",
+					"driver",
+					"driver_name",
+					"truck_driver_assign",
+					"driver_iqama_number",
+					"driver_phone_number",
+					"driver_salary_code",
+					"outsource_transport",
+					"vehicle",
+				];
 
-			// Filter only fields that exist and have allow_on_submit turned on
-			const eligible_fields = waybill_fields.filter(fieldname => {
-				const df = frappe.meta.get_docfield(frm.doctype, fieldname);
-				return df && df.allow_on_submit;
+				// Filter only fields that exist and have allow_on_submit turned on
+				const eligible_fields = waybill_fields.filter((fieldname) => {
+					const df = frappe.meta.get_docfield(frm.doctype, fieldname);
+					return df && df.allow_on_submit;
+				});
+
+				// Apply permission check
+				eligible_fields.forEach((fieldname) => {
+					setPostSubmitFieldPermission(frm, fieldname, allowed_role);
+				});
 			});
 
-			// Apply permission check
-			eligible_fields.forEach(fieldname => {
-				setPostSubmitFieldPermission(frm, fieldname, allowed_role);
-			});
-		});
+		if (frm.doc.petroapp_sync_status === "Diesel posted to PetroApp") {
+			frm.dashboard.set_headline(__("Diesel posted to PetroApp"), "green");
+		}
 
 		// Status indicator beside the Waybill ID (set last so nothing overrides it)
 		set_status_indicator(frm);
@@ -323,7 +351,9 @@ frappe.ui.form.on("Project Waybill", {
 			if (frm.doc.driver) {
 				// Fleet Outsource Transport Import first, then the previous waybill;
 				// the Vehicle master is only the last fallback for the transporter
-				sync_outsource_fleet_reference(frm, "driver", () => fetch_transporter_from_vehicle(frm));
+				sync_outsource_fleet_reference(frm, "driver", () =>
+					fetch_transporter_from_vehicle(frm)
+				);
 			}
 			return;
 		}
@@ -356,7 +386,9 @@ frappe.ui.form.on("Project Waybill", {
 			set_fleet_queries(frm);
 			// Fleet Outsource Transport Import first, then the previous waybill;
 			// the Vehicle master is only the last fallback, and only after that lookup finished
-			sync_outsource_fleet_reference(frm, "vehicle", () => fetch_transporter_from_vehicle(frm));
+			sync_outsource_fleet_reference(frm, "vehicle", () =>
+				fetch_transporter_from_vehicle(frm)
+			);
 		}
 	},
 
@@ -1683,6 +1715,10 @@ function handle_status_expense_prompts(frm, next_status) {
 		prompt_diesel_before_leave(frm, next_status);
 		return;
 	}
+	if (next_status === "Leave") {
+		confirm_petroapp_then_advance(frm, next_status);
+		return;
+	}
 	if (next_status === "Arrive" && flt(frm.doc.total_trip_amount) > 0) {
 		prompt_trip_money_before_arrive(frm, next_status);
 		return;
@@ -1704,7 +1740,7 @@ function prompt_diesel_before_leave(frm, next_status) {
 		callback(r) {
 			const status = r.message || {};
 			if (status.trip_expense_posted) {
-				advance_way_bill_status(frm, next_status);
+				confirm_petroapp_then_advance(frm, next_status);
 				return;
 			}
 
@@ -1729,9 +1765,64 @@ function prompt_diesel_before_leave(frm, next_status) {
 							})
 					);
 				},
-				() => advance_way_bill_status(frm, next_status)
+				() => confirm_petroapp_then_advance(frm, next_status)
 			);
 		},
+	});
+}
+
+function confirm_petroapp_then_advance(frm, next_status) {
+	if (next_status !== "Leave") {
+		advance_way_bill_status(frm, next_status);
+		return;
+	}
+	if (frm.doc.petroapp_sync_status === "Diesel posted to PetroApp") {
+		advance_way_bill_status(frm, next_status);
+		return;
+	}
+	if (!frm.doc.project || !frm.doc.vehicle || flt(frm.doc.total_diesel_cost) <= 0) {
+		advance_way_bill_status(frm, next_status);
+		return;
+	}
+
+	frappe.db.get_value("Project", frm.doc.project, "custom_post_to_petroapp", (r) => {
+		if (!cint(r && r.custom_post_to_petroapp)) {
+			advance_way_bill_status(frm, next_status);
+			return;
+		}
+
+		frappe.call({
+			method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_petroapp_diesel_allocation_preview",
+			args: { waybill_name: frm.doc.name },
+			freeze: true,
+			freeze_message: __("Fetching current consumption from PetroApp..."),
+			callback(preview_r) {
+				if (preview_r.exc || !preview_r.message) {
+					return;
+				}
+				const preview = preview_r.message;
+				const currency = frm.doc.currency || "SAR";
+				const trip_txt = preview.existing_trip_number
+					? `<br>${__("Current trip")}: <b>${frappe.utils.escape_html(
+							preview.existing_trip_number
+					  )}</b>`
+					: "";
+				frappe.confirm(
+					__(
+						"Vehicle <b>{0}</b> ({1}){2}<br>Current consumption: <b>{3}</b><br>Waybill diesel: <b>{4}</b><br>New trip max: <b>{5}</b><br><br>Confirm send to PetroApp and leave?",
+						[
+							frappe.utils.escape_html(preview.vehicle || frm.doc.vehicle),
+							frappe.utils.escape_html(preview.plate || ""),
+							trip_txt,
+							format_currency(preview.current_consumption, currency),
+							format_currency(preview.diesel_amount, currency),
+							format_currency(preview.total_amount, currency),
+						]
+					),
+					() => advance_way_bill_status(frm, next_status)
+				);
+			},
+		});
 	});
 }
 
@@ -1819,7 +1910,7 @@ function create_trip_expense_then_advance(frm, next_status, payload) {
 					indicator: "green",
 				});
 			}
-			advance_way_bill_status(frm, next_status);
+			confirm_petroapp_then_advance(frm, next_status);
 		},
 	});
 }
@@ -2790,9 +2881,7 @@ function setup_sales_order_search(frm) {
 					<li style="border-bottom: 1px solid #f0f0f0;">
 						<div class="dropdown-item py-2 px-3 d-flex align-items-center justify-content-between so-search-row"
 							data-so="${r.name}"
-							 data-cro="${frappe.utils.escape_html(
-									r.custom_order_number_or_cro_number || ""
-								)}"
+							 data-cro="${frappe.utils.escape_html(r.custom_order_number_or_cro_number || "")}"
 							 style="cursor: pointer; width: 100%;">
 							<div style="flex: 1 1 auto; min-width: 0; padding-right: 12px;">
 								<div style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
@@ -3279,18 +3368,14 @@ function show_multi_selection_dialog(
 					<td style="text-align: center; vertical-align: middle;">
 						<input type="checkbox" class="route-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
 					</td>
-					<td class="route-idx" style="text-align: center; vertical-align: middle;">${
-						index + 1
-					}</td>
+					<td class="route-idx" style="text-align: center; vertical-align: middle;">${index + 1}</td>
 					<td style="font-weight: 500; vertical-align: middle;">${route_name}</td>
 					<td style="vertical-align: middle;">${loading} ➔ ${off_loading}</td>
 					<td style="vertical-align: middle;"><span class="badge badge-light border">${activity}</span></td>
 							<td style="text-align: right; vertical-align: middle;">${format_currency(
 								flt(r.diesel_amount)
 							)}</td>
-					<td style="text-align: right; vertical-align: middle;">${format_currency(
-						flt(r.trip_amount)
-					)}</td>
+					<td style="text-align: right; vertical-align: middle;">${format_currency(flt(r.trip_amount))}</td>
 				</tr>
 			`;
 				})
@@ -3396,9 +3481,7 @@ function show_multi_selection_dialog(
 						<td style="text-align: center; vertical-align: middle;">
 								<input type="checkbox" class="material-select-chk secondary-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
 						</td>
-						<td class="item-idx" style="text-align: center; vertical-align: middle;">${
-							index + 1
-						}</td>
+						<td class="item-idx" style="text-align: center; vertical-align: middle;">${index + 1}</td>
 							<td style="font-weight: 500; vertical-align: middle;">
 								${material_name}
 								${unique_id ? `<br><small class="text-muted">(${unique_id})</small>` : ""}
@@ -3410,9 +3493,7 @@ function show_multi_selection_dialog(
 							<td style="text-align: center; vertical-align: middle;" class="in-cell">${in_checkbox_html}</td>
 							<td style="text-align: center; vertical-align: middle;" class="out-cell">${out_checkbox_html}</td>
 						<td style="text-align: right; vertical-align: middle;">${flt(m.qty)}</td>
-						<td style="text-align: right; vertical-align: middle;">${flt(
-							m.pallet_qty
-						)}</td>
+						<td style="text-align: right; vertical-align: middle;">${flt(m.pallet_qty)}</td>
 					</tr>
 				`;
 				})
@@ -3461,18 +3542,14 @@ function show_multi_selection_dialog(
 						<td style="text-align: center; vertical-align: middle;">
 								<input type="checkbox" class="container-select-chk secondary-select-chk" data-id="${row_id}" style="cursor: pointer; width: 16px; height: 16px;">
 						</td>
-						<td class="item-idx" style="text-align: center; vertical-align: middle;">${
-							index + 1
-						}</td>
+						<td class="item-idx" style="text-align: center; vertical-align: middle;">${index + 1}</td>
 						<td style="vertical-align: middle;">
 								<input type="text" class="form-control form-control-xs container-no-input" data-id="${row_id}" value="${container_no}" placeholder="${__(
 						"Enter Container No"
 					)}" style="height: 28px; font-size: 12px;">
 						</td>
 						<td style="vertical-align: middle;">${container_type}</td>
-						<td style="text-align: right; vertical-align: middle;">${cint(
-							c.container_weight || 0
-						)} KG</td>
+						<td style="text-align: right; vertical-align: middle;">${cint(c.container_weight || 0)} KG</td>
 						<td style="vertical-align: middle;">
 								<input type="text" class="form-control form-control-xs container-seal-input" data-id="${row_id}" value="${container_seal}" placeholder="${__(
 						"Enter Seal No"
@@ -4639,7 +4716,10 @@ function setup_unlock_button(frm) {
 					callback: function (r) {
 						if (r.message) {
 							frm.custom_tables_unlocked = true;
-							refresh_after_lock_change(frm, __("Child rows unlocked successfully."));
+							refresh_after_lock_change(
+								frm,
+								__("Child rows unlocked successfully.")
+							);
 						}
 					},
 				});
@@ -5020,13 +5100,9 @@ function show_so_details_modal(frm, so_name, on_select_callback) {
 			<tr>
 				<td style="padding: 4px 8px;">${i + 1}</td>
 				<td style="padding: 4px 8px;">${r.activity || "-"}</td>
-				<td style="padding: 4px 8px;">${r.loading || "-"} &rarr; ${
-						r.off_loading || "-"
-					}</td>
+				<td style="padding: 4px 8px;">${r.loading || "-"} &rarr; ${r.off_loading || "-"}</td>
 				<td style="padding: 4px 8px;">${r.route_type || "-"}</td>
-				<td style="padding: 4px 8px; text-align: right;">${format_currency(
-					r.trip_amount || 0
-				)}</td>
+				<td style="padding: 4px 8px; text-align: right;">${format_currency(r.trip_amount || 0)}</td>
 			</tr>
 		`
 				)
@@ -5262,16 +5338,19 @@ function confirm_container_change(frm, cdt, cdn) {
 	}
 	if (new_type !== snap.container_type) {
 		changes.push(
-			__("Container Type: <b>{0}</b> &rarr; <b>{1}</b>", [snap.container_type || "-", new_type || "-"])
+			__("Container Type: <b>{0}</b> &rarr; <b>{1}</b>", [
+				snap.container_type || "-",
+				new_type || "-",
+			])
 		);
 	}
 
 	frm._container_confirm_open = true;
 	frappe.confirm(
-		__("Update this container in Project Booking <b>{0}</b> as well?<br><br>{1}<br><br>The Waybill will be saved.", [
-			booking,
-			changes.join("<br>"),
-		]),
+		__(
+			"Update this container in Project Booking <b>{0}</b> as well?<br><br>{1}<br><br>The Waybill will be saved.",
+			[booking, changes.join("<br>")]
+		),
 		() => {
 			frm._container_confirm_open = false;
 			frappe.call({
@@ -5314,63 +5393,3 @@ function confirm_container_change(frm, cdt, cdn) {
 		}
 	);
 }
-// ==========================================
-// PetroApp Integration - Diesel Allocation
-// ==========================================
-frappe.ui.form.on('Project Waybill', {
-    refresh: function(frm) {
-        // Appends the button to the existing refresh lifecycle
-        if (!frm.is_new() && flt(frm.doc.total_diesel_cost) > 0) {
-            frm.add_custom_button(__('Send Diesel to PetroApp'), function() {
-                frm.trigger('send_diesel_to_petroapp');
-            }, __('PetroApp'));
-        }
-    },
-
-    send_diesel_to_petroapp: function(frm) {
-        if (frm.is_dirty()) {
-            frappe.msgprint({
-                title: __('Unsaved Changes'),
-                message: __('يرجى حفظ التعديلات على بوليصة الشحن أولاً قبل الإرسال إلى PetroApp.'),
-                indicator: 'orange'
-            });
-            return;
-        }
-
-        if (!frm.doc.vehicle) {
-            frappe.msgprint(__('يرجى تحديد المركبة (Vehicle) في البوليصة أولاً.'));
-            return;
-        }
-
-        if (flt(frm.doc.total_diesel_cost) <= 0) {
-            frappe.msgprint(__('يرجى تحديد قيمة مخصص الديزل (Total Diesel Cost).'));
-            return;
-        }
-
-        frappe.confirm(
-            __('هل أنت متأكد من إرسال مخصص ديزل بقيمة <b>{0} ريال</b> للمركبة <b>{1}</b> في PetroApp؟', [
-                format_currency(frm.doc.total_diesel_cost, frm.doc.currency || 'SAR'),
-                frm.doc.vehicle
-            ]),
-            function() {
-                frappe.call({
-                    method: 'fleeto.fleeto.doctype.project_waybill.project_waybill.allocate_diesel_to_petroapp',
-                    args: {
-                        waybill_name: frm.doc.name
-                    },
-                    freeze: true,
-                    freeze_message: __('جاري تحديث مخصص الديزل في PetroApp...'),
-                    callback: function(r) {
-                        if (!r.exc && r.message) {
-                            frappe.show_alert({
-                                message: r.message.message || __('تم تحديث مخصص الديزل بنجاح'),
-                                indicator: 'green'
-                            });
-                            frm.reload_doc();
-                        }
-                    }
-                });
-            }
-        );
-    }
-});

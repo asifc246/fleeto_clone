@@ -194,6 +194,14 @@ def advance_way_bill_status(
 			way_bill.pod_skipped_by = frappe.session.user
 			way_bill.pod_skipped_on = now_datetime()
 
+	if requested_status == "Leave":
+		from fleeto.fleeto.doctype.project_waybill.project_waybill import (
+			maybe_allocate_diesel_to_petroapp_on_leave,
+		)
+
+		maybe_allocate_diesel_to_petroapp_on_leave(way_bill)
+		way_bill.reload()
+
 	way_bill.status = requested_status
 	apply_way_bill_status_timestamps(way_bill, previous_status=current_status)
 	way_bill.save()
