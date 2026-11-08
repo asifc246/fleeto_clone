@@ -6,7 +6,17 @@ from datetime import time as _time
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import add_days, cint, flt, get_datetime, get_link_to_form, get_time, getdate, now_datetime
+from frappe.utils import (
+	add_days,
+	cint,
+	flt,
+	get_datetime,
+	get_link_to_form,
+	get_time,
+	getdate,
+	now_datetime,
+	nowdate,
+)
 
 from fleeto.api.project_route import get_project_route_billing_amounts
 from fleeto.api.project_waybill import (
@@ -385,9 +395,7 @@ class ProjectWaybill(Document):
 			or (e.payment_entry or "").strip()
 			or (e.payment_status or "") in ("Paid", "Partially Paid")
 		]
-		paid_claims = [
-			c for c in active_claims if c.status == "Paid" or flt(c.total_amount_reimbursed) > 0
-		]
+		paid_claims = [c for c in active_claims if c.status == "Paid" or flt(c.total_amount_reimbursed) > 0]
 
 		# ---- Switched to Outsource: cancel unpaid internal expenses, create nothing ----
 		if cint(getattr(self, "outsource_transport", 0)):
@@ -417,9 +425,7 @@ class ProjectWaybill(Document):
 		existing_trip = flt(sum(flt(c.grand_total) for c in active_claims), precision)
 
 		# Diesel follows the vehicle; Trip Money follows the driver AND the vehicle dimension
-		diesel_changed = bool(active_fleet_expenses) and (
-			existing_diesel != diesel_cost or vehicle_changed
-		)
+		diesel_changed = bool(active_fleet_expenses) and (existing_diesel != diesel_cost or vehicle_changed)
 		trip_changed = bool(active_claims) and (
 			existing_trip != trip_amount or driver_changed or vehicle_changed
 		)
@@ -486,9 +492,7 @@ class ProjectWaybill(Document):
 			skip_diesel=not (rebuild_diesel or create_diesel_fresh)
 			or fleet_cancel_failed
 			or not self.vehicle,
-			skip_claim=not (rebuild_trip or create_trip_fresh)
-			or claims_cancel_failed
-			or not self.driver,
+			skip_claim=not (rebuild_trip or create_trip_fresh) or claims_cancel_failed or not self.driver,
 			reason=reason,
 		)
 
@@ -512,7 +516,9 @@ class ProjectWaybill(Document):
 			),
 		)
 
-	def _safe_cancel_linked_expenses(self, fleet_expenses, claims, reason="Revised route totals after submit"):
+	def _safe_cancel_linked_expenses(
+		self, fleet_expenses, claims, reason="Revised route totals after submit"
+	):
 		"""
 		Cancels records with DB savepoints and appends the cancellation reason
 		to original remarks.
@@ -1852,9 +1858,7 @@ class ProjectWaybill(Document):
 
 		if frappe.db.get_value("Project", project, "custom_cstatus") == "Hold":
 			frappe.throw(
-				_("Project {0} is on Hold. You cannot create a Waybill for it.").format(
-					frappe.bold(project)
-				),
+				_("Project {0} is on Hold. You cannot create a Waybill for it.").format(frappe.bold(project)),
 				title=_("Project on Hold"),
 			)
 
@@ -2642,79 +2646,288 @@ def update_sales_order_container(booking_number, old_number=None, new_number=Non
 	return {"status": "success"}
 
 
-# ---------------------------------------------------------------------------
-# PetroApp integration - diesel allocation
-# ---------------------------------------------------------------------------
+PETROAPP_POSTED = "Diesel posted to PetroApp"
+
+
+def project_posts_to_petroapp(project: str | None) -> bool:
+	project = (project or "").strip()
+	if not project:
+		return False
+	if not frappe.get_meta("Project").has_field("custom_post_to_petroapp"):
+		return False
+	return cint(frappe.db.get_value("Project", project, "custom_post_to_petroapp")) == 1
+
+
+def maybe_allocate_diesel_to_petroapp_on_leave(way_bill) -> dict | None:
+	if cint(way_bill.get("outsource_transport")):
+		return None
+	if not project_posts_to_petroapp(way_bill.get("project")):
+		return None
+	if way_bill.meta.has_field("petroapp_sync_status") and way_bill.petroapp_sync_status == PETROAPP_POSTED:
+		return None
+	if flt(way_bill.get("total_diesel_cost")) <= 0 or not (way_bill.get("vehicle") or "").strip():
+		return None
+	return allocate_diesel_to_petroapp(way_bill.name)
+
+
+@frappe.whitelist()
+def get_petroapp_diesel_allocation_preview(waybill_name):
+	wb, settings, plate_formatted, reference = _petroapp_allocation_context(waybill_name)
+	snapshot = _petroapp_vehicle_trip_snapshot(settings.environment, plate_formatted, reference)
+	diesel_amount = flt(wb.total_diesel_cost)
+	current_consumption = flt(snapshot.get("current_consumption"))
+	total_amount = flt(diesel_amount + current_consumption)
+	return {
+		"waybill": wb.name,
+		"vehicle": wb.vehicle,
+		"plate": plate_formatted,
+		"existing_trip_number": snapshot.get("trip_number") or "",
+		"current_consumption": current_consumption,
+		"diesel_amount": diesel_amount,
+		"total_amount": total_amount,
+	}
+
+
 @frappe.whitelist()
 def allocate_diesel_to_petroapp(waybill_name):
-	"""إضافة رحلة جديدة ومخصص الديزل للمركبة في PetroApp عبر insert_trip"""
-	from frappe.utils import add_days, flt, getdate, now_datetime, nowdate
+	from petroapp.petroapp_integration.client import call
 
-	wb = frappe.get_doc("Project Waybill", waybill_name)
+	wb, settings, plate_formatted, reference = _petroapp_allocation_context(waybill_name)
+	snapshot = _petroapp_vehicle_trip_snapshot(settings.environment, plate_formatted, reference)
+	diesel_amount = flt(wb.total_diesel_cost)
+	current_consumption = flt(snapshot.get("current_consumption"))
+	total_amount = flt(diesel_amount + current_consumption)
 
-	if not wb.total_diesel_cost or flt(wb.total_diesel_cost) <= 0:
-		frappe.throw(_("يرجى تحديد قيمة مخصص الديزل (Total Diesel Cost)."))
-
-	if not wb.vehicle:
-		frappe.throw(_("يجب تحديد المركبة (Vehicle) في البوليصة أولاً."))
-
-	vehicle_doc = frappe.get_doc("Vehicle", wb.vehicle)
-
-	# 1. تجهيز صيغة اللوحة المتوافقة مع بتروأب (مثال: X R A 1 3 7 8)
-	plate_formatted = getattr(vehicle_doc, "custom_petroapp_plate", None)
-	if not plate_formatted:
-		raw_plate = (vehicle_doc.license_plate or "").strip()
-		plate_formatted = " ".join(list(raw_plate.replace(" ", "").replace("-", "")))
-
-	# 2. تحديد تواريخ بداية ونهاية الرحلة بأمان
 	start_date = str(wb.posting_date or nowdate())
 	if wb.vessel_departure_date:
 		end_date = str(wb.vessel_departure_date)
 	else:
 		end_date = str(add_days(getdate(start_date), 7))
 
+	trip_body = {
+		"plate": plate_formatted,
+		"trip_number": wb.name,
+		"max_trip_consumption_rial": total_amount,
+		"start_date": start_date,
+		"end_date": end_date,
+		"current_consumption": current_consumption,
+		"diesel_amount": diesel_amount,
+	}
+
+	try:
+		_assert_petroapp_trip_number_free(settings.environment, wb.name, reference)
+		existing_trip = (snapshot.get("trip_number") or "").strip()
+		if existing_trip:
+			call(
+				settings.environment,
+				"deactivate_trip",
+				path_params={"trip_number": existing_trip},
+				**reference,
+			)
+		response = call(
+			settings.environment,
+			"insert_trip",
+			body={
+				"plate": plate_formatted,
+				"trip_number": wb.name,
+				"max_trip_consumption_rial": total_amount,
+				"start_date": start_date,
+				"end_date": end_date,
+			},
+			**reference,
+		)
+	except Exception as exc:
+		_set_petroapp_status(wb, "Failed", str(exc))
+		_log_waybill_failure(wb.name, exc, trip_body)
+		if not isinstance(exc, frappe.ValidationError):
+			frappe.log_error(title="PetroApp Insert Trip", message=frappe.get_traceback())
+		raise
+
+	success_msg = response.get("message") or _("Trip has been inserted successfully.")
+	_set_petroapp_status(wb, PETROAPP_POSTED, success_msg)
+	wb.add_comment(
+		"Comment",
+		text=(
+			f"تم ربط الرحلة بنجاح في PetroApp بمخصص {total_amount} ريال "
+			f"(ديزل {diesel_amount} + استهلاك سابق {current_consumption}) "
+			f"للمركبة {plate_formatted}."
+		),
+	)
+	return {
+		"status": "success",
+		"message": success_msg,
+		"current_consumption": current_consumption,
+		"diesel_amount": diesel_amount,
+		"total_amount": total_amount,
+	}
+
+
+def _petroapp_allocation_context(waybill_name):
+	wb = frappe.get_doc("Project Waybill", waybill_name)
+	if wb.meta.has_field("petroapp_sync_status") and wb.petroapp_sync_status == PETROAPP_POSTED:
+		frappe.throw(_("Diesel posted to PetroApp"))
+	if not project_posts_to_petroapp(wb.project):
+		frappe.throw(_("Post to PetroApp is not enabled for this project."))
+	if not wb.total_diesel_cost or flt(wb.total_diesel_cost) <= 0:
+		frappe.throw(_("يرجى تحديد قيمة مخصص الديزل (Total Diesel Cost)."))
+	if not wb.vehicle:
+		frappe.throw(_("يجب تحديد المركبة (Vehicle) في البوليصة أولاً."))
+
 	settings = frappe.get_single("PetroApp Settings")
 	if not settings.enabled:
 		frappe.throw(_("تكامل PetroApp غير مفعّل في الإعدادات."))
 
-	payload = {
-		"plate": plate_formatted,
-		"trip_number": wb.name,
-		"max_trip_consumption_rial": flt(wb.total_diesel_cost),
-		"start_date": start_date,
-		"end_date": end_date,
+	vehicle_doc = frappe.get_doc("Vehicle", wb.vehicle)
+	plate_formatted = _petroapp_plate(vehicle_doc)
+	reference = {"reference_doctype": "Project Waybill", "reference_name": wb.name}
+	return wb, settings, plate_formatted, reference
+
+
+def _petroapp_vehicle_trip_snapshot(environment, plate, reference):
+	from petroapp.petroapp_integration.client import call
+
+	vehicle = _require_petroapp_vehicle(environment, plate, reference)
+	trip_number = _active_trip_number(vehicle)
+	if not trip_number:
+		return {"trip_number": "", "current_consumption": 0.0, "vehicle": vehicle}
+
+	trip_log = call(
+		environment,
+		"get_vehicles_trip_log",
+		query={"page": 1, "trip_number": trip_number},
+		record=False,
+		**reference,
+	)
+	current_consumption = 0.0
+	for row in _petroapp_rows(trip_log):
+		if str(row.get("trip_number") or "").strip() == trip_number:
+			current_consumption = flt(row.get("current_consumption_by_rial"))
+			break
+	return {
+		"trip_number": trip_number,
+		"current_consumption": current_consumption,
+		"vehicle": vehicle,
 	}
 
-	try:
-		response = settings.make_request("POST", "insert_trip", payload=payload)
 
-		if response.get("success") is True or response.get("status") in [True, "success", 200]:
-			success_msg = response.get("message") or _("Trip has been inserted successfully.")
+def _assert_petroapp_trip_number_free(environment, trip_number, reference):
+	from petroapp.petroapp_integration.client import call
 
-			# تحديث حقول الحالة إذا كانت موجودة في الـ DocType
-			if hasattr(wb, "petroapp_sync_status"):
-				wb.db_set("petroapp_sync_status", "Success")
-				wb.db_set("petroapp_response_message", success_msg)
-				wb.db_set("petroapp_synced_on", now_datetime())
-				frappe.db.commit()
-
-			wb.add_comment(
-				"Comment",
-				text=f"تم ربط الرحلة بنجاح في PetroApp بمخصص ديزل {wb.total_diesel_cost} ريال للمركبة {plate_formatted}.",
+	trip_log = call(
+		environment,
+		"get_vehicles_trip_log",
+		query={"page": 1, "trip_number": trip_number},
+		record=False,
+		**reference,
+	)
+	for row in _petroapp_rows(trip_log):
+		if str(row.get("trip_number") or "").strip() == trip_number:
+			frappe.throw(
+				_("A PetroApp trip already exists for {0}").format(trip_number),
+				exc=frappe.ValidationError,
 			)
-			return {"status": "success", "message": success_msg}
-		else:
-			err_msg = response.get("message") or str(response)
-			if hasattr(wb, "petroapp_sync_status"):
-				wb.db_set("petroapp_sync_status", "Failed")
-				wb.db_set("petroapp_response_message", str(err_msg)[:500])
-				frappe.db.commit()
-			frappe.throw(_("فشل إضافة الرحلة في PetroApp: {0}").format(err_msg))
 
-	except Exception as e:
-		if hasattr(wb, "petroapp_sync_status"):
-			wb.db_set("petroapp_sync_status", "Failed")
-			wb.db_set("petroapp_response_message", str(e)[:500])
-			frappe.db.commit()
-		frappe.log_error(frappe.get_traceback(), "PetroApp Insert Trip Error")
-		frappe.throw(str(e))
+
+def _require_petroapp_vehicle(environment, plate, reference):
+	from petroapp.petroapp_integration.client import call
+
+	plate = str(plate or "").strip()
+	if not plate:
+		frappe.throw(_("This vehicle has no plate to look up in PetroApp."), exc=frappe.ValidationError)
+	vehicles = call(
+		environment,
+		"get_vehicles",
+		query={"page": 1, "plate": plate},
+		record=False,
+		**reference,
+	)
+	wanted = _plate_key(plate)
+	for row in _petroapp_rows(vehicles):
+		keys = (
+			_plate_key(_vehicle_plate(row)),
+			_plate_key(row.get("structure_no")),
+		)
+		if wanted and wanted in keys:
+			return row
+	frappe.throw(_("Vehicle {0} was not found in PetroApp.").format(plate), exc=frappe.ValidationError)
+
+
+def _petroapp_plate(vehicle_doc):
+	custom = str(getattr(vehicle_doc, "custom_petroapp_plate", None) or "").strip()
+	if custom:
+		return custom
+	return _site_plate_to_petroapp(vehicle_doc.license_plate)
+
+
+def _site_plate_to_petroapp(license_plate):
+	compact = re.sub(r"[\s\-]+", "", str(license_plate or "")).upper()
+	match = re.fullmatch(r"(\d+)([A-Z]+)", compact)
+	if match:
+		compact = match.group(2) + match.group(1)
+	return " ".join(compact)
+
+
+def _log_waybill_failure(waybill_name, exc, body):
+	try:
+		from petroapp.petroapp_integration.log import record_request
+
+		record_request(
+			{
+				"status": "Failed",
+				"environment": frappe.db.get_value("PetroApp Settings", "PetroApp Settings", "environment")
+				or "",
+				"operation": "insert_trip",
+				"http_method": "POST",
+				"endpoint": "insert_trip",
+				"error_message": str(exc),
+				"reference_doctype": "Project Waybill",
+				"reference_name": waybill_name,
+				"request_body": {"body": body},
+			}
+		)
+	except Exception:
+		frappe.logger("petroapp").exception("PetroApp waybill log failed")
+
+
+def _vehicle_plate(row):
+	parts = [row.get("english_plate_letter"), row.get("english_plate_number")]
+	return " ".join(str(part).strip() for part in parts if str(part or "").strip())
+
+
+def _plate_key(value):
+	compact = re.sub(r"[\s\-]+", "", str(value or "")).upper()
+	match = re.fullmatch(r"(\d+)([A-Z]+)", compact)
+	if match:
+		return match.group(2) + match.group(1)
+	return compact
+
+
+def _petroapp_rows(payload):
+	data = (payload or {}).get("data")
+	if isinstance(data, dict):
+		rows = data.get("data")
+		return rows if isinstance(rows, list) else []
+	if isinstance(data, list):
+		return data
+	return []
+
+
+def _active_trip_number(row):
+	method = str(row.get("consumption_method") or "").strip().lower()
+	trip_number = str(row.get("trip_number") or "").strip()
+	if trip_number.lower() in {"", "null", "none"}:
+		return ""
+	if method == "has a trip":
+		return trip_number
+	return ""
+
+
+def _set_petroapp_status(waybill, status, message):
+	if not waybill.meta.has_field("petroapp_sync_status"):
+		return
+	waybill.db_set("petroapp_sync_status", status)
+	if waybill.meta.has_field("petroapp_response_message"):
+		waybill.db_set("petroapp_response_message", str(message or "")[:500])
+	if status == PETROAPP_POSTED and waybill.meta.has_field("petroapp_synced_on"):
+		waybill.db_set("petroapp_synced_on", now_datetime())
+	frappe.db.commit()

@@ -1,0 +1,5 @@
+Current trip,الرحلة الحالية,
+Vehicle <b>{0}</b> ({1}){2}<br>Current consumption: <b>{3}</b><br>Waybill diesel: <b>{4}</b><br>New trip max: <b>{5}</b><br><br>Confirm send to PetroApp and leave?,المركبة <b>{0}</b> ({1}){2}<br>الاستهلاك الحالي: <b>{3}</b><br>ديزل البوليصة: <b>{4}</b><br>حد الرحلة الجديدة: <b>{5}</b><br><br>تأكيد الإرسال إلى PetroApp والمغادرة؟,
+Fetching current consumption from PetroApp...,جاري جلب الاستهلاك الحالي من PetroApp...,
+Diesel posted to PetroApp,تم ترحيل الديزل إلى PetroApp,
+Post to PetroApp,الترحيل إلى PetroApp,
