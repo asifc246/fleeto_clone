@@ -38,7 +38,6 @@
   },
   {
    "allow_on_submit": 1,
-   "default": "19",
    "fieldname": "pallet_qty",
    "fieldtype": "Float",
    "in_list_view": 1,
@@ -69,7 +68,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-10-22 15:49:19.930523",
+ "modified": "2026-11-09 21:16:07.403709",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Waybill Material Details",

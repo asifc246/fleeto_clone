@@ -16,10 +16,16 @@
   "advanced_updation_user_role",
   "column_break_dgqg",
   "update_similar_container_waybills",
+  "material_weight_qty_distribution",
   "project_waybill_container_and_route_limit_section",
   "container_row_limits",
   "column_break_tdwz",
-  "route_details_max_rows"
+  "route_details_max_rows",
+  "section_break_container_transfer",
+  "enable_container_move",
+  "enable_container_swap",
+  "column_break_ctrf",
+  "allow_transfer_different_routes"
  ],
  "fields": [
   {
@@ -109,13 +115,50 @@
    "default": "0",
    "fieldname": "update_similar_container_waybills",
    "fieldtype": "Check",
-   "label": "Update Similar Container Waybills"
+   "label": "Update Similar Container Waybills Collection Point"
+  },
+  {
+   "fieldname": "section_break_container_transfer",
+   "fieldtype": "Section Break",
+   "label": "Container Transfer"
+  },
+  {
+   "default": "0",
+   "description": "Allow moving containers one-way from a sender booking to free slots on a receiver booking.",
+   "fieldname": "enable_container_move",
+   "fieldtype": "Check",
+   "label": "Enable Container Move (One-way)"
+  },
+  {
+   "default": "0",
+   "description": "Allow exchanging containers between two bookings. Slot counts stay the same on both sides.",
+   "fieldname": "enable_container_swap",
+   "fieldtype": "Check",
+   "label": "Enable Container Swap (Two-way)"
+  },
+  {
+   "fieldname": "column_break_ctrf",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.enable_container_move || doc.enable_container_swap",
+   "description": "If unchecked, the transfer is blocked when the moved waybills' routes are not on the receiver booking. If checked, the transfer is allowed, flagged as Route Changed, and revenue is re-priced from the receiver's route rate.",
+   "fieldname": "allow_transfer_different_routes",
+   "fieldtype": "Check",
+   "label": "Allow Transfer Between Different Routes"
+  },
+  {
+   "default": "0",
+   "fieldname": "material_weight_qty_distribution",
+   "fieldtype": "Check",
+   "label": "Material Weight Qty Distribution"
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-02 23:46:13.744583",
+ "modified": "2026-11-09 21:22:17.490931",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleeto Settings",

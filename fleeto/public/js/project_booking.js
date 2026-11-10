@@ -444,6 +444,11 @@ if (frm.doc.docstatus === 1) {
         if (frm.doc.docstatus === 0) {
             generate_material_rows(frm);
         }
+    },
+    custom_pallet_qty:function(frm){
+        if (frm.doc.docstatus === 0) {
+            generate_material_rows(frm);
+        }
     }
 });
 
@@ -1950,26 +1955,34 @@ function lock_submitted_child_rows(frm, table_fieldname) {
     enforce_lock();
 }
 
-function generate_material_rows(frm) {
+
+async function generate_material_rows(frm) {
     const truck_qty = flt(frm.doc.custom_truck_qty);
     const total_weight = flt(frm.doc.custom_weight);
     const material = frm.doc.custom_material;
-    const customer_name = frm.doc.custom_material_customer_name
-    const pallet_qty = frm.doc.custom_pallet_qty || 19
+    const customer_name = frm.doc.custom_material_customer_name;
+    const pallet_qty = frm.doc.custom_pallet_qty;
 
     // Run only when valid positive truck qty is provided
     if (truck_qty <= 0) return;
 
+    // Check the setting: only distribute weight into qty when enabled
+    const distribute_weight = cint(
+        await frappe.db.get_single_value('Fleeto Settings', 'material_weight_qty_distribution')
+    );
+
     // Clear existing rows to avoid duplicate appending
     frm.clear_table('custom_material_details');
 
-    const split_weight = total_weight ? (total_weight / truck_qty) : 0;
+    const split_weight = distribute_weight && total_weight ? (total_weight / truck_qty) : 0;
 
     for (let i = 0; i < truck_qty; i++) {
         let row = frm.add_child('custom_material_details');
         row.material = material;
-        row.pallet_qty = pallet_qty
-        row.qty = flt(split_weight, 2); // rounded to 2 decimal places
+        row.pallet_qty = pallet_qty;
+        if (distribute_weight) {
+            row.qty = flt(split_weight, 2); // rounded to 2 decimal places
+        }
         if (customer_name) {
             row.customer_name = customer_name;
         }
