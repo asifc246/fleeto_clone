@@ -15,6 +15,8 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 from frappe.utils.pdf import get_pdf
+from openpyxl.chart import DoughnutChart, Reference
+from openpyxl.chart.series import DataPoint
 
 TRUCK_OWNER_ID_ON_ESTIMARA = "7011038994"
 
@@ -1284,12 +1286,15 @@ def get_report_title(filters):
 
 
 def get_dashboard_cards(d):
-	"""Same cards as the dashboard on screen: [{title, cards: [{label, value, sub, bg, fg}]}]"""
+	"""Same cards as the dashboard on screen:
+	[{title, cards: [{label, value, sub, bg, fg, icon, pct}]}]"""
 	total = d.get("total_trips") or 0
 	tt = d.get("total_trucks") or 0
+	tf = d.get("total_fleet") or 0
+	own = d.get("own_total_fleet") or 0
 
-	def card(label, value, bg, fg, sub):
-		return {"label": label, "value": value or 0, "bg": bg, "fg": fg, "sub": sub}
+	def card(label, value, bg, fg, sub, icon="", pct=0):
+		return {"label": label, "value": value or 0, "bg": bg, "fg": fg, "sub": sub, "icon": icon, "pct": pct}
 
 	def of_trips(v):
 		return f"{_pct(v, total)}% of trips"
@@ -1298,40 +1303,40 @@ def get_dashboard_cards(d):
 		{
 			"title": "Trip Status",
 			"cards": [
-				card("Total Trips", d["total_trips"], "#eef0f2", "#3b4353", "All statuses"),
-				card("Ready to Dispatch", d["ready_to_dispatch"], "#e3edfb", "#1c5ab5", of_trips(d["ready_to_dispatch"])),
-				card("In Transit", d["in_transit"], "#fdecd2", "#a15c07", of_trips(d["in_transit"])),
-				card("At Site", d["at_site"], "#dcf3f1", "#106b63", of_trips(d["at_site"])),
-				card("Delivered", d["delivered"], "#dff5e3", "#1e7d34", of_trips(d["delivered"])),
-				card("Pending Trips", d["pending_trips"], "#fbe2e0", "#b5341c", of_trips(d["pending_trips"])),
+				card("Total Trips", d["total_trips"], "#eef0f2", "#3b4353", "All statuses", "🚚", 100 if total else 0),
+				card("Ready to Dispatch", d["ready_to_dispatch"], "#e3edfb", "#1c5ab5", of_trips(d["ready_to_dispatch"]), "🕒", _pct(d["ready_to_dispatch"], total)),
+				card("In Transit", d["in_transit"], "#fdecd2", "#a15c07", of_trips(d["in_transit"]), "🛣️", _pct(d["in_transit"], total)),
+				card("At Site", d["at_site"], "#dcf3f1", "#106b63", of_trips(d["at_site"]), "📍", _pct(d["at_site"], total)),
+				card("Delivered", d["delivered"], "#dff5e3", "#1e7d34", of_trips(d["delivered"]), "✅", _pct(d["delivered"], total)),
+				card("Pending Trips", d["pending_trips"], "#fbe2e0", "#b5341c", of_trips(d["pending_trips"]), "⚠️", _pct(d["pending_trips"], total)),
 			],
 		},
 		{
 			"title": "Fleet (Filtered)",
 			"cards": [
-				card("Total Trucks", d["total_trucks"], "#ece7fb", "#5b34b5", "Active assignments"),
+				card("Total Trucks", d["total_trucks"], "#ece7fb", "#5b34b5", "Active assignments", "🚛", 100 if tt else 0),
 				card("Active Trucks", d["active_trucks"], "#e3edfb", "#1c5ab5",
-					f"In current filter · {_pct(d['active_trucks'], tt)}% utilization"),
+					f"In current filter · {_pct(d['active_trucks'], tt)}% utilization", "⚙️", _pct(d["active_trucks"], tt)),
 				card("Available Trucks", d["available_trucks"], "#dff5e3", "#1e7d34",
-					f"In current filter · {_pct(d['available_trucks'], tt)}% idle"),
+					f"In current filter · {_pct(d['available_trucks'], tt)}% idle", "🅿️", _pct(d["available_trucks"], tt)),
 			],
 		},
 		{
 			"title": "Fleet Overview — All Trucks (company-wide, not affected by filters)",
 			"cards": [
-				card("Total Fleet", d["total_fleet"], "#ece7fb", "#5b34b5", "All vehicles"),
-				card("Assigned", d["assigned_trucks"], "#e3edfb", "#1c5ab5", "Active project/customer assignment"),
-				card("Unassigned", d["unassigned_trucks"], "#fdecd2", "#a15c07", "No active assignment"),
-				card("Available Now", d["available_now"], "#dff5e3", "#1e7d34", "Not on a live trip right now"),
+				card("Total Fleet", d["total_fleet"], "#ece7fb", "#5b34b5", "All vehicles", "🚛", 100 if tf else 0),
+				card("Assigned", d["assigned_trucks"], "#e3edfb", "#1c5ab5", "Active project/customer assignment", "🔗", _pct(d["assigned_trucks"], tf)),
+				card("Unassigned", d["unassigned_trucks"], "#fdecd2", "#a15c07", "No active assignment", "⛔", _pct(d["unassigned_trucks"], tf)),
+				card("Available Now", d["available_now"], "#dff5e3", "#1e7d34", "Not on a live trip right now", "🅿️", _pct(d["available_now"], tf)),
 			],
 		},
 		{
 			"title": "Own Fleet (Asset Trucks)",
 			"cards": [
-				card("Own Fleet", d["own_total_fleet"], "#e0f2fe", "#0369a1", "Total own asset vehicles"),
-				card("Own Assigned", d["own_assigned_trucks"], "#ede9fe", "#6d28d9", "Own trucks assigned"),
-				card("Own Active", d["own_active_trucks"], "#fef3c7", "#b45309", "Own trucks on trip"),
-				card("Own Available", d["own_available_now"], "#dcfce7", "#15803d", "Own unassigned & ready"),
+				card("Own Fleet", d["own_total_fleet"], "#e0f2fe", "#0369a1", "Total own asset vehicles", "🏢", 100 if own else 0),
+				card("Own Assigned", d["own_assigned_trucks"], "#ede9fe", "#6d28d9", "Own trucks assigned", "🔗", _pct(d["own_assigned_trucks"], own)),
+				card("Own Active", d["own_active_trucks"], "#fef3c7", "#b45309", "Own trucks on trip", "⚙️", _pct(d["own_active_trucks"], own)),
+				card("Own Available", d["own_available_now"], "#dcfce7", "#15803d", "Own unassigned & ready", "🅿️", _pct(d["own_available_now"], own)),
 			],
 		},
 	]
@@ -1340,117 +1345,249 @@ def get_dashboard_cards(d):
 # ------------------------------- Excel sheet -------------------------------
 
 def add_dashboard_sheet(wb, filters, d):
-	"""Plain black-and-white sheet (no fills, no coloured text) with the dashboard numbers."""
+	"""Second sheet: looks like the on-screen dashboard (coloured cards, pipeline strip,
+	utilization donut, creator chips, user activity)."""
 	ws = wb.create_sheet("Dashboard Summary")
-	ncols = 5
-	edge = Side(style="thin", color="000000")
-	border = Border(left=edge, right=edge, top=edge, bottom=edge)
-	bold = Font(name="Calibri", size=11, bold=True)
-	normal = Font(name="Calibri", size=11)
+	NCOLS = 6  # cards per row
+	for i in range(1, NCOLS + 1):
+		ws.column_dimensions[get_column_letter(i)].width = 24
+	ws.sheet_view.showGridLines = False
+
 	dark_blue = "1D4ED8"
-	sec_font = Font(name="Calibri", size=13, bold=True, color=dark_blue)
-	# table headers: dark-blue background with white bold text
-	head_fill = PatternFill(start_color=dark_blue, end_color=dark_blue, fill_type="solid")
-	head_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+	# thick white edges around every card = the gap between cards on screen
+	gap = Side(style="thick", color="FFFFFF")
+	thin = Side(style="thin", color="E2E8F0")
 
-	r = 1
-	c = ws.cell(row=r, column=1, value=get_report_title(filters))
-	c.font = Font(name="Calibri", size=16, bold=True, color=dark_blue)
+	def hx(c):
+		return (c or "").lstrip("#").upper()
+
+	def fill_of(c):
+		return PatternFill(start_color=hx(c), end_color=hx(c), fill_type="solid")
+
+	state = {"r": 1}
+
+	# ---- title ----
+	c = ws.cell(row=1, column=1, value=get_report_title(filters))
+	c.font = Font(name="Calibri", size=18, bold=True, color=dark_blue)
 	c.alignment = Alignment(horizontal="center", vertical="center")
-	ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=ncols)
-	ws.row_dimensions[r].height = 30
-	r += 2
+	ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=NCOLS)
+	ws.row_dimensions[1].height = 34
+	state["r"] = 3
 
-	def section(title):
-		nonlocal r
-		ws.cell(row=r, column=1, value=title).font = sec_font
+	def section(title, subtitle=None):
+		r = state["r"]
+		ws.cell(row=r, column=1, value=title).font = Font(name="Calibri", size=13, bold=True, color=dark_blue)
+		ws.row_dimensions[r].height = 22
 		r += 1
+		if subtitle:
+			ws.cell(row=r, column=1, value=subtitle).font = Font(name="Calibri", size=10, italic=True, color="64748B")
+			r += 1
+		state["r"] = r
 
-	def header(labels):
-		nonlocal r
-		for i, lab in enumerate(labels, start=1):
-			cell = ws.cell(row=r, column=i, value=lab)
-			cell.font, cell.border, cell.fill = head_font, border, head_fill
-			cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-		r += 1
-
-	def line(values, num_cols=()):
-		nonlocal r
-		for i, v in enumerate(values, start=1):
-			cell = ws.cell(row=r, column=i, value=v)
-			cell.font, cell.border = normal, border
-			cell.alignment = Alignment(
-				horizontal="right" if i in num_cols else "left", vertical="center", wrap_text=True
+	def block(row, col, lines, bg, fg):
+		"""One coloured block. lines = [(text, font_size, bold, row_height), ...]"""
+		fill = fill_of(bg)
+		for k, (text, size, bold, height) in enumerate(lines):
+			cell = ws.cell(row=row + k, column=col, value=text)
+			cell.fill = fill
+			cell.font = Font(name="Calibri", size=size, bold=bold, color=hx(fg))
+			cell.alignment = Alignment(horizontal="left", vertical="center", indent=1, wrap_text=True)
+			cell.border = Border(
+				left=gap, right=gap,
+				top=gap if k == 0 else None,
+				bottom=gap if k == len(lines) - 1 else None,
 			)
-		r += 1
+			if isinstance(text, (int, float)):
+				cell.number_format = "#,##0"
+			if height:
+				ws.row_dimensions[row + k].height = height
 
-	# --- the dashboard cards ---
+	def card_grid(cards):
+		"""Cards laid out NCOLS per row, 4 rows each: label, value, share bar, detail."""
+		r0 = state["r"]
+		for i, cd in enumerate(cards):
+			row = r0 + (i // NCOLS) * 5
+			col = (i % NCOLS) + 1
+			pct = cd.get("pct")
+			bar = ""
+			if pct is not None and cd.get("pct_bar", True):
+				filled = max(0, min(20, round(pct / 100 * 20)))
+				bar = "█" * filled + "░" * (20 - filled)
+			label = f"{cd.get('icon', '')}  {cd['label']}".strip()
+			block(
+				row, col,
+				[
+					(label, 11, False, 24),
+					(cd["value"], 26, True, 38),
+					(bar, 9, False, 12),
+					(cd.get("sub") or "", 9, False, 28),
+				],
+				cd["bg"], cd["fg"],
+			)
+		state["r"] = r0 + ((len(cards) - 1) // NCOLS + 1) * 5
+
+	def table(headers, rows, spans, num_cols=(), wrap_col=None, wrap_chars=45):
+		"""spans = [(first_col, last_col), ...] one per column (last_col > first_col merges)."""
+		r = state["r"]
+
+		def put(row, values, header=False):
+			for i, ((c1, c2), v) in enumerate(zip(spans, values)):
+				for cc in range(c1, c2 + 1):
+					cell = ws.cell(row=row, column=cc)
+					if header:
+						cell.fill = fill_of(dark_blue)
+						cell.border = Border(left=thin, right=thin, top=thin, bottom=thin)
+					else:
+						cell.border = Border(bottom=thin)
+				cell = ws.cell(row=row, column=c1, value=v)
+				if c2 > c1:
+					ws.merge_cells(start_row=row, start_column=c1, end_row=row, end_column=c2)
+				if header:
+					cell.font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+					cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+				else:
+					cell.font = Font(name="Calibri", size=11)
+					cell.alignment = Alignment(
+						horizontal="right" if i in num_cols else "left", vertical="center", wrap_text=True
+					)
+
+		put(r, headers, header=True)
+		ws.row_dimensions[r].height = 22
+		r += 1
+		if not rows:
+			ws.cell(row=r, column=1, value="None").font = Font(name="Calibri", size=11, color="64748B")
+			r += 1
+		for row in rows:
+			put(r, row)
+			if wrap_col is not None:
+				n = len(str(row[wrap_col] or ""))
+				ws.row_dimensions[r].height = max(18, -(-n // wrap_chars) * 15)
+			r += 1
+		state["r"] = r + 1
+
+	# ---- the dashboard cards ----
 	for sec in get_dashboard_cards(d):
 		section(sec["title"])
-		header(["Card", "Value", "Detail"])
-		for cd in sec["cards"]:
-			line([cd["label"], cd["value"], cd["sub"]], num_cols=(2,))
-		r += 1
+		card_grid(sec["cards"])
 
-	# --- pipeline ---
+	# ---- trip pipeline (coloured strip) ----
 	section("Trip Pipeline")
-	header(["Stage", "Trips", "% of Trips"])
-	pipe = d.get("pipeline", [])
-	pipe_total = sum(p["value"] for p in pipe)
-	for p in pipe:
-		line([p["label"], p["value"], f"{_pct(p['value'], pipe_total)}%"], num_cols=(2,))
-	r += 1
+	r0 = state["r"]
+	for i, (p, col) in enumerate(zip(d.get("pipeline", []), PIPELINE_COLORS)):
+		block(r0, i + 1, [(p["label"], 11, False, 22), (p["value"], 20, True, 32)], col, "#FFFFFF")
+	state["r"] = r0 + 3
 
-	# --- fleet utilisation ---
+	# ---- fleet utilization (donut) ----
 	active, available = flt(d.get("active_trucks")), flt(d.get("available_trucks"))
 	util_total = active + available
-	section("Fleet Utilization")
-	header(["Metric", "Value", "Share"])
-	line(["Active", int(active), f"{_pct(active, util_total)}%"], num_cols=(2,))
-	line(["Available", int(available), f"{_pct(available, util_total)}%"], num_cols=(2,))
-	line(["Total trucks", int(util_total), ""], num_cols=(2,))
-	r += 1
+	active_pct = round(active / util_total * 100) if util_total else 0
+	available_pct = 100 - active_pct if util_total else 0
 
-	# --- waybills by creator ---
+	section("Fleet Utilization")
+	r0 = state["r"]
+	box = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+	def legend_row(row, name, val, pct_txt, bg, fg):
+		a = ws.cell(row=row, column=1, value=name)
+		a.fill, a.font = fill_of(bg), Font(name="Calibri", size=11, bold=True, color=hx(fg))
+		b = ws.cell(row=row, column=2, value=val)
+		b.font = Font(name="Calibri", size=14, bold=True)
+		b.number_format = "#,##0"
+		c = ws.cell(row=row, column=3, value=pct_txt)
+		c.font = Font(name="Calibri", size=11, color="64748B")
+		for cell in (a, b, c):
+			cell.border = box
+			cell.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+		ws.row_dimensions[row].height = 24
+
+	legend_row(r0, "Active", int(active), f"{active_pct}%", "#2A78D6", "#FFFFFF")
+	legend_row(r0 + 1, "Available", int(available), f"{available_pct}%", "#CBD5E1", "#334155")
+	ws.cell(row=r0 + 2, column=1, value="Total trucks").font = Font(name="Calibri", size=11, color="64748B")
+	tcell = ws.cell(row=r0 + 2, column=2, value=int(util_total))
+	tcell.font = Font(name="Calibri", size=11, bold=True)
+	tcell.alignment = Alignment(horizontal="left", indent=1)
+
+	big = ws.cell(row=r0 + 4, column=1, value=f"{active_pct}%")
+	big.font = Font(name="Calibri", size=34, bold=True, color=dark_blue)
+	big.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+	ws.merge_cells(start_row=r0 + 4, start_column=1, end_row=r0 + 4, end_column=2)
+	ws.row_dimensions[r0 + 4].height = 46
+	ws.cell(row=r0 + 5, column=1, value="Utilization").font = Font(name="Calibri", size=11, color="64748B")
+
+	chart = DoughnutChart()
+	chart.holeSize = 65
+	chart.add_data(Reference(ws, min_col=2, min_row=r0, max_row=r0 + 1), titles_from_data=False)
+	chart.set_categories(Reference(ws, min_col=1, min_row=r0, max_row=r0 + 1))
+	for idx, colr in enumerate(("2A78D6", "CBD5E1")):
+		pt = DataPoint(idx=idx)
+		pt.graphicalProperties.solidFill = colr
+		chart.series[0].dPt.append(pt)
+	chart.legend = None
+	chart.width, chart.height = 7, 5.2
+	ws.add_chart(chart, f"D{r0}")
+	state["r"] = r0 + 11
+
+	# ---- waybills by creator (chips) ----
 	creators = d.get("created_by_breakdown") or []
 	section(f"Waybills by Creator ({len(creators)})")
-	header(["Creator", "Waybills"])
-	for row in creators:
-		line([row.get("label"), row.get("value")], num_cols=(2,))
-	r += 1
+	if not creators:
+		ws.cell(row=state["r"], column=1, value="No waybills in the current filter").font = Font(
+			name="Calibri", size=11, color="64748B"
+		)
+		state["r"] += 2
+	else:
+		r0 = state["r"]
+		for i, row in enumerate(creators):
+			block(
+				r0 + i // NCOLS, (i % NCOLS) + 1,
+				[(f"{row.get('label') or ''}   ·   {row.get('value') or 0}", 11, False, 30)],
+				"#F4F5F7", "#3B4353",
+			)
+		state["r"] = r0 + (len(creators) - 1) // NCOLS + 2
 
-	# --- user activity ---
+	# ---- user activity ----
 	ua = d.get("user_activity")
 	if ua:
 		section(f"User Activity · {ua['module_profile']} module profile")
-		header(["Metric", "Value"])
-		line(["Total users", ua["total_users"]], num_cols=(2,))
-		line(["Active users (created waybills)", ua["active_count"]], num_cols=(2,))
-		line(["Silent users (no waybills)", ua["silent_count"]], num_cols=(2,))
-		line(["Waybills by these users", ua["total_waybills"]], num_cols=(2,))
-		r += 1
+		card_grid([
+			{"label": "Total users", "value": ua["total_users"], "bg": "#e0f2fe", "fg": "#0369a1", "sub": "", "pct": None},
+			{"label": "Active users (created waybills)", "value": ua["active_count"], "bg": "#dcfce7", "fg": "#15803d", "sub": "", "pct": None},
+			{"label": "Silent users (no waybills)", "value": ua["silent_count"], "bg": "#fef3c7", "fg": "#b45309", "sub": "", "pct": None},
+			{"label": "Waybills by these users", "value": ua["total_waybills"], "bg": "#eef0f2", "fg": "#3b4353", "sub": "", "pct": None},
+		])
 
-		section("Role Profile wise count")
-		header(["Role Profile", "Users", "Active", "Silent", "Waybills"])
-		for x in ua["role_wise"]:
-			line([x["role_profile"], x["total"], x["active"], x["silent"], x["waybills"]], num_cols=(2, 3, 4, 5))
-		r += 1
+		section(f"Role Profile wise count ({len(ua['role_wise'])})")
+		table(
+			["Role Profile", "Users", "Active", "Silent", "Waybills"],
+			[[x["role_profile"], x["total"], x["active"], x["silent"], x["waybills"]] for x in ua["role_wise"]],
+			spans=[(1, 2), (3, 3), (4, 4), (5, 5), (6, 6)],
+			num_cols=(1, 2, 3, 4),
+		)
 
 		section(f"Active users ({ua['active_count']})")
-		header(["Name", "Role Profile", "Projects", "", "Waybills"])
-		for u in ua["active_users"]:
-			projects = ", ".join(f"{p['project']} ({p['waybills']})" for p in u["projects"])
-			line([u["full_name"], u["role_profile"], projects, "", u["waybills"]], num_cols=(5,))
-		r += 1
+		table(
+			["#", "Name", "Role Profile", "Projects", "Waybills"],
+			[
+				[
+					i, u["full_name"], u["role_profile"],
+					", ".join(f"{p['project']} ({p['waybills']})" for p in u["projects"]) or "-",
+					u["waybills"],
+				]
+				for i, u in enumerate(ua["active_users"], 1)
+			],
+			spans=[(1, 1), (2, 2), (3, 3), (4, 5), (6, 6)],
+			num_cols=(0, 4),
+			wrap_col=3,
+			wrap_chars=48,
+		)
 
 		section(f"Silent users ({ua['silent_count']})")
-		header(["Name", "Role Profile"])
-		for u in ua["silent_users"]:
-			line([u["full_name"], u["role_profile"]])
-
-	for col, w in zip("ABCDE", (34, 28, 40, 40, 14)):
-		ws.column_dimensions[col].width = w
-	ws.sheet_view.showGridLines = False
+		table(
+			["#", "Name", "Role Profile", "Waybills"],
+			[[i, u["full_name"], u["role_profile"], 0] for i, u in enumerate(ua["silent_users"], 1)],
+			spans=[(1, 1), (2, 2), (3, 3), (4, 4)],
+			num_cols=(0, 3),
+		)
 
 
 # --------------------------------- PDF ---------------------------------
@@ -1581,14 +1718,26 @@ def build_dashboard_pdf_html(filters, d):
 		+ "</div>"
 	)
 
-	# creators (chips)
+	# # creators (chips)
+	# creators = d.get("created_by_breakdown") or []
+	# chips = "".join(
+	# 	f'<span style="display:inline-block; background:#f4f5f7; border-radius:6px; padding:4px 10px; margin:2px 4px 2px 0; font-size:11px;">'
+	# 	f'{esc(c.get("label") or "")} <b>{c.get("value")}</b></span>'
+	# 	for c in creators
+	# )
+	# parts.append(f'<h2 {h2}>Waybills by Creator ({len(creators)})</h2><div>{chips or "None"}</div>')
+
+		# creators (list: name + count)
 	creators = d.get("created_by_breakdown") or []
-	chips = "".join(
-		f'<span style="display:inline-block; background:#f4f5f7; border-radius:6px; padding:4px 10px; margin:2px 4px 2px 0; font-size:11px;">'
-		f'{esc(c.get("label") or "")} <b>{c.get("value")}</b></span>'
-		for c in creators
+	parts.append(
+		f'<h2 {h2}>Waybills by Creator ({len(creators)})</h2>'
+		+ _simple_table(
+			["#", "Creator", "Waybills"],
+			[[i, c.get("label") or "", c.get("value") or 0] for i, c in enumerate(creators, 1)],
+			num_cols=(2,),
+			widths=(8, 72, 20),
+		)
 	)
-	parts.append(f'<h2 {h2}>Waybills by Creator ({len(creators)})</h2><div>{chips or "None"}</div>')
 
 	# user activity
 	ua = d.get("user_activity")

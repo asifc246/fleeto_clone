@@ -4644,25 +4644,34 @@ function calculate_booking_route_totals(frm) {
 	silent_set_value(frm, "total_trip_amount", trip_amt);
 }
 
-function generate_material_rows(frm) {
+
+async function generate_material_rows(frm) {
 	const truck_qty = flt(frm.doc.truck_qty);
 	const total_weight = flt(frm.doc.weight);
 	const material = frm.doc.material;
-	const pallet_qty = frm.doc.pallet_qty || 19;
+	const pallet_qty = frm.doc.pallet_qty;
 
 	// Run only when valid positive truck qty is provided
 	if (truck_qty <= 0) return;
 
+	// Check the setting: only distribute weight into qty when enabled
+	const distribute_weight = cint(
+		await frappe.db.get_single_value("Fleeto Settings", "material_weight_qty_distribution")
+	);
+
 	// Clear existing rows to avoid duplicate appending
 	frm.clear_table("material_details");
 
-	const split_weight = total_weight ? total_weight / truck_qty : 0;
+	const split_weight =
+		distribute_weight && total_weight ? total_weight / truck_qty : 0;
 
 	for (let i = 0; i < truck_qty; i++) {
 		let row = frm.add_child("material_details");
 		row.material = material;
 		row.pallet_qty = pallet_qty;
-		row.qty = flt(split_weight, 2); // rounded to 2 decimal places
+		if (distribute_weight) {
+			row.qty = flt(split_weight, 2); // rounded to 2 decimal places
+		}
 		if (frm.doc.customer) {
 			row.customer_name = frm.doc.customer_name || frm.doc.customer;
 		}
