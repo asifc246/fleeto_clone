@@ -1,0 +1,259 @@
+<style>
+    .print-format {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        color: #111827;
+        font-size: 11px;
+        line-height: 1.4;
+        padding: 0;
+        margin: 0;
+    }
+
+    /* Clearfix for float layout (wkhtmltopdf safe) */
+    .clearfix::after {
+        content: "";
+        clear: both;
+        display: table;
+    }
+
+    /* Header Structure */
+    .report-header {
+        width: 100%;
+        margin-bottom: 14px;
+        border-bottom: 2px solid #1f2937;
+        padding-bottom: 10px;
+    }
+    .header-left {
+        float: left;
+        width: 58%;
+    }
+    .header-right {
+        float: right;
+        width: 40%;
+        text-align: right;
+    }
+    .company-name {
+        font-size: 16px;
+        font-weight: bold;
+        text-transform: uppercase;
+        color: #111827;
+        margin-bottom: 2px;
+    }
+    .report-title {
+        font-size: 13px;
+        font-weight: 600;
+        color: #b45309;
+        margin-bottom: 4px;
+    }
+    .meta-item {
+        font-size: 10px;
+        color: #4b5563;
+        margin-bottom: 2px;
+    }
+
+    /* Table Structure */
+    .table-report {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 6px;
+    }
+    .table-report th {
+        background-color: #f3f4f6;
+        color: #111827;
+        font-weight: 600;
+        text-align: left;
+        padding: 6px 6px;
+        border-top: 1px solid #9ca3af;
+        border-bottom: 2px solid #4b5563;
+        font-size: 10px;
+    }
+    .table-report td {
+        padding: 5px 6px;
+        border-bottom: 1px solid #e5e7eb;
+        font-size: 9.5px;
+        vertical-align: middle;
+    }
+
+    /* Text Alignments */
+    .text-left { text-align: left; }
+    .text-center { text-align: center; }
+    .text-right { text-align: right; }
+
+    /* Parent Group / Subtotal Row */
+    .group-header-row td {
+        background-color: #fef3c7 !important;
+        font-weight: bold;
+        color: #92400e;
+        border-top: 1.5px solid #d97706;
+        border-bottom: 1.5px solid #d97706;
+        padding: 6px 6px;
+    }
+
+    /* Child Row Indentation */
+    .child-row td {
+        background-color: #ffffff;
+    }
+    .child-indent {
+        padding-left: 14px !important;
+    }
+
+    /* Badges */
+    .status-badge {
+        display: inline-block;
+        padding: 1px 4px;
+        border-radius: 3px;
+        font-size: 8.5px;
+        font-weight: 600;
+        text-align: center;
+    }
+    .status-paid {
+        background-color: #d1fae5;
+        color: #065f46;
+        border: 1px solid #a7f3d0;
+    }
+    .status-unpaid {
+        background-color: #fee2e2;
+        color: #991b1b;
+        border: 1px solid #fecaca;
+    }
+    .status-partial {
+        background-color: #ffedd5;
+        color: #9a3412;
+        border: 1px solid #fed7aa;
+    }
+
+    /* Grand Total Row */
+    .grand-total-row td {
+        background-color: #e5e7eb !important;
+        font-weight: bold;
+        font-size: 10.5px;
+        color: #111827;
+        border-top: 2px solid #374151;
+        border-bottom: 3px double #111827;
+        padding: 7px 6px;
+    }
+
+    /* Print Setup */
+    @media print {
+        .table-report th {
+            background-color: #f3f4f6 !important;
+            -webkit-print-color-adjust: exact;
+        }
+        .group-header-row td {
+            background-color: #fef3c7 !important;
+            -webkit-print-color-adjust: exact;
+        }
+        .grand-total-row td {
+            background-color: #e5e7eb !important;
+            -webkit-print-color-adjust: exact;
+        }
+        tr {
+            page-break-inside: avoid;
+        }
+    }
+</style>
+
+<div class="print-format">
+    <!-- Header Section -->
+    <div class="report-header clearfix">
+        <div class="header-left">
+            <div class="company-name">{%= filters.company || frappe.defaults.get_default("Company") || "" %}</div>
+            <div class="report-title">{%= __("Diesel Expense Report") %}</div>
+            <div class="meta-item">
+                <b>{%= __("Date Range") %}:</b> {%= filters.from_date || "—" %} &nbsp;{%= __("to") %}&nbsp; {%= filters.to_date || "—" %}
+            </div>
+            {% if (filters.vehicle) { %}
+                <div class="meta-item"><b>{%= __("Vehicle") %}:</b> {%= filters.vehicle %}</div>
+            {% } %}
+            {% if (filters.payment_status) { %}
+                <div class="meta-item"><b>{%= __("Payment Status") %}:</b> {%= filters.payment_status %}</div>
+            {% } %}
+        </div>
+
+        <div class="header-right">
+            <div class="meta-item"><b>{%= __("Printed On") %}:</b> {%= frappe.datetime.now_datetime() %}</div>
+            <div class="meta-item"><b>{%= __("Printed By") %}:</b> {%= frappe.session.user %}</div>
+            {% if (filters.project) { %}
+                <div class="meta-item"><b>{%= __("Project") %}:</b> {%= filters.project %}</div>
+            {% } %}
+            {% if (filters.driver_full_name) { %}
+                <div class="meta-item"><b>{%= __("Driver") %}:</b> {%= filters.driver_full_name %}</div>
+            {% } %}
+        </div>
+    </div>
+
+    <!-- Data Table -->
+    <table class="table-report">
+        <thead>
+            <tr>
+                <th style="width: 14%;">{%= __("Expense ID") %}</th>
+                <th style="width: 8%;">{%= __("Date") %}</th>
+                <th style="width: 10%;">{%= __("Waybill") %}</th>
+                <th style="width: 8%;">{%= __("Vehicle") %}</th>
+                <th style="width: 14%;">{%= __("Driver") %}</th>
+                <th class="text-right" style="width: 10%;">{%= __("Diesel Amt") %}</th>
+                <th class="text-right" style="width: 10%;">{%= __("Paid Amt") %}</th>
+                <th class="text-right" style="width: 10%;">{%= __("Outstanding") %}</th>
+                <th class="text-center" style="width: 8%;">{%= __("Status") %}</th>
+                <th style="width: 8%;">{%= __("Paid By") %}</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% 
+                var currency = (data && data.length) ? (data[0].currency || "") : "";
+                var fmt = function(v) {
+                    return frappe.format(v, {fieldtype: 'Currency', currency: currency});
+                };
+            %}
+
+            {% for (var i = 0; i < data.length; i++) { 
+                var row = data[i];
+                var row_name = String(row.name || "");
+                var is_total_row = row_name.indexOf("Total") !== -1;
+            %}
+                {% if (is_total_row) { %}
+                    <!-- Grand Total Row -->
+                    <tr class="grand-total-row">
+                        <td colspan="5" class="text-right"><b>{%= __("Grand Total") %}:</b></td>
+                        <td class="text-right">{%= fmt(row.amount) %}</td>
+                        <td class="text-right">{%= fmt(row.paid_amount) %}</td>
+                        <td class="text-right">{%= fmt(row.outstanding_amount) %}</td>
+                        <td colspan="2"></td>
+                    </tr>
+                {% } else if (row.indent === 0) { %}
+                    <!-- Subtotal / Group Row -->
+                    <tr class="group-header-row">
+                        <td colspan="5">
+                            {%= row.created_by_full_name || "" %}
+                        </td>
+                        <td class="text-right">{%= fmt(row.amount) %}</td>
+                        <td class="text-right">{%= fmt(row.paid_amount) %}</td>
+                        <td class="text-right">{%= fmt(row.outstanding_amount) %}</td>
+                        <td colspan="2"></td>
+                    </tr>
+                {% } else { %}
+                    <!-- Transaction Row -->
+                    <tr class="child-row">
+                        <td class="child-indent">{%= row.name || "" %}</td>
+                        <td>{%= row.posting_date ? frappe.datetime.str_to_user(row.posting_date) : "" %}</td>
+                        <td>{%= row.way_bill || "" %}</td>
+                        <td>{%= row.vehicle || "" %}</td>
+                        <td>{%= row.driver_full_name || "" %}</td>
+                        <td class="text-right">{%= fmt(row.amount) %}</td>
+                        <td class="text-right">{%= fmt(row.paid_amount) %}</td>
+                        <td class="text-right">{%= fmt(row.outstanding_amount) %}</td>
+                        <td class="text-center">
+                            {% if (row.payment_status === "Paid") { %}
+                                <span class="status-badge status-paid">{%= __("Paid") %}</span>
+                            {% } else if (row.payment_status === "Partially Paid") { %}
+                                <span class="status-badge status-partial">{%= __("Partial") %}</span>
+                            {% } else { %}
+                                <span class="status-badge status-unpaid">{%= __("Unpaid") %}</span>
+                            {% } %}
+                        </td>
+                        <td>{%= row.paid_by_full_name || "—" %}</td>
+                    </tr>
+                {% } %}
+            {% } %}
+        </tbody>
+    </table>
+</div>
