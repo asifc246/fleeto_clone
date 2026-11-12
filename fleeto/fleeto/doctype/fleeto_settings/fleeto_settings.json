@@ -17,6 +17,7 @@
   "column_break_dgqg",
   "update_similar_container_waybills",
   "material_weight_qty_distribution",
+  "dashboard_cards_role",
   "project_waybill_container_and_route_limit_section",
   "container_row_limits",
   "column_break_tdwz",
@@ -153,12 +154,19 @@
    "fieldname": "material_weight_qty_distribution",
    "fieldtype": "Check",
    "label": "Material Weight Qty Distribution"
+  },
+  {
+   "description": "Only users with this role can see the Fleet Report dashboard cards (and export the dashboard PDF / sheet). Leave empty to hide the dashboard for everyone.",
+   "fieldname": "dashboard_cards_role",
+   "fieldtype": "Link",
+   "label": "Dashboard Cards Role",
+   "options": "Role"
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-09 21:22:17.490931",
+ "modified": "2026-11-11 13:31:24.217145",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleeto Settings",

@@ -4,7 +4,7 @@ Container view : one row per container moved (child table Fleeto Container Trans
 Transfer view  : one row per transfer, with container counts per direction and the container numbers.
 """
 
-from collections import Counter, OrderedDict
+from collections import Counter, OrderedDict, defaultdict
 
 import frappe
 from frappe import _
@@ -62,7 +62,7 @@ def get_rows(f):
 		"container_like": f"%{(f.get('container_number') or '').strip()}%",
 	}
 
-	return frappe.db.sql(
+	rows = frappe.db.sql(
 		f"""
 		select
 			ct.name as transfer,
@@ -92,6 +92,52 @@ def get_rows(f):
 		params,
 		as_dict=True,
 	)
+	return add_route_changes(rows)
+
+
+def add_route_changes(rows):
+	"""Old and new route of every waybill whose route was re-selected on the transfer.
+	Source: the route selection table saved on the transfer (waybill, from_route, to_route)."""
+	if not rows:
+		return rows
+	maps = frappe.db.sql(
+		"""
+		select parent, waybill, from_route, to_route
+		from `tabFleeto Container Transfer Route`
+		where parent in %(names)s
+		order by idx asc
+		""",
+		{"names": list({r.transfer for r in rows})},
+		as_dict=True,
+	)
+	by_transfer = defaultdict(lambda: defaultdict(list))
+	for m in maps:
+		if m.to_route:
+			by_transfer[m.parent][m.waybill].append((m.from_route or "", m.to_route))
+
+	for r in rows:
+		wbs = [w.strip() for w in (r.waybills or "").split(",") if w.strip()]
+		pairs = []
+		for w in wbs:
+			for pair in by_transfer[r.transfer].get(w, []):
+				if pair not in pairs:
+					pairs.append(pair)
+		r.route_pairs = pairs
+		r.has_mapping = bool(by_transfer[r.transfer])
+		set_route_fields(r)
+	return rows
+
+
+def set_route_fields(r):
+	"""route_status / old_route / new_route from r.route_pairs."""
+	if r.route_pairs:
+		r.route_status = "Changed"
+	elif cint(r.route_changed) and not r.has_mapping:
+		r.route_status = "Not re-selected"  # route is not on the receiver booking, waybill kept its route
+	else:
+		r.route_status = ""
+	r.old_route = "; ".join(p[0] for p in r.route_pairs)
+	r.new_route = "; ".join(p[1] for p in r.route_pairs)
 
 
 def group_by_transfer(rows):
@@ -100,8 +146,9 @@ def group_by_transfer(rows):
 		t = out.get(r.transfer)
 		if not t:
 			t = out[r.transfer] = frappe._dict(
-				{k: v for k, v in r.items() if k not in ("direction", "container_number", "container_type", "full_empty", "last_activity", "activity_date", "waybills")},
+				{k: v for k, v in r.items() if k not in ("direction", "container_number", "container_type", "full_empty", "last_activity", "activity_date", "waybills", "route_pairs")},
 				containers=0, containers_s2r=0, containers_r2s=0, container_numbers=[], waybill_count=0,
+				route_pairs=[],
 			)
 		t.containers += 1
 		if r.direction == S2R:
@@ -110,8 +157,12 @@ def group_by_transfer(rows):
 			t.containers_r2s += 1
 		t.container_numbers.append(r.container_number or "")
 		t.waybill_count += cint(r.waybill_count)
+		for pair in r.route_pairs:
+			if pair not in t.route_pairs:
+				t.route_pairs.append(pair)
 	for t in out.values():
 		t.container_numbers = ", ".join(c for c in t.container_numbers if c)
+		set_route_fields(t)
 	return list(out.values())
 
 
@@ -162,7 +213,9 @@ def get_columns(by_transfer):
 		tail.append(col("Waybill Names", "waybills", "Small Text", 200))
 	tail += [
 		col("Route Changed", "route_changed", "Check", 90),
-		col("Routes Re-selected", "routes_reselected", "Int", 120),
+		col("Route Status", "route_status", "Data", 120),
+		col("Old Route", "old_route", "Small Text", 260),
+		col("New Route", "new_route", "Small Text", 260),
 		col("Reason", "reason", "Small Text", 220),
 		col("Created By", "created_by", "Link", 150, "User"),
 	]

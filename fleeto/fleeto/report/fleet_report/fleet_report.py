@@ -1,6 +1,3 @@
-# Copyright (c) 2026, 2030ERP and contributors
-# For license information, please see license.txt
-
 import io
 from copy import copy
 import json
@@ -20,14 +17,50 @@ from openpyxl.chart.series import DataPoint
 
 TRUCK_OWNER_ID_ON_ESTIMARA = "7011038994"
 
+# Name of this report (used by the Prepared Report toggle)
+REPORT_NAME = "Fleet Report"
+
 # Users counted in the dashboard "User Activity" section
 USER_MODULE_PROFILE = "FLEETO"
 
 # Colours of the trip pipeline stages (Create, Loading, Leave, Arrive, Delivered)
 PIPELINE_COLORS = ["#c7cbd1", "#2a78d6", "#e0a239", "#1f9d92", "#2fa84f"]
 
+# Must match DIESEL_EXPENSE_TYPE used in the Project Waybill controller
+DIESEL_EXPENSE_TYPE = "Diesel"
+
+# Optional columns hidden by default; passing this to get_columns() reveals all of them
+# (used by the Excel column picker so hidden columns can still be exported)
+ALL_OPTIONAL_COLUMNS = {"show_material_columns": 1, "show_revenue_lolo": 1}
+
+
+def can_view_dashboard():
+	"""Dashboard cards are hidden for everyone except the role set in
+	Fleeto Settings > Dashboard Cards Role. No role set = hidden for everyone."""
+	role = frappe.db.get_single_value("Fleeto Settings", "dashboard_cards_role")
+	return bool(role) and role in frappe.get_roles()
+
+
+def block_auto_prepared_report():
+	"""Frappe switches 'Prepared Report' on by itself when a report runs longer than its time
+	limit. The 'Disable Prepared Report' flag stops that. If the report is currently live
+	(prepared_report = 0) make sure that flag is set, so a slow run can not flip the report.
+	Turning Prepared Report ON on purpose (toggle button) clears the flag again."""
+	try:
+		if not frappe.get_meta("Report").has_field("disable_prepared_report"):
+			return
+		row = frappe.db.get_value(
+			"Report", REPORT_NAME, ["prepared_report", "disable_prepared_report"], as_dict=True
+		)
+		if row and not row.prepared_report and not row.disable_prepared_report:
+			frappe.db.set_value("Report", REPORT_NAME, "disable_prepared_report", 1)
+			frappe.db.commit()
+	except Exception:
+		frappe.log_error(frappe.get_traceback(), "Fleet Report: could not set disable_prepared_report")
+
 
 def execute(filters=None):
+	block_auto_prepared_report()
 	filters = filters or {}
 	if isinstance(filters, str):
 		try:
@@ -134,6 +167,9 @@ def get_columns(filters=None):
 	)
 	hide_material = 0 if show_material else 1
 
+	# Revenue and LOLO Charge are hidden by default; shown only with "Show Revenue & LOLO Charge"
+	hide_rev_lolo = 0 if cint(filters.get("show_revenue_lolo")) else 1
+
 	hide_to_type = cint(filters.get("hide_to_type"))
 	hide_shipping_line = cint(filters.get("hide_shipping_line"))
 	hide_vessel = cint(filters.get("hide_vessel"))
@@ -203,10 +239,122 @@ def get_columns(filters=None):
 		{"label": _("Billable Hours"), "fieldname": "total_billable_hours", "fieldtype": "Float", "width": 110, "precision": 2},
 		{"label": _("Trip KM"), "fieldname": "total_trip_km", "fieldtype": "Float", "width": 100, "precision": 2},
 		{"label": _("Trip Amount"), "fieldname": "total_trip_amount", "fieldtype": "Currency", "width": 110},
+		{"label": _("Trip Amount Status"), "fieldname": "trip_amount_status", "fieldtype": "Data", "width": 130},
 		{"label": _("Diesel Cost"), "fieldname": "total_diesel_cost", "fieldtype": "Currency", "width": 110},
-		{"label": _("Revenue"), "fieldname": "route_revenue", "fieldtype": "Currency", "width": 110},
-		{"label": _("LOLO Charge"), "fieldname": "route_lolo", "fieldtype": "Currency", "width": 110},
+		{"label": _("Diesel Money Status"), "fieldname": "diesel_money_status", "fieldtype": "Data", "width": 135},
+		{"label": _("Revenue"), "fieldname": "route_revenue", "fieldtype": "Currency", "width": 110, "hidden": hide_rev_lolo},
+		{"label": _("LOLO Charge"), "fieldname": "route_lolo", "fieldtype": "Currency", "width": 110, "hidden": hide_rev_lolo},
 	]
+
+
+# ---------------------------------------------------------------------------
+# Trip Amount / Diesel Money payment status
+# ---------------------------------------------------------------------------
+
+def get_expense_claim_waybill_field():
+	"""Link field on Expense Claim that points to Project Waybill.
+	(You can import `_expense_claim_waybill_field` from the waybill controller instead.)"""
+	if not frappe.db.exists("DocType", "Expense Claim"):
+		return None
+	for df in frappe.get_meta("Expense Claim").fields:
+		if df.fieldtype == "Link" and df.options == "Project Waybill":
+			return df.fieldname
+	return None
+
+
+def get_diesel_status_groups_sql(with_names=False):
+	"""ONE grouped query: Diesel Money status per waybill that HAS diesel expenses
+	(Fleet Trip Expense). Waybills missing from the result are 'Not Created'.
+
+	The old version was a correlated sub-select run once per report row (and the Fleet Trip
+	Expense table has no index on way_bill), so it scanned that table for every waybill.
+	"""
+	if not frappe.db.table_exists("Fleet Trip Expense"):
+		return None
+	names_cond = " AND fte.way_bill IN %(wb_names)s" if with_names else ""
+	return f"""SELECT fte.way_bill AS waybill,
+			CASE
+				WHEN SUM(CASE WHEN fte.payment_status = 'Paid'
+					OR (IFNULL(fte.amount, 0) > 0 AND IFNULL(fte.paid_amount, 0) >= fte.amount)
+					THEN 1 ELSE 0 END) = COUNT(fte.name) THEN 'Paid'
+				WHEN SUM(CASE WHEN IFNULL(fte.paid_amount, 0) > 0
+					OR IFNULL(fte.payment_entry, '') != ''
+					OR fte.payment_status IN ('Paid', 'Partially Paid')
+					THEN 1 ELSE 0 END) > 0 THEN 'Partly Paid'
+				ELSE 'Unpaid'
+			END AS status
+		FROM `tabFleet Trip Expense` fte
+		WHERE IFNULL(fte.way_bill, '') != ''
+			AND fte.docstatus < 2
+			AND fte.status != 'Cancelled'
+			AND fte.expense_type = {frappe.db.escape(DIESEL_EXPENSE_TYPE)}
+			{names_cond}
+		GROUP BY fte.way_bill"""
+
+
+def get_trip_status_groups_sql(with_names=False):
+	"""ONE grouped query: Trip Amount (Trip Money) status per waybill that HAS expense claims.
+	Waybills missing from the result are 'Not Created'."""
+	field = get_expense_claim_waybill_field()
+	if not field:
+		return None
+	names_cond = f" AND ec.`{field}` IN %(wb_names)s" if with_names else ""
+	return f"""SELECT ec.`{field}` AS waybill,
+			CASE
+				WHEN SUM(CASE WHEN ec.status = 'Paid'
+					OR (IFNULL(ec.grand_total, 0) > 0 AND IFNULL(ec.total_amount_reimbursed, 0) >= ec.grand_total)
+					THEN 1 ELSE 0 END) = COUNT(ec.name) THEN 'Paid'
+				WHEN SUM(CASE WHEN IFNULL(ec.total_amount_reimbursed, 0) > 0 THEN 1 ELSE 0 END) > 0 THEN 'Partly Paid'
+				ELSE 'Unpaid'
+			END AS status
+		FROM `tabExpense Claim` ec
+		WHERE IFNULL(ec.`{field}`, '') != ''
+			AND ec.docstatus < 2
+			{names_cond}
+		GROUP BY ec.`{field}`"""
+
+
+def get_payment_status_map(group_sql, waybills):
+	"""{waybill: status} for the given waybills, in a few grouped queries (5000 names each)."""
+	result = {}
+	if not group_sql or not waybills:
+		return result
+	for i in range(0, len(waybills), 5000):
+		chunk = waybills[i : i + 5000]
+		for r in frappe.db.sql(group_sql, {"wb_names": tuple(chunk)}, as_dict=True):
+			result[r.waybill] = r.status
+	return result
+
+
+def build_payment_status_condition(group_sql, statuses, key):
+	"""WHERE part for the Trip Amount / Diesel Money status filter. The grouped query is not
+	correlated, so MySQL runs it once instead of once per waybill."""
+	if not group_sql or not statuses:
+		return "", {}
+	wanted = [x for x in statuses if x != "Not Created"]
+	parts = []
+	values = {}
+	if wanted:
+		parts.append(f"pw.name IN (SELECT t.waybill FROM ({group_sql}) t WHERE t.status IN %({key})s)")
+		values[key] = tuple(wanted)
+	if "Not Created" in statuses:
+		parts.append(f"pw.name NOT IN (SELECT t2.waybill FROM ({group_sql}) t2)")
+	if not parts:
+		return "", {}
+	return " AND (" + " OR ".join(parts) + ")", values
+
+
+def add_report_indexes():
+	"""Run once (bench console or a patch): indexes the columns the status lookups filter on.
+	  bench --site <site> execute fleeto.fleeto.report.fleet_report.fleet_report.add_report_indexes
+	"""
+	if frappe.db.table_exists("Fleet Trip Expense"):
+		frappe.db.add_index("Fleet Trip Expense", ["way_bill"])
+	field = get_expense_claim_waybill_field()
+	if field:
+		frappe.db.add_index("Expense Claim", [field])
+	frappe.db.add_index("Project Waybill", ["posting_date"])
+	frappe.db.commit()
 
 
 def get_material_breakdown_expr():
@@ -303,6 +451,12 @@ def get_data(filters, needed_fields=None):
 	vehicle_group_expr = "veh.custom_vehicle_group" if has_vehicle_group else "NULL"
 
 	material_breakdown_expr = get_material_breakdown_expr()
+
+	# Trip Amount (Expense Claim) and Diesel Money (Fleet Trip Expense) payment status are
+	# NOT computed per row in the main query (that was the slow part). They are looked up
+	# afterwards with one grouped query each, for the waybills on screen.
+	trip_status_sql = get_trip_status_groups_sql(with_names=True)
+	diesel_status_sql = get_diesel_status_groups_sql(with_names=True)
 
 	# GROUP_CONCAT is cut at 1024 characters by default, which silently truncates long breakdowns
 	try:
@@ -417,6 +571,10 @@ def get_data(filters, needed_fields=None):
 			total_lolo_expr = "0"
 		if "activity" not in needed_fields:
 			activity_expr = "NULL"
+		if "trip_amount_status" not in needed_fields:
+			trip_status_sql = None
+		if "diesel_money_status" not in needed_fields:
+			diesel_status_sql = None
 
 	has_tda = frappe.db.table_exists("Fleet Truck Driver Assign")
 	tda_meta = frappe.get_meta("Fleet Truck Driver Assign") if has_tda else None
@@ -505,7 +663,9 @@ def get_data(filters, needed_fields=None):
 			pw.total_billable_hours AS total_billable_hours,
 			pw.total_trip_km AS total_trip_km,
 			pw.total_trip_amount AS total_trip_amount,
-			pw.total_diesel_cost AS total_diesel_cost
+			pw.total_diesel_cost AS total_diesel_cost,
+			NULL AS trip_amount_status,
+			NULL AS diesel_money_status
 		FROM `tabProject Waybill` pw
 		LEFT JOIN `tabDriver` drv ON drv.name = pw.driver
 		LEFT JOIN `tabVehicle` veh ON veh.name = pw.vehicle
@@ -526,6 +686,13 @@ def get_data(filters, needed_fields=None):
 		return []
 
 	wb_names = [r.waybill_number for r in rows if r.get("waybill_number")]
+
+	trip_map = get_payment_status_map(trip_status_sql, wb_names)
+	diesel_map = get_payment_status_map(diesel_status_sql, wb_names)
+	for r in rows:
+		r["trip_amount_status"] = trip_map.get(r.waybill_number, "Not Created") if trip_status_sql else None
+		r["diesel_money_status"] = diesel_map.get(r.waybill_number, "Not Created") if diesel_status_sql else None
+
 	route_details = frappe.get_all(
 		"Route Details",
 		filters={"parent": ["in", wb_names]},
@@ -743,6 +910,20 @@ def get_conditions(filters):
 		conditions += " AND pw.invoicing_status IN %(filter_invoicing_statuses)s"
 		values["filter_invoicing_statuses"] = tuple(invoicing_statuses)
 
+	# Trip Amount status (Expense Claim) / Diesel Money status (Fleet Trip Expense).
+	# Uncorrelated grouped sub-selects, so they also work for the dashboard queries.
+	trip_statuses = parse_multiselect_values(filters.get("trip_amount_status"))
+	if trip_statuses:
+		cond, vals = build_payment_status_condition(get_trip_status_groups_sql(), trip_statuses, "filter_trip_status")
+		conditions += cond
+		values.update(vals)
+
+	diesel_statuses = parse_multiselect_values(filters.get("diesel_money_status"))
+	if diesel_statuses:
+		cond, vals = build_payment_status_condition(get_diesel_status_groups_sql(), diesel_statuses, "filter_diesel_status")
+		conditions += cond
+		values.update(vals)
+
 	status_list = parse_multiselect_values(filters.get("status"))
 	if status_list:
 		conditions += " AND pw.status IN %(filter_statuses)s"
@@ -756,6 +937,14 @@ def get_conditions(filters):
 			OR proj_by_name.project_type = %(project_type)s
 		)"""
 		values["project_type"] = filters["project_type"]
+
+	transport_systems = parse_multiselect_values(filters.get("transportation_system"))
+	if transport_systems and frappe.get_meta("Project").has_field("custom_transportation_system"):
+		conditions += """ AND (
+			proj.custom_transportation_system IN %(filter_transport_systems)s
+			OR proj_by_name.custom_transportation_system IN %(filter_transport_systems)s
+		)"""
+		values["filter_transport_systems"] = tuple(transport_systems)
 
 	return conditions, values
 
@@ -774,8 +963,8 @@ def get_export_column_options(filters=None):
 		if c.get("fieldname") != "_select" and not c.get("hidden")
 	}
 
-	# material columns are hidden unless asked for; ask for them so they can be picked too
-	all_columns = get_columns({"show_material_columns": 1})
+	# optional columns (material, revenue / LOLO) are hidden unless asked for; ask for them so they can be picked too
+	all_columns = get_columns(ALL_OPTIONAL_COLUMNS)
 
 	return [
 		{
@@ -788,6 +977,41 @@ def get_export_column_options(filters=None):
 	]
 
 
+# ---------------------------------------------------------------------------
+# Prepared Report toggle (can be switched from the report itself)
+# ---------------------------------------------------------------------------
+
+@frappe.whitelist()
+def get_prepared_report_state():
+	"""Current 'Prepared Report' flag of this report + whether the user may change it."""
+	return {
+		"enabled": frappe.utils.cint(frappe.db.get_value("Report", REPORT_NAME, "prepared_report")),
+		"can_toggle": 1 if "System Manager" in frappe.get_roles() else 0,
+	}
+
+
+@frappe.whitelist()
+def set_prepared_report(enable=1):
+	"""Turn 'Prepared Report' on/off for this report. Global setting: System Manager only.
+
+	Turning it OFF also sets 'Disable Prepared Report', so Frappe does not switch it on again
+	by itself when the report is slow. Turning it ON clears that flag.
+	"""
+	if "System Manager" not in frappe.get_roles():
+		frappe.throw(_("Only a System Manager can change this setting."), frappe.PermissionError)
+
+	enable = 1 if frappe.utils.cint(enable) else 0
+	values = {"prepared_report": enable}
+
+	if frappe.get_meta("Report").has_field("disable_prepared_report"):
+		values["disable_prepared_report"] = 0 if enable else 1
+
+	frappe.db.set_value("Report", REPORT_NAME, values)
+	frappe.db.commit()
+	frappe.clear_cache()
+	return get_prepared_report_state()
+
+
 @frappe.whitelist()
 def export_styled_excel(filters=None, columns=None):
 	filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
@@ -797,7 +1021,7 @@ def export_styled_excel(filters=None, columns=None):
 		# user-picked columns: keep the report's column order, ignore unknown names
 		picked = set(selected_fieldnames)
 		columns = [
-			c for c in get_columns({"show_material_columns": 1})
+			c for c in get_columns(ALL_OPTIONAL_COLUMNS)
 			if c.get("fieldname") in picked and c.get("fieldname") != "_select"
 		]
 		if not columns:
@@ -934,9 +1158,11 @@ def export_styled_excel(filters=None, columns=None):
 	ws.freeze_panes = ws.cell(row=header_row + 1, column=1)
 	ws.auto_filter.ref = f"A{header_row}:{get_column_letter(len(export_cols))}{max(ws.max_row, header_row)}"
 
-	# ---- second sheet: the dashboard cards (same numbers as the dashboard on screen) ----
+	# ---- second sheet: the dashboard cards (only for the role set in Fleeto Settings) ----
 	try:
-		add_dashboard_sheet(wb, filters, get_dashboard_summary(filters))
+		summary = get_dashboard_summary(filters)
+		if summary.get("dashboard_enabled"):
+			add_dashboard_sheet(wb, filters, summary)
 	except Exception:
 		# the main report must still download if the dashboard sheet fails
 		frappe.log_error(frappe.get_traceback(), "Fleet Report: dashboard sheet export failed")
@@ -1039,6 +1265,11 @@ def get_user_activity_summary(created_by_rows, project_rows=None):
 @frappe.whitelist()
 def get_dashboard_summary(filters=None):
 	filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
+
+	# Dashboard cards are only for the role set in Fleeto Settings > Dashboard Cards Role
+	if not can_view_dashboard():
+		return {"dashboard_enabled": 0}
+
 	conditions, values = get_conditions(filters)
 
 	summary_rows = frappe.db.sql(
@@ -1235,6 +1466,7 @@ def get_dashboard_summary(filters=None):
 		user_activity = None
 
 	return {
+		"dashboard_enabled": 1,
 		"total_trips": total_trips,
 		"ready_to_dispatch": ready_to_dispatch,
 		"in_transit": in_transit,
@@ -1718,16 +1950,7 @@ def build_dashboard_pdf_html(filters, d):
 		+ "</div>"
 	)
 
-	# # creators (chips)
-	# creators = d.get("created_by_breakdown") or []
-	# chips = "".join(
-	# 	f'<span style="display:inline-block; background:#f4f5f7; border-radius:6px; padding:4px 10px; margin:2px 4px 2px 0; font-size:11px;">'
-	# 	f'{esc(c.get("label") or "")} <b>{c.get("value")}</b></span>'
-	# 	for c in creators
-	# )
-	# parts.append(f'<h2 {h2}>Waybills by Creator ({len(creators)})</h2><div>{chips or "None"}</div>')
-
-		# creators (list: name + count)
+	# creators (list: name + count)
 	creators = d.get("created_by_breakdown") or []
 	parts.append(
 		f'<h2 {h2}>Waybills by Creator ({len(creators)})</h2>'
@@ -1794,6 +2017,10 @@ def build_dashboard_pdf_html(filters, d):
 def export_dashboard_pdf(filters=None):
 	filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
 	d = get_dashboard_summary(filters)
+
+	if not d.get("dashboard_enabled"):
+		frappe.throw(_("You are not allowed to export the dashboard."), frappe.PermissionError)
+
 	html = build_dashboard_pdf_html(filters, d)
 
 	frappe.local.response.filename = f"Fleet_Report_Dashboard_{frappe.utils.today()}.pdf"
@@ -1852,6 +2079,13 @@ def get_truck_conditions(filters):
 			SELECT name FROM `tabProject` WHERE project_type = %(truck_project_type)s
 		)"""
 		values["truck_project_type"] = filters["project_type"]
+
+	transport_systems = parse_multiselect_values(filters.get("transportation_system"))
+	if transport_systems and frappe.get_meta("Project").has_field("custom_transportation_system"):
+		conditions += """ AND tda.project IN (
+			SELECT name FROM `tabProject` WHERE custom_transportation_system IN %(truck_transport_systems)s
+		)"""
+		values["truck_transport_systems"] = tuple(transport_systems)
 
 	return conditions, values
 

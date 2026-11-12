@@ -56,6 +56,10 @@ frappe.query_reports["Container Transfer Report"] = {
 			const color = { Submitted: "green", Draft: "orange", Cancelled: "red" }[data.status];
 			if (color) value = `<span class="indicator-pill ${color}">${data.status}</span>`;
 		}
+		if (column.fieldname === "route_status" && data && data.route_status) {
+			const color = data.route_status === "Changed" ? "blue" : "orange";
+			value = `<span class="indicator-pill ${color}">${data.route_status}</span>`;
+		}
 		return value;
 	},
 };
