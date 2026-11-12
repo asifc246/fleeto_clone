@@ -1,6 +1,3 @@
-// Copyright (c) 2026, 2030ERP and contributors
-// For license information, please see license.txt
-
 const MATERIAL_COLUMNS = [
 	"material_movement",
 	"material",
@@ -22,7 +19,7 @@ const HIDE_COLUMN_FILTERS = [
 ];
 
 // Always visible: from_date, to_date, projects, vehicle, driver, transporter, operation_type,
-// route, activity, order_cr_number, status, vehicle_bulk.
+// route, activity, order_cr_number, status, transportation_system, vehicle_bulk.
 // Everything listed here goes under the "More Filters" toggle.
 const SECONDARY_FILTERS = [
 	"waybill_number",
@@ -41,10 +38,33 @@ const SECONDARY_FILTERS = [
 	"material",
 	"material_movement",
 	"invoicing_status",
+	"trip_amount_status",
+	"diesel_money_status",
 	"show_legs",
 	"show_material_columns",
+	"show_revenue_lolo",
 	...HIDE_COLUMN_FILTERS.map((f) => f[0]),
 ];
+
+// Filters shown with a highlight (tinted box + accent bar + bold label)
+const HIGHLIGHT_FILTERS = [
+	"projects",
+	"vehicle",
+	"transporter",
+	"operation_type",
+	"route",
+	"activity",
+	"order_cr_number",
+	"status",
+	"transportation_system",
+	"loading",
+	"off_loading",
+	"diesel_money_status",
+	"trip_amount_status",
+];
+
+// Payment status options for Trip Amount (Expense Claim) and Diesel Money (Fleet Trip Expense)
+const PAYMENT_STATUS_OPTIONS = ["Not Created", "Unpaid", "Partly Paid", "Paid"];
 
 // ---------------------------------------------------------------------------
 // Hard reload once each time the report is opened (closest JS equivalent of Ctrl+Shift+R)
@@ -81,8 +101,14 @@ function hard_reload_once() {
 	return true;
 }
 
+function payment_status_options(txt) {
+	return PAYMENT_STATUS_OPTIONS
+		.filter((o) => o.toLowerCase().includes((txt || "").toLowerCase()))
+		.map((o) => ({ value: o, description: "" }));
+}
+
 frappe.query_reports["Fleet Report"] = {
-	// Order matters for the layout: the 11 primary filters come first (4 columns x 3 rows),
+	// Order matters for the layout: the 12 primary filters come first (4 columns x 3 rows),
 	// "Paste Vehicles / Plates" sits on the right, then the collapsible filters follow.
 	filters: [
 		{
@@ -181,6 +207,14 @@ frappe.query_reports["Fleet Report"] = {
 				return options
 					.filter((o) => o.toLowerCase().includes((txt || "").toLowerCase()))
 					.map((o) => ({ value: o, description: "" }));
+			},
+		},
+		{
+			fieldname: "transportation_system",
+			label: __("Transportation System"),
+			fieldtype: "MultiSelectList",
+			get_data: function (txt) {
+				return frappe.db.get_link_options("Transportation system", txt);
 			},
 		},
 		{
@@ -299,6 +333,22 @@ frappe.query_reports["Fleet Report"] = {
 			},
 		},
 		{
+			fieldname: "trip_amount_status",
+			label: __("Trip Amount Status"),
+			fieldtype: "MultiSelectList",
+			get_data: function (txt) {
+				return payment_status_options(txt);
+			},
+		},
+		{
+			fieldname: "diesel_money_status",
+			label: __("Diesel Money Status"),
+			fieldtype: "MultiSelectList",
+			get_data: function (txt) {
+				return payment_status_options(txt);
+			},
+		},
+		{
 			fieldname: "show_legs",
 			label: __("Show Multiple Legs"),
 			fieldtype: "Check",
@@ -313,6 +363,16 @@ frappe.query_reports["Fleet Report"] = {
 			// switched off, which is why the material columns were not showing before.)
 			fieldname: "show_material_columns",
 			label: __("Show Material Columns"),
+			fieldtype: "Check",
+			default: 0,
+			on_change: function () {
+				frappe.query_report.refresh();
+			},
+		},
+		{
+			// Revenue and LOLO Charge are hidden by default (same "Show" pattern as above)
+			fieldname: "show_revenue_lolo",
+			label: __("Show Revenue & LOLO Charge"),
 			fieldtype: "Check",
 			default: 0,
 			on_change: function () {
@@ -349,6 +409,18 @@ frappe.query_reports["Fleet Report"] = {
 				return `<span style="font-weight:600; color:#0f766e;">${value}</span>`;
 			}
 			return "";
+		}
+
+		if (["trip_amount_status", "diesel_money_status"].includes(column.fieldname) && data) {
+			const st = data[column.fieldname] || "";
+			if (!st) return "";
+			const payStyle = {
+				"Not Created": "background:#f1f5f9; color:#475569; border:1px solid #cbd5e1;",
+				Unpaid: "background:#fffbeb; color:#b45309; border:1px solid #fde68a;",
+				"Partly Paid": "background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe;",
+				Paid: "background:#f0fdf4; color:#15803d; border:1px solid #bbf7d0;",
+			};
+			return `<span style="display:inline-block; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600; ${payStyle[st] || "background:#f8fafc; color:#64748b;"}">${frappe.utils.escape_html(st)}</span>`;
 		}
 
 		if (column.fieldname === "_select" && data) {
@@ -451,11 +523,13 @@ frappe.query_reports["Fleet Report"] = {
 
 		report._selected_waybills = new Set();
 		report._staged_invoice_batches = [];
+		report._dashboard_enabled = false;
 
 		build_pfd_dashboard(report);
 		setup_selection_buttons(report);
 		setup_staging_and_invoice_buttons(report);
 		setup_excel_export_button(report);
+		setup_prepared_report_toggle(report);
 		setup_filter_layout(report);
 		setup_more_filters_toggle(report);
 
@@ -588,6 +662,25 @@ function setup_filter_layout(report) {
 			.fleet-filter-grid > [data-fieldtype="Check"] {
 				align-self: end;
 			}
+			.fleet-filter-grid > .fleet-filter-highlight {
+				background: rgba(37, 99, 235, 0.40);
+				border-left: 3px solid #2563eb;
+				border-radius: 6px;
+				padding: 4px 8px 2px 8px !important;
+			}
+			.fleet-filter-grid > .fleet-filter-highlight .control-label,
+			.fleet-filter-grid > .fleet-filter-highlight label {
+				font-weight: 600;
+				color: #1d4ed8;
+			}
+			.fleet-filter-grid > .fleet-filter-highlight .form-control,
+			.fleet-filter-grid > .fleet-filter-highlight .input-with-feedback {
+				border-color: #93c5fd;
+			}
+			[data-theme="dark"] .fleet-filter-grid > .fleet-filter-highlight .control-label,
+			[data-theme="dark"] .fleet-filter-grid > .fleet-filter-highlight label {
+				color: #93c5fd;
+			}
 			@media (max-width: 991px) {
 				.fleet-filter-grid:not(.hide) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 				.fleet-filter-grid > .fleet-filter-bulk { grid-column: 1 / -1; grid-row: auto; }
@@ -606,6 +699,13 @@ function setup_filter_layout(report) {
 	if (bulk && bulk.$wrapper) {
 		get_filter_item(report, bulk).addClass("fleet-filter-bulk");
 	}
+
+	HIGHLIGHT_FILTERS.forEach((fn) => {
+		const f = report.page.fields_dict[fn];
+		if (f && f.$wrapper) {
+			get_filter_item(report, f).addClass("fleet-filter-highlight");
+		}
+	});
 }
 
 // The element that is a direct child of the filter container (what the grid lays out)
@@ -709,7 +809,7 @@ function render_truck_groups_html(groups) {
 }
 
 // ---------------------------------------------------------------------------
-// Dashboard
+// Dashboard (hidden by default; shown only to the role set in Fleeto Settings > Dashboard Cards Role)
 // ---------------------------------------------------------------------------
 
 function build_pfd_dashboard(report) {
@@ -719,7 +819,7 @@ function build_pfd_dashboard(report) {
 	}
 
 	const $dash = $(`
-		<div class="pfd-dashboard" style="padding: 6px 0 16px;">
+		<div class="pfd-dashboard" style="padding: 6px 0 16px; display:none;">
 			<p class="text-muted small">${__("Trip status — click a card to filter this report")}</p>
 			<div class="pfd-trip-cards" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:12px; margin-bottom:18px;"></div>
 
@@ -764,6 +864,7 @@ function build_pfd_dashboard(report) {
 	}
 
 	report._pfd = {
+		$wrapper: $dash,
 		$trip: $dash.find(".pfd-trip-cards"),
 		$fleet: $dash.find(".pfd-fleet-cards"),
 		$fleetOverview: $dash.find(".pfd-fleet-overview-cards"),
@@ -797,6 +898,15 @@ function refresh_pfd_dashboard(report) {
 			if (seq !== pfd_request_seq) return; // stale response, ignore
 			if (!r.message) return;
 			const d = r.message;
+
+			// The server only returns the cards for the role set in Fleeto Settings
+			report._dashboard_enabled = !!d.dashboard_enabled;
+			if (!d.dashboard_enabled) {
+				report._pfd.$wrapper.hide();
+				return;
+			}
+			report._pfd.$wrapper.show();
+
 			[
 				render_pfd_trip_cards,
 				render_pfd_fleet_cards,
@@ -1425,9 +1535,14 @@ function setup_excel_export_button(report) {
 	);
 
 	// PDF of every dashboard card, headed "<from date> - <to date> Fleet Report"
+	// (only for the role that can see the dashboard cards)
 	report.page.add_inner_button(
 		__("Export Dashboard PDF"),
 		function () {
+			if (!report._dashboard_enabled) {
+				frappe.msgprint(__("You are not allowed to export the dashboard."));
+				return;
+			}
 			const filters = get_current_filters(report);
 			const url = frappe.urllib.get_full_url(
 				"/api/method/fleeto.fleeto.report.fleet_report.fleet_report.export_dashboard_pdf?" +
@@ -1437,6 +1552,53 @@ function setup_excel_export_button(report) {
 		},
 		__("Actions")
 	);
+}
+
+// ---------------------------------------------------------------------------
+// Prepared Report toggle (System Manager only; global setting for this report)
+// ---------------------------------------------------------------------------
+
+const PREPARED_STATE_METHOD = "fleeto.fleeto.report.fleet_report.fleet_report.get_prepared_report_state";
+const PREPARED_SET_METHOD = "fleeto.fleeto.report.fleet_report.fleet_report.set_prepared_report";
+
+function setup_prepared_report_toggle(report) {
+	frappe.call({
+		method: PREPARED_STATE_METHOD,
+		callback: (r) => {
+			const st = r.message || {};
+			// only users who may change it get the button
+			if (!st.can_toggle) return;
+
+			const enabled = !!st.enabled;
+			const label = enabled
+				? __("Prepared Report: ON (click to turn off)")
+				: __("Prepared Report: OFF (click to turn on)");
+
+			report.page.add_inner_button(
+				label,
+				function () {
+					frappe.confirm(
+						enabled
+							? __("Turn OFF Prepared Report? The report will run live again for all users.")
+							: __("Turn ON Prepared Report? The report will run in the background for all users."),
+						() => {
+							frappe.call({
+								method: PREPARED_SET_METHOD,
+								args: { enable: enabled ? 0 : 1 },
+								freeze: true,
+								freeze_message: __("Updating report setting..."),
+								callback: () => {
+									// reload so Frappe picks up the new report setting
+									window.location.reload();
+								},
+							});
+						}
+					);
+				},
+				__("Actions")
+			);
+		},
+	});
 }
 
 function load_saved_export_columns() {
