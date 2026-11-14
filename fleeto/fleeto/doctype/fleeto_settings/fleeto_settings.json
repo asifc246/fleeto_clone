@@ -26,7 +26,9 @@
   "enable_container_move",
   "enable_container_swap",
   "column_break_ctrf",
-  "allow_transfer_different_routes"
+  "allow_transfer_different_routes",
+  "transport_route_section",
+  "transport_route_name_validation"
  ],
  "fields": [
   {
@@ -161,12 +163,24 @@
    "fieldtype": "Link",
    "label": "Dashboard Cards Role",
    "options": "Role"
+  },
+  {
+   "fieldname": "transport_route_section",
+   "fieldtype": "Section Break",
+   "label": "Transport Route"
+  },
+  {
+   "default": "1",
+   "description": "This checkbox for enabling and disabling the transport route validation",
+   "fieldname": "transport_route_name_validation",
+   "fieldtype": "Check",
+   "label": "Transport Route Name Validation"
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-11 13:31:24.217145",
+ "modified": "2026-11-14 10:20:17.029122",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleeto Settings",
