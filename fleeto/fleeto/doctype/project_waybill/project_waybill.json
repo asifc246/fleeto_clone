@@ -36,6 +36,7 @@
   "company",
   "operation_template",
   "shipment_number",
+  "operation_activity",
   "section_break_fleet",
   "driver",
   "driver_name",
@@ -897,6 +898,14 @@
    "fieldtype": "Select",
    "label": "Waybill Type",
    "options": "\nNon-chargeable\nChargeable"
+  },
+  {
+   "fetch_from": "booking_number.custom_operation_activity",
+   "fetch_if_empty": 1,
+   "fieldname": "operation_activity",
+   "fieldtype": "Link",
+   "label": "Operation Activity",
+   "options": "Operation Activity"
   },
   {
    "collapsible": 1,

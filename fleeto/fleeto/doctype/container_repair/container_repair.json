@@ -18,16 +18,21 @@
   "held_from",
   "repair_date",
   "days_held",
-  "section_break_shop",
+  "column_break_context",
   "shop_code",
   "shop_location",
   "damage_cause_type",
-  "column_break_shop",
   "currency",
   "ordinary_hours_rate",
   "repaired_by",
   "section_break_items",
   "items",
+  "section_break_parts",
+  "parts_warehouse",
+  "column_break_parts",
+  "stock_entry_ref",
+  "section_break_parts_table",
+  "parts",
   "section_break_costs",
   "ordinary_hours",
   "labour_cost",
@@ -133,9 +138,8 @@
    "read_only": 1
   },
   {
-   "fieldname": "section_break_shop",
-   "fieldtype": "Section Break",
-   "label": "Shop"
+   "fieldname": "column_break_context",
+   "fieldtype": "Column Break"
   },
   {
    "fieldname": "shop_code",
@@ -153,10 +157,6 @@
    "fieldtype": "Select",
    "label": "Damage Cause Type",
    "options": "WearAndTear\nCustomerDamage\nThirdParty\nOther"
-  },
-  {
-   "fieldname": "column_break_shop",
-   "fieldtype": "Column Break"
   },
   {
    "default": "SAR",
@@ -190,6 +190,41 @@
    "label": "Items",
    "options": "Container Repair Item",
    "reqd": 1
+  },
+  {
+   "fieldname": "section_break_parts",
+   "fieldtype": "Section Break",
+   "label": "Parts"
+  },
+  {
+   "description": "Defaults to a warehouse named like WORKSHOP, otherwise Yard",
+   "fieldname": "parts_warehouse",
+   "fieldtype": "Link",
+   "label": "Parts Warehouse",
+   "options": "Warehouse"
+  },
+  {
+   "fieldname": "column_break_parts",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "stock_entry_ref",
+   "fieldtype": "Link",
+   "label": "Stock Entry",
+   "options": "Stock Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_parts_table",
+   "fieldtype": "Section Break",
+   "hide_border": 1
+  },
+  {
+   "description": "Stock items used against a damage line (Damage No. = Repair Items row number)",
+   "fieldname": "parts",
+   "fieldtype": "Table",
+   "label": "Parts",
+   "options": "Container Repair Part"
   },
   {
    "fieldname": "section_break_costs",
@@ -228,11 +263,13 @@
   },
   {
    "default": "0",
+   "description": "Sum of Parts table amounts (stock items issued)",
    "fieldname": "part_cost",
    "fieldtype": "Currency",
    "label": "Part Cost",
    "non_negative": 1,
-   "options": "currency"
+   "options": "currency",
+   "read_only": 1
   },
   {
    "default": "0",
@@ -268,7 +305,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-10-14 11:20:00.000000",
+ "modified": "2026-11-02 11:05:00.000000",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Container Repair",

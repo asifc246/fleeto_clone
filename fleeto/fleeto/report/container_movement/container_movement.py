@@ -32,15 +32,44 @@ STATUS_CHART_COLORS = {
 
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
-	columns = get_columns()
+	columns = get_columns(filters)
 	data = get_data(filters)
 	chart = get_chart_data(data)
 	summary = get_report_summary(data)
-	return columns, data, None, chart, summary
+	data, message = _paginate_data(data, filters)
+	return columns, data, message, chart, summary
 
 
-def get_columns():
-	return [
+def _row_limit_value(filters):
+	if filters.get("row_limit") in (None, ""):
+		return 100
+	return max(cint(filters.get("row_limit")), 0)
+
+
+def _paginate_data(data, filters):
+	total = len(data)
+	limit = _row_limit_value(filters)
+	if limit <= 0 or limit >= total:
+		shown = total
+		has_more = 0
+		page_data = data
+		label = _("Showing all {0} rows").format(total)
+	else:
+		shown = limit
+		has_more = 1
+		page_data = data[:limit]
+		label = _("Showing {0} of {1}").format(shown, total)
+
+	message = (
+		f'<span class="cm-page-meta" data-shown="{shown}" data-total="{total}" '
+		f'data-has-more="{has_more}">{frappe.utils.escape_html(label)}</span>'
+	)
+	return page_data, message
+
+
+def get_columns(filters=None):
+	filters = filters or {}
+	columns = [
 		{
 			"label": _("Container No"),
 			"fieldname": "container_number",
@@ -239,23 +268,69 @@ def get_columns():
 			"width": 120,
 		},
 	]
+	if cint(filters.get("show_canceled")):
+		columns.append(
+			{
+				"label": _("Cancel Reason"),
+				"fieldname": "cancel_reason",
+				"fieldtype": "Data",
+				"width": 200,
+			}
+		)
+	return columns
+
+
+def _format_cancel_reason(reason, detail):
+	reason = cstr(reason).strip()
+	detail = cstr(detail).strip()
+	if reason and detail:
+		return f"{reason} - {detail}"
+	return reason or detail or None
 
 
 def get_data(filters):
-	conditions = ["e.docstatus = 1"]
+	show_canceled = cint(filters.get("show_canceled"))
+	has_cancel_reason = frappe.db.has_column("EIR", "cancel_reason")
+	has_cancel_detail = frappe.db.has_column("EIR", "cancel_reason_detail")
+
+	if show_canceled:
+		conditions = ["e.docstatus in (1, 2)"]
+	else:
+		conditions = ["e.docstatus = 1"]
 	values = {}
 
+	leg_match = []
 	if filters.get("from_date"):
-		conditions.append("IFNULL(e.gate_in_time, e.gate_out_time) >= %(from_date)s")
+		leg_match.append("IFNULL({alias}.gate_in_time, {alias}.gate_out_time) >= %(from_date)s")
 		values["from_date"] = get_datetime(filters.from_date)
-
 	if filters.get("to_date"):
-		conditions.append("IFNULL(e.gate_in_time, e.gate_out_time) < DATE_ADD(%(to_date)s, INTERVAL 1 DAY)")
+		leg_match.append(
+			"IFNULL({alias}.gate_in_time, {alias}.gate_out_time) < DATE_ADD(%(to_date)s, INTERVAL 1 DAY)"
+		)
 		values["to_date"] = getdate(filters.to_date)
-
 	if filters.get("yard"):
-		conditions.append("e.yard = %(yard)s")
+		leg_match.append("{alias}.yard = %(yard)s")
 		values["yard"] = filters.yard
+	if leg_match:
+		on_e = " AND ".join(part.format(alias="e") for part in leg_match)
+		on_sib = " AND ".join(part.format(alias="sib") for part in leg_match)
+		conditions.append(
+			f"""(
+				({on_e})
+				OR (
+					e.docstatus = 1
+					AND ifnull(e.project_waybill, '') != ''
+					AND exists (
+						select 1
+						from `tabEIR` sib
+						where sib.docstatus = 1
+							and sib.container_number = e.container_number
+							and sib.project_waybill = e.project_waybill
+							and {on_sib}
+					)
+				)
+			)"""
+		)
 
 	if filters.get("terminal"):
 		conditions.append("ifnull(w.yard, '') = %(terminal)s")
@@ -360,11 +435,14 @@ def get_data(filters):
 		values["transporter"] = filters.transporter
 
 	where_sql = " AND ".join(conditions)
+	cancel_reason_sql = "e.cancel_reason" if has_cancel_reason else "null as cancel_reason"
+	cancel_detail_sql = "e.cancel_reason_detail" if has_cancel_detail else "null as cancel_reason_detail"
 
 	eirs = frappe.db.sql(
 		f"""
 		select
 			e.name,
+			e.docstatus,
 			e.gate_pass_type,
 			e.container_number,
 			e.container_type,
@@ -388,7 +466,9 @@ def get_data(filters):
 			w.movement_remarks,
 			w.remarks as waybill_remarks,
 			e.remarks as eir_remarks,
-			w.status as waybill_status
+			w.status as waybill_status,
+			{cancel_reason_sql},
+			{cancel_detail_sql}
 		from `tabEIR` e
 		left join `tabProject Waybill` w on w.name = e.project_waybill
 		where {where_sql}
@@ -403,7 +483,11 @@ def get_data(filters):
 		container = cstr(eir.container_number).strip()
 		waybill = cstr(eir.project_waybill).strip()
 		yard = cstr(eir.yard).strip()
-		key = (container.upper(), waybill.upper() or yard.upper())
+		is_canceled = cint(eir.docstatus) == 2
+		if is_canceled:
+			key = ("eir", eir.name)
+		else:
+			key = (container.upper(), waybill.upper() or yard.upper())
 		row = pairs.setdefault(
 			key,
 			{
@@ -434,6 +518,8 @@ def get_data(filters):
 				"in_yard": None,
 				"in_time": None,
 				"days_in_yard": 0,
+				"is_canceled": 1 if is_canceled else 0,
+				"cancel_reason": None,
 			},
 		)
 		if eir.operation_type and not row.get("operation_type"):
@@ -459,6 +545,10 @@ def get_data(filters):
 		if eir.waybill_remarks and not row.get("waybill_remarks"):
 			row["waybill_remarks"] = eir.waybill_remarks
 
+		cancel_display = _format_cancel_reason(eir.get("cancel_reason"), eir.get("cancel_reason_detail"))
+		if cancel_display and not row.get("cancel_reason"):
+			row["cancel_reason"] = cancel_display
+
 		if eir.gate_pass_type == "OUT":
 			out_ts = eir.gate_out_time or eir.gate_in_time
 			if not row["out_time"] or (out_ts and out_ts >= row["out_time"]):
@@ -478,6 +568,8 @@ def get_data(filters):
 				if eir.transporter:
 					row["transporter"] = eir.transporter
 				row["out_remarks"] = cstr(eir.eir_remarks).strip() or None
+				if cancel_display:
+					row["cancel_reason"] = cancel_display
 		elif eir.gate_pass_type == "IN":
 			in_ts = eir.gate_in_time
 			if in_ts and (not row["in_time"] or in_ts >= row["in_time"]):
@@ -495,6 +587,8 @@ def get_data(filters):
 				if eir.transporter and not row.get("transporter"):
 					row["transporter"] = eir.transporter
 				row["in_remarks"] = cstr(eir.eir_remarks).strip() or None
+				if cancel_display:
+					row["cancel_reason"] = cancel_display
 
 	_enrich_waybill_details(pairs.values())
 	serial_warehouses = _get_serial_warehouses([row["container_number"] for row in pairs.values()])
@@ -502,6 +596,10 @@ def get_data(filters):
 	data = []
 	for row in pairs.values():
 		_apply_status(row, serial_warehouses)
+		if cint(row.get("is_canceled")):
+			row["current_status"] = _("Canceled")
+			row["current_yard"] = None
+			row["storage_price"] = None
 		if filters.get("current_status") and row.get("current_status") != filters.current_status:
 			continue
 		if not _matches_dwell_filter(row, filters):
@@ -509,9 +607,14 @@ def get_data(filters):
 		data.append(row)
 
 	if not cint(filters.get("show_all_legs")):
-		data = _latest_row_per_container(data)
+		active = [r for r in data if not cint(r.get("is_canceled"))]
+		canceled = [r for r in data if cint(r.get("is_canceled"))]
+		data = _latest_row_per_container(active) + canceled
 
 	_mark_latest_legs(data)
+	for row in data:
+		if cint(row.get("is_canceled")):
+			row["is_latest"] = 0
 	_apply_storage_prices(data)
 
 	data.sort(
@@ -547,7 +650,7 @@ def _apply_storage_prices(rows):
 		return slabs_by_tariff[tariff_name]
 
 	for row in rows:
-		if row.get("current_status") == STATUS_IN_TRANSIT:
+		if cint(row.get("is_canceled")) or row.get("current_status") == STATUS_IN_TRANSIT:
 			row["storage_price"] = None
 			continue
 
@@ -747,7 +850,9 @@ def _apply_status(row, serial_warehouses):
 	else:
 		row["movement_path"] = "—"
 
-	if out_time and in_time and out_time >= in_time:
+	if row["current_status"] == STATUS_IN_TRANSIT:
+		row["dwell_days"] = 0
+	elif out_time and in_time and out_time >= in_time:
 		row["dwell_days"] = row.get("days_in_yard") or date_diff(getdate(out_time), getdate(in_time))
 	elif in_time and not out_time:
 		row["dwell_days"] = date_diff(getdate(), getdate(in_time))
@@ -939,6 +1044,7 @@ def export_with_columns():
 	if isinstance(filters, str):
 		filters = frappe.parse_json(filters)
 	filters = frappe._dict(filters or {})
+	filters.row_limit = 0
 
 	data = frappe._dict(run(report_name, filters, custom_columns=[], are_default_filters=False))
 	data.filters = form_params.applied_filters
@@ -956,6 +1062,8 @@ def export_with_columns():
 		frappe.throw(_("None of the selected columns are available in this report."))
 
 	format_fields(data)
+	result_len = len(data.get("result") or [])
+	export_idx = list(range(result_len)) if result_len else (visible_idx or [])
 	xlsx_kwargs = {
 		"include_indentation": False,
 		"include_filters": False,
@@ -963,7 +1071,7 @@ def export_with_columns():
 	}
 	supported = set(inspect.signature(build_xlsx_data).parameters)
 	xlsx_kwargs = {key: value for key, value in xlsx_kwargs.items() if key in supported}
-	xlsx_data, column_widths = build_xlsx_data(data, visible_idx or [], **xlsx_kwargs)
+	xlsx_data, column_widths = build_xlsx_data(data, export_idx, **xlsx_kwargs)
 
 	period_label = _export_period_label(filters)
 	file_title = _(report_name)

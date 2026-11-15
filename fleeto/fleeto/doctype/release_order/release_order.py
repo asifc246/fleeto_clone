@@ -1,14 +1,18 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint
+from frappe.utils import cint, cstr
 
 
 class ReleaseOrder(Document):
 	def validate(self):
 		self._guard_released_quantity_rows()
 		self._normalize_quantities()
+		self._sync_released_containers()
 		self._update_counts()
+
+	def before_update_after_submit(self):
+		self._sync_released_containers()
 
 	def before_cancel(self):
 		if not frappe.db.has_column("EIR", "release_order"):
@@ -114,6 +118,48 @@ class ReleaseOrder(Document):
 		self.released_count = released
 		self.balance_count = max(0, booked - released)
 
+	def _sync_released_containers(self):
+		if self.is_new() or not self.meta.has_field("containers"):
+			return
+		if not frappe.db.table_exists("Release Order Container"):
+			return
+		if not frappe.db.has_column("EIR", "release_order"):
+			return
+		if self.get("containers") is None:
+			self.set("containers", [])
+		wanted = _released_container_rows(self.name)
+		current = [
+			(
+				(row.container_number or "").strip(),
+				(row.size or "").strip(),
+				(row.eir or "").strip(),
+				cstr(row.gate_out_time)[:19],
+			)
+			for row in (self.get("containers") or [])
+		]
+		incoming = [
+			(
+				(row.container_number or "").strip(),
+				(row.container_type or "").strip(),
+				(row.name or "").strip(),
+				cstr(row.gate_out_time)[:19],
+			)
+			for row in wanted
+		]
+		if current == incoming:
+			return
+		self.set("containers", [])
+		for row in wanted:
+			self.append(
+				"containers",
+				{
+					"container_number": row.container_number,
+					"size": (row.container_type or "").strip(),
+					"eir": row.name,
+					"gate_out_time": row.gate_out_time,
+				},
+			)
+
 
 def refresh_release_order_counts(release_order: str | None = None):
 	release_order = (release_order or "").strip()
@@ -131,6 +177,7 @@ def refresh_release_order_counts(release_order: str | None = None):
 		row.released_qty = assign
 		row.balance_qty = max(0, cint(row.booked_qty) - assign)
 		used[size] = already + assign
+	doc._sync_released_containers()
 	doc._update_counts()
 	doc.flags.ignore_validate_update_after_submit = True
 	doc.save(ignore_permissions=True)
@@ -157,6 +204,24 @@ def _count_released_eirs(release_order: str):
 		if size:
 			out[size] = cint(row.qty)
 	return out
+
+
+def _released_container_rows(release_order: str):
+	if not frappe.db.has_column("EIR", "release_order"):
+		return []
+	return frappe.db.sql(
+		"""
+		select name, container_number, container_type, gate_out_time
+		from `tabEIR`
+		where release_order = %(release_order)s
+			and gate_pass_type = 'OUT'
+			and docstatus = 1
+			and ifnull(container_number, '') != ''
+		order by ifnull(gate_out_time, creation) asc, creation asc
+		""",
+		{"release_order": release_order},
+		as_dict=True,
+	)
 
 
 def assert_release_order_balance(release_order: str, container_type: str, exclude_eir: str | None = None):
@@ -229,6 +294,16 @@ def get_release_order_summary(release_order: str | None = None):
 			}
 			for row in (doc.get("quantities") or [])
 		],
+		"containers": [
+			{
+				"container_number": row.container_number,
+				"size": row.size,
+				"eir": row.eir,
+			}
+			for row in (doc.get("containers") or [])
+		]
+		if doc.meta.has_field("containers")
+		else [],
 	}
 
 

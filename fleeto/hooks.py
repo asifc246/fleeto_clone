@@ -49,8 +49,11 @@ doctype_js = {
 	"Project Waybill": [
 		"public/js/project_waybill_status.js",
 		"public/js/trip_expense_cap.js",
-		"public/js/waybill_eir_integration.js",  #
+		"public/js/waybill_eir_integration.js",
+		"public/js/container_damage.js",
 	],
+	"EIR": ["public/js/container_damage.js"],
+	"Container Repair": ["public/js/container_damage.js"],
 	"Fleet Trip Expense": "public/js/trip_expense_cap.js",
 	"Vehicle": "public/js/vehicle.js",
 	"Sales Order": "public/js/project_booking.js",
@@ -60,7 +63,7 @@ doctype_js = {
 }
 doctype_list_js = {
 	"Project Waybill": "public/js/project_waybill_status.js",
-    "Project": "public/js/project_list.js",
+	"Project": "public/js/project_list.js",
 }
 
 doc_events = {
@@ -73,7 +76,7 @@ doc_events = {
 	},
 	"Sales Order": {
 		"validate": "fleeto.api.project_booking.validate_sales_order_routes",
-        "on_change":"fleeto.api.project_booking.populate_empty_material_unique_names"
+		"on_change": "fleeto.api.project_booking.populate_empty_material_unique_names",
 	},
 	"Sales Invoice": {
 		"on_submit": "fleeto.api.sales_invoice.on_submit_sales_invoice",
@@ -299,7 +302,11 @@ override_doctype_class = {
 app_include_css = "/assets/fleeto/css/custom_desk.css"
 # app_include_js = "/assets/fleeto/js/route_fuel_calc.js"
 
-app_include_js = ["/assets/fleeto/js/route_fuel_calc.js", "/assets/fleeto/js/vehicle_entry_quick.js"]
+app_include_js = [
+	"/assets/fleeto/js/route_fuel_calc.js",
+	"/assets/fleeto/js/vehicle_entry_quick.js",
+	"/assets/fleeto/js/container_damage.js",
+]
 
 fixtures = [
 	{"dt": "Custom Field", "filters": [["module", "=", "fleeto"]]},

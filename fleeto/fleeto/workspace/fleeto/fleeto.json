@@ -1,6 +1,6 @@
 {
  "charts": [],
- "content": "[{\"id\":\"fleeto_header\",\"type\":\"header\",\"data\":{\"text\":\"<span class=\\\"h4\\\">Fleeto</span>\",\"col\":12}},{\"id\":\"fleeto_spacer\",\"type\":\"spacer\",\"data\":{\"col\":12}},{\"id\":\"fleeto_card\",\"type\":\"card\",\"data\":{\"card_name\":\"Fleet Operations\",\"col\":4}},{\"id\":\"fleeto_reports_card\",\"type\":\"card\",\"data\":{\"card_name\":\"Reports\",\"col\":4}}]",
+ "content": "[{\"id\":\"fleeto_header\",\"type\":\"header\",\"data\":{\"text\":\"<span class=\\\"h4\\\">Fleeto</span>\",\"col\":12}},{\"id\":\"fleeto_spacer\",\"type\":\"spacer\",\"data\":{\"col\":12}},{\"id\":\"fleeto_card\",\"type\":\"card\",\"data\":{\"card_name\":\"Fleet Operations\",\"col\":4}},{\"id\":\"fleeto_controllers_card\",\"type\":\"card\",\"data\":{\"card_name\":\"Controllers\",\"col\":4}},{\"id\":\"fleeto_reports_card\",\"type\":\"card\",\"data\":{\"card_name\":\"Reports\",\"col\":4}}]",
  "creation": "2026-06-25 10:00:00.000000",
  "custom_blocks": [],
  "docstatus": 0,
@@ -85,11 +85,50 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Reports",
-   "link_count": 1,
+   "label": "Controllers",
+   "link_count": 2,
    "link_type": "DocType",
    "onboard": 0,
    "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Movement Controller",
+   "link_count": 0,
+   "link_to": "movement-controller",
+   "link_type": "Page",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "EIR Controller",
+   "link_count": 0,
+   "link_to": "eir-controller",
+   "link_type": "Page",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Reports",
+   "link_count": 2,
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Container Movement",
+   "link_count": 0,
+   "link_to": "Container Movement",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
   },
   {
    "hidden": 0,
@@ -141,6 +180,24 @@
    "color": "Orange",
    "label": "Vehicle Trip Report",
    "link_to": "Vehicle Trip Report",
+   "type": "Report"
+  },
+  {
+   "color": "Blue",
+   "label": "Movement Controller",
+   "link_to": "movement-controller",
+   "type": "Page"
+  },
+  {
+   "color": "Green",
+   "label": "EIR Controller",
+   "link_to": "eir-controller",
+   "type": "Page"
+  },
+  {
+   "color": "Gray",
+   "label": "Container Movement",
+   "link_to": "Container Movement",
    "type": "Report"
   }
  ],

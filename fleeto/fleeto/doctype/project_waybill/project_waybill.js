@@ -57,6 +57,12 @@ function auto_save_waybill(frm) {
 	return Promise.resolve();
 }
 
+function save_waybill_after_eir_review(frm) {
+	frm.flags = frm.flags || {};
+	frm.flags.eir_recreation_reviewed = true;
+	return auto_save_waybill(frm);
+}
+
 frappe.ui.form.on("Project Waybill", {
 	onload(frm) {
 		// ONLY auto-populate defaults and sync scope on BRAND NEW docs.
@@ -89,6 +95,7 @@ frappe.ui.form.on("Project Waybill", {
 		apply_project_field_visibility(frm);
 
 		if (frm.doc.docstatus === 1) {
+			ensure_eir_recreation_save_hook();
 			setup_unlock_button(frm);
 			apply_grid_controls(frm);
 			lock_submitted_child_rows(frm, "containers");
@@ -166,6 +173,7 @@ frappe.ui.form.on("Project Waybill", {
 		);
 
 		if (frm.doc.docstatus === 1) {
+			ensure_eir_recreation_save_hook();
 			setup_unlock_button(frm);
 			apply_grid_controls(frm);
 			lock_submitted_child_rows(frm, "containers");
@@ -228,9 +236,8 @@ frappe.ui.form.on("Project Waybill", {
 			frm.dashboard.set_headline(__("Diesel posted to PetroApp"), "green");
 		}
 
-		// Status indicator beside the Waybill ID (set last so nothing overrides it)
-		set_status_indicator(frm);
-		setTimeout(() => set_status_indicator(frm), 0);
+		fleeto.way_bill.set_form_indicator(frm);
+		setTimeout(() => fleeto.way_bill.set_form_indicator(frm), 0);
 	},
 
 	validate(frm) {
@@ -541,23 +548,55 @@ frappe.ui.form.on("Route Details", {
 
 		if (frm._route_confirm_open) return;
 		frm._route_confirm_open = true;
+		frm._eir_change_dialog_open = true;
 
-		frappe.confirm(
-			__(
-				"Change route from <b>{0}</b> to <b>{1}</b>?<br><br>Route rates will be replaced and the Waybill will be saved.",
-				[snap.route_master, row.route_master || "-"]
-			),
-			() => {
-				frm._route_confirm_open = false;
-				process_route_master_change(frm, cdt, cdn, (ok) => {
-					if (ok) auto_save_waybill(frm);
-				});
-			},
-			() => {
-				frm._route_confirm_open = false;
-				revert_route_row(frm, cdt, cdn, snap);
-			}
+		const route_message = __(
+			"Change route from <b>{0}</b> to <b>{1}</b>?<br><br>Route rates will be replaced and the Waybill will be saved.",
+			[snap.route_master, row.route_master || "-"]
 		);
+		const clear_route_confirm = () => {
+			frm._route_confirm_open = false;
+		};
+
+		if (!row.route_master) {
+			frappe.confirm(
+				route_message,
+				() => {
+					clear_route_confirm();
+					frm._eir_change_dialog_open = false;
+					process_route_master_change(frm, cdt, cdn, (ok) => {
+						if (ok) auto_save_waybill(frm);
+					});
+				},
+				() => {
+					clear_route_confirm();
+					frm._eir_change_dialog_open = false;
+					revert_route_row(frm, cdt, cdn, snap);
+				}
+			);
+			return;
+		}
+
+		process_route_master_change(frm, cdt, cdn, (ok) => {
+			if (!ok) {
+				clear_route_confirm();
+				frm._eir_change_dialog_open = false;
+				revert_route_row(frm, cdt, cdn, snap);
+				return;
+			}
+			confirm_waybill_change(
+				frm,
+				route_message,
+				(items) => {
+					clear_route_confirm();
+					apply_waybill_eir_then(frm, items, () => save_waybill_after_eir_review(frm));
+				},
+				() => {
+					clear_route_confirm();
+					revert_route_row(frm, cdt, cdn, snap);
+				}
+			);
+		});
 	},
 
 	km(frm, cdt, cdn) {
@@ -1636,6 +1675,10 @@ function setup_way_bill_shortcuts(frm) {
 	document.addEventListener("keydown", way_bill_shortcut_handler, true);
 }
 
+function is_shipping_line_activity(frm) {
+	return (frm.doc.operation_activity || "").trim().toLowerCase() === "shipping line";
+}
+
 function prompt_pod_before_delivered(frm, next_status) {
 	const dialog = new frappe.ui.Dialog({
 		title: __("Proof of Delivery (POD)"),
@@ -1657,7 +1700,7 @@ function prompt_pod_before_delivered(frm, next_status) {
 		primary_action_label: __("POD Received"),
 		primary_action(values) {
 			dialog.hide();
-			advance_way_bill_status(frm, next_status, {
+			continue_delivered_after_pod(frm, next_status, {
 				pod_received: 1,
 				pod_attachment: (values.pod_attachment || "").trim(),
 			});
@@ -1668,12 +1711,328 @@ function prompt_pod_before_delivered(frm, next_status) {
 	dialog.set_secondary_action(() => {
 		const pod_attachment = (dialog.get_value("pod_attachment") || "").trim();
 		dialog.hide();
-		advance_way_bill_status(frm, next_status, {
+		continue_delivered_after_pod(frm, next_status, {
 			pod_received: 0,
 			pod_attachment,
 		});
 	});
 	dialog.show();
+}
+
+function continue_delivered_after_pod(frm, next_status, pod_opts) {
+	if (!is_shipping_line_activity(frm)) {
+		advance_way_bill_status(frm, next_status, pod_opts);
+		return;
+	}
+	prompt_shipping_line_container_conditions(frm, next_status, pod_opts);
+}
+
+function get_shipping_line_containers(frm) {
+	const seen = new Set();
+	const rows = [];
+	(frm.doc.containers || []).forEach((row) => {
+		const container_number = (row.container_number || "").trim();
+		if (!container_number || seen.has(container_number)) {
+			return;
+		}
+		seen.add(container_number);
+		rows.push({
+			container_number,
+			container_type: (row.container_type || "").trim(),
+		});
+	});
+	return rows;
+}
+
+function build_all_sound_conditions(containers) {
+	return containers.map((row) => ({
+		container_number: row.container_number,
+		condition: "Sound",
+		damage_details: [],
+	}));
+}
+
+function prompt_shipping_line_container_conditions(frm, next_status, pod_opts) {
+	const containers = get_shipping_line_containers(frm);
+	if (!containers.length) {
+		frappe.msgprint(__("Add at least one container before marking Delivered."));
+		return;
+	}
+
+	const state = {};
+	containers.forEach((row) => {
+		state[row.container_number] = {
+			condition: "Sound",
+			damage_details: [],
+		};
+	});
+
+	if (containers.length === 1) {
+		prompt_single_container_condition(frm, next_status, pod_opts, containers[0], state);
+		return;
+	}
+
+	open_shipping_line_condition_hub(frm, next_status, pod_opts, containers, state);
+}
+
+function prompt_single_container_condition(frm, next_status, pod_opts, container, state) {
+	const container_number = container.container_number;
+	const dialog = new frappe.ui.Dialog({
+		title: __("Container Condition"),
+		fields: [
+			{
+				fieldname: "note",
+				fieldtype: "HTML",
+				options: `<p>${__(
+					"Shipping Line delivery for {0}: Sound or Damaged? Recorded on the IN EIR.",
+					[frappe.utils.escape_html(container_number)]
+				)}</p>`,
+			},
+		],
+		primary_action_label: __("Sound"),
+		primary_action() {
+			dialog.hide();
+			advance_way_bill_status(frm, next_status, {
+				...pod_opts,
+				container_conditions: build_all_sound_conditions([container]),
+			});
+		},
+	});
+	dialog.set_secondary_action_label(__("Damaged"));
+	dialog.set_secondary_action(() => {
+		dialog.hide();
+		prompt_damage_for_container(
+			frm,
+			next_status,
+			pod_opts,
+			[container],
+			state,
+			container_number,
+			{
+				finish_after: true,
+			}
+		);
+	});
+	dialog.show();
+}
+
+function open_shipping_line_condition_hub(frm, next_status, pod_opts, containers, state) {
+	const dialog = new frappe.ui.Dialog({
+		title: __("Container Conditions"),
+		size: "large",
+		fields: [
+			{
+				fieldname: "note",
+				fieldtype: "HTML",
+				options: `<p class="text-muted" style="margin:0 0 8px;">${__(
+					"Mark each container Sound or Damaged. Damaged containers need damage lines before Continue."
+				)}</p>`,
+			},
+			{
+				fieldname: "list",
+				fieldtype: "HTML",
+			},
+		],
+		primary_action_label: __("Continue"),
+		primary_action() {
+			const missing = containers.filter((row) => {
+				const entry = state[row.container_number];
+				return (
+					entry &&
+					entry.condition === "Damaged" &&
+					!(entry.damage_details && entry.damage_details.length)
+				);
+			});
+			if (missing.length) {
+				frappe.msgprint(
+					__("Add damage for: {0}", [
+						missing.map((row) => row.container_number).join(", "),
+					])
+				);
+				return;
+			}
+			dialog.hide();
+			advance_way_bill_status(frm, next_status, {
+				...pod_opts,
+				container_conditions: containers.map((row) => ({
+					container_number: row.container_number,
+					condition: state[row.container_number].condition,
+					damage_details:
+						state[row.container_number].condition === "Damaged"
+							? state[row.container_number].damage_details
+							: [],
+				})),
+			});
+		},
+	});
+
+	dialog.set_secondary_action_label(__("All Sound"));
+	dialog.set_secondary_action(() => {
+		dialog.hide();
+		advance_way_bill_status(frm, next_status, {
+			...pod_opts,
+			container_conditions: build_all_sound_conditions(containers),
+		});
+	});
+
+	const render = () => {
+		const html = containers
+			.map((row) => {
+				const entry = state[row.container_number];
+				const damaged = entry.condition === "Damaged";
+				const count = (entry.damage_details || []).length;
+				const type = row.container_type
+					? `<span class="text-muted" style="margin-left:6px;">${frappe.utils.escape_html(
+							row.container_type
+					  )}</span>`
+					: "";
+				const badge = damaged
+					? `<span class="indicator-pill red" style="margin-left:8px;">${__("Damaged")}${
+							count ? ` (${count})` : ""
+					  }</span>`
+					: `<span class="indicator-pill green" style="margin-left:8px;">${__(
+							"Sound"
+					  )}</span>`;
+				const damage_lines = damaged
+					? (entry.damage_details || [])
+							.map(
+								(d) =>
+									`<li>${frappe.utils.escape_html(
+										d.location || ""
+									)} · ${frappe.utils.escape_html(d.damage_type || "")}</li>`
+							)
+							.join("")
+					: "";
+				const damage_html = damaged
+					? `<ul style="margin:6px 0 0 18px;padding:0;">${
+							damage_lines ||
+							`<li class="text-muted">${__("No damage lines yet")}</li>`
+					  }</ul>`
+					: "";
+				const actions = damaged
+					? `<button type="button" class="btn btn-xs btn-primary fleeto-sl-edit-damage" data-container="${frappe.utils.escape_html(
+							row.container_number
+					  )}">${count ? __("Edit Damage") : __("Add Damage")}</button>
+						<button type="button" class="btn btn-xs btn-default fleeto-sl-mark-sound" data-container="${frappe.utils.escape_html(
+							row.container_number
+						)}" style="margin-left:6px;">${__("Mark Sound")}</button>`
+					: `<button type="button" class="btn btn-xs btn-warning fleeto-sl-mark-damaged" data-container="${frappe.utils.escape_html(
+							row.container_number
+					  )}">${__("Mark Damaged")}</button>`;
+				return `<div class="fleeto-sl-container-row" style="border:1px solid var(--border-color);border-radius:6px;padding:10px 12px;margin-bottom:8px;">
+					<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+						<div><strong>${frappe.utils.escape_html(row.container_number)}</strong>${type}${badge}</div>
+						<div>${actions}</div>
+					</div>
+					${damage_html}
+				</div>`;
+			})
+			.join("");
+		dialog.fields_dict.list.$wrapper.html(html);
+	};
+
+	dialog.fields_dict.list.$wrapper.on("click", ".fleeto-sl-mark-damaged", function () {
+		const container_number = $(this).data("container");
+		dialog.hide();
+		prompt_damage_for_container(
+			frm,
+			next_status,
+			pod_opts,
+			containers,
+			state,
+			container_number,
+			{
+				reopen_hub: true,
+			}
+		);
+	});
+
+	dialog.fields_dict.list.$wrapper.on("click", ".fleeto-sl-edit-damage", function () {
+		const container_number = $(this).data("container");
+		dialog.hide();
+		prompt_damage_for_container(
+			frm,
+			next_status,
+			pod_opts,
+			containers,
+			state,
+			container_number,
+			{
+				reopen_hub: true,
+			}
+		);
+	});
+
+	dialog.fields_dict.list.$wrapper.on("click", ".fleeto-sl-mark-sound", function () {
+		const container_number = $(this).data("container");
+		state[container_number] = { condition: "Sound", damage_details: [] };
+		render();
+	});
+
+	render();
+	dialog.show();
+	dialog.$wrapper.find(".modal-dialog").css("max-width", "720px");
+}
+
+function prompt_damage_for_container(
+	frm,
+	next_status,
+	pod_opts,
+	containers,
+	state,
+	container_number,
+	opts
+) {
+	opts = opts || {};
+	if (!(window.fleeto && fleeto.damage && fleeto.damage.open_selection_dialog)) {
+		frappe.msgprint(__("Damage dialog is not loaded. Hard-refresh and try again."));
+		return;
+	}
+
+	const entry = state[container_number] || { condition: "Sound", damage_details: [] };
+	const damage_rows = (entry.damage_details || []).map((row) => ({ ...row }));
+
+	fleeto.damage.open_selection_dialog({
+		title: __("Damage · {0}", [container_number]),
+		done_label: __("Done"),
+		get_existing: () => damage_rows,
+		on_add: (payload) => {
+			damage_rows.push(payload);
+		},
+		on_done: () => {
+			if (!damage_rows.length) {
+				state[container_number] = { condition: "Sound", damage_details: [] };
+				frappe.show_alert({
+					message: __("{0} left as Sound (no damage lines).", [container_number]),
+					indicator: "orange",
+				});
+			} else {
+				state[container_number] = {
+					condition: "Damaged",
+					damage_details: damage_rows,
+				};
+			}
+
+			if (opts.finish_after) {
+				advance_way_bill_status(frm, next_status, {
+					...pod_opts,
+					container_conditions: containers.map((row) => ({
+						container_number: row.container_number,
+						condition: state[row.container_number].condition,
+						damage_details:
+							state[row.container_number].condition === "Damaged"
+								? state[row.container_number].damage_details
+								: [],
+					})),
+				});
+				return;
+			}
+
+			if (opts.reopen_hub) {
+				open_shipping_line_condition_hub(frm, next_status, pod_opts, containers, state);
+			}
+		},
+	});
 }
 
 function show_missing_pod_issue(frm) {
@@ -1927,14 +2286,41 @@ function advance_way_bill_status(frm, next_status, options) {
 	if (opts.pod_received === 0 || opts.pod_received === 1) {
 		args.pod_received = opts.pod_received;
 	}
+	if ((opts.container_condition || "").trim()) {
+		args.container_condition = (opts.container_condition || "").trim();
+	}
+	if (opts.damage_details && opts.damage_details.length) {
+		args.damage_details = JSON.stringify(opts.damage_details);
+	}
+	if (opts.container_conditions && opts.container_conditions.length) {
+		args.container_conditions = JSON.stringify(opts.container_conditions);
+	}
 
 	frappe.call({
 		method: "fleeto.api.project_waybill.advance_way_bill_status",
 		args,
 		freeze: true,
 		callback(r) {
+			const msg = (r && r.message) || {};
+			const parts = [__("Status updated to {0}", [next_status])];
+			const eirs = msg.created_eirs || [];
+			if (eirs.length) {
+				parts.push(__("EIR: {0}", [eirs.join(", ")]));
+			}
+			const mats = msg.finalized_materials || [];
+			if (mats.length) {
+				const labels = mats.map((m) => {
+					const gate = (m.gate || "").toLowerCase() === "out" ? __("Out") : __("In");
+					const who = m.customer_name || m.unique_name || m.material || "";
+					const what = m.material || m.unique_name || "";
+					return who && what && who !== what
+						? `${gate}: ${what} (${who})`
+						: `${gate}: ${who || what}`;
+				});
+				parts.push(__("Material gate: {0}", [labels.join("; ")]));
+			}
 			frappe.show_alert({
-				message: __("Status updated to {0}", [next_status]),
+				message: parts.join(" · "),
 				indicator: "green",
 			});
 			frm.reload_doc();
@@ -4644,7 +5030,6 @@ function calculate_booking_route_totals(frm) {
 	silent_set_value(frm, "total_trip_amount", trip_amt);
 }
 
-
 async function generate_material_rows(frm) {
 	const truck_qty = flt(frm.doc.truck_qty);
 	const total_weight = flt(frm.doc.weight);
@@ -4662,8 +5047,7 @@ async function generate_material_rows(frm) {
 	// Clear existing rows to avoid duplicate appending
 	frm.clear_table("material_details");
 
-	const split_weight =
-		distribute_weight && total_weight ? total_weight / truck_qty : 0;
+	const split_weight = distribute_weight && total_weight ? total_weight / truck_qty : 0;
 
 	for (let i = 0; i < truck_qty; i++) {
 		let row = frm.add_child("material_details");
@@ -4678,6 +5062,412 @@ async function generate_material_rows(frm) {
 	}
 
 	frm.refresh_field("material_details");
+}
+
+function user_can_confirm_eir_recreation(role) {
+	if (frappe.session.user === "Administrator") {
+		return true;
+	}
+	return frappe.user.has_role(role || "System Manager");
+}
+
+function ensure_eir_recreation_save_hook() {
+	patch_frappe_form_save_for_eir_recreation();
+}
+
+function patch_frappe_form_save_for_eir_recreation() {
+	if (frappe.ui.form.__fleeto_eir_save_patched) {
+		return;
+	}
+	frappe.ui.form.__fleeto_eir_save_patched = true;
+	const original_save = frappe.ui.form.save;
+	frappe.ui.form.save = function (frm, save_action, callback, btn) {
+		const action = save_action || "Save";
+		if (
+			frm &&
+			frm.doctype === "Project Waybill" &&
+			cint(frm.doc && frm.doc.docstatus) === 1 &&
+			action === "Update"
+		) {
+			if (frm._eir_change_dialog_open) {
+				if (btn) {
+					$(btn).prop("disabled", false);
+				}
+				return;
+			}
+			if (frm.flags && frm.flags.eir_recreation_reviewed) {
+				frm.flags.eir_recreation_reviewed = false;
+				return original_save.call(this, frm, save_action, callback, btn);
+			}
+			return confirm_waybill_eir_recreation_if_needed(frm)
+				.then(() => original_save.call(this, frm, save_action, callback, btn))
+				.catch((e) => {
+					if (btn) {
+						$(btn).prop("disabled", false);
+					}
+					if (e) {
+						console.error(e);
+					}
+				});
+		}
+		return original_save.call(this, frm, save_action, callback, btn);
+	};
+}
+
+function sync_waybill_child_tables_for_preview(frm) {
+	const containers_grid = frm.fields_dict.containers && frm.fields_dict.containers.grid;
+	if (containers_grid && typeof containers_grid.get_data === "function") {
+		const data = containers_grid.get_data();
+		if (Array.isArray(data) && data.length) {
+			frm.doc.containers = data;
+		}
+	}
+	const routes_grid = frm.fields_dict.route_details && frm.fields_dict.route_details.grid;
+	if (routes_grid && typeof routes_grid.get_data === "function") {
+		const data = routes_grid.get_data();
+		if (Array.isArray(data) && data.length) {
+			frm.doc.route_details = data;
+		}
+	}
+}
+
+function confirm_waybill_eir_recreation_if_needed(frm) {
+	if (frm.__fleeto_eir_recreation_in_progress) {
+		return frm.__fleeto_eir_recreation_in_progress;
+	}
+	frm.__fleeto_eir_recreation_in_progress = new Promise((resolve, reject) => {
+		sync_waybill_child_tables_for_preview(frm);
+		frappe.call({
+			method: "fleeto.api.eir_automation.preview_waybill_eir_recreation",
+			args: {
+				waybill: frm.doc.name,
+				containers: frm.doc.containers || [],
+				route_details: frm.doc.route_details || [],
+			},
+			freeze: true,
+			freeze_message: __("Checking EIRs..."),
+			callback(r) {
+				const data = r.message || {};
+				const items = data.items || [];
+				if (!items.length) {
+					resolve();
+					return;
+				}
+
+				const allowed_role = data.allowed_role || "System Manager";
+				if (!user_can_confirm_eir_recreation(allowed_role)) {
+					frappe.msgprint({
+						title: __("Not Permitted"),
+						indicator: "red",
+						message: __(
+							"Container or route changes require EIR recreation. Only users with role {0} can confirm this.",
+							[allowed_role]
+						),
+					});
+					reject();
+					return;
+				}
+
+				show_waybill_eir_recreation_dialog(frm, items).then(resolve).catch(reject);
+			},
+			error() {
+				reject();
+			},
+		});
+	}).finally(() => {
+		frm.__fleeto_eir_recreation_in_progress = null;
+	});
+	return frm.__fleeto_eir_recreation_in_progress;
+}
+
+function eir_recreation_reason_label(reason) {
+	if (reason === "container_rename") {
+		return __("Container change");
+	}
+	if (reason === "route_mismatch") {
+		return __("Route change");
+	}
+	if (reason === "both") {
+		return __("Container and route change");
+	}
+	return reason || "";
+}
+
+function eir_recreation_change_html(before, after) {
+	const old_value = before || "";
+	const new_value = after || "";
+	if (old_value !== new_value) {
+		return `${frappe.utils.escape_html(old_value || "-")} → ${frappe.utils.escape_html(
+			new_value || "-"
+		)}`;
+	}
+	return frappe.utils.escape_html(new_value || "-");
+}
+
+function waybill_eir_recreation_table_html(items) {
+	const rows = (items || [])
+		.map((item) => {
+			const times = [];
+			if (item.gate_in_time) {
+				times.push(`${__("In")}: ${frappe.datetime.str_to_user(item.gate_in_time)}`);
+			}
+			if (item.gate_out_time) {
+				times.push(`${__("Out")}: ${frappe.datetime.str_to_user(item.gate_out_time)}`);
+			}
+			return `<tr>
+				<td>${frappe.utils.escape_html(item.old_eir || "")}</td>
+				<td>${frappe.utils.escape_html(item.gate_pass_type || "")}</td>
+				<td>${eir_recreation_change_html(item.old_container, item.new_container)}</td>
+				<td>${eir_recreation_change_html(item.old_yard, item.new_yard)}</td>
+				<td>${eir_recreation_change_html(item.old_destination, item.new_destination)}</td>
+				<td>${frappe.utils.escape_html(times.join(" · ") || "-")}</td>
+				<td>${frappe.utils.escape_html(eir_recreation_reason_label(item.reason))}</td>
+				<td>${frappe.utils.escape_html(item.cancel_by_name || item.cancel_by || "-")}</td>
+			</tr>`;
+		})
+		.join("");
+
+	return `<div style="max-height:320px;overflow:auto;border:1px solid #d9dee3;border-radius:8px;">
+		<table class="table table-bordered table-sm" style="margin:0;">
+			<thead><tr>
+				<th>${__("Old EIR")}</th>
+				<th>${__("Type")}</th>
+				<th>${__("Container")}</th>
+				<th>${__("Yard")}</th>
+				<th>${__("Destination")}</th>
+				<th>${__("Preserved Times")}</th>
+				<th>${__("Reason")}</th>
+				<th>${__("Cancelled By")}</th>
+			</tr></thead>
+			<tbody>${rows}</tbody>
+		</table>
+	</div>`;
+}
+
+function apply_waybill_eir_then(frm, items, on_done) {
+	if (!items || !items.length) {
+		on_done && on_done();
+		return;
+	}
+	frappe.call({
+		method: "fleeto.api.eir_automation.apply_waybill_eir_recreation",
+		args: {
+			waybill: frm.doc.name,
+			items,
+		},
+		freeze: true,
+		freeze_message: __("Recreating EIRs..."),
+		callback(r) {
+			const created = (r.message && r.message.created) || [];
+			frappe.show_alert({
+				message: __("Recreated {0} EIR(s)", [created.length]),
+				indicator: "green",
+			});
+			on_done && on_done();
+		},
+		error() {
+			if (frm.flags) {
+				frm.flags.eir_recreation_reviewed = false;
+			}
+		},
+	});
+}
+
+function confirm_waybill_change(frm, message, on_yes, on_no) {
+	frm._eir_change_dialog_open = true;
+	const allow_save = () => {
+		frm._eir_change_dialog_open = false;
+		frm.flags = frm.flags || {};
+		frm.flags.eir_recreation_reviewed = true;
+	};
+	const stop = () => {
+		frm._eir_change_dialog_open = false;
+		if (frm.flags) {
+			frm.flags.eir_recreation_reviewed = false;
+		}
+	};
+	const confirm_plain = () => {
+		frappe.confirm(
+			message,
+			() => {
+				allow_save();
+				on_yes && on_yes();
+			},
+			() => {
+				stop();
+				on_no && on_no();
+			}
+		);
+	};
+
+	if (!frm.doc || frm.is_new() || !frm.doc.name) {
+		confirm_plain();
+		return;
+	}
+
+	sync_waybill_child_tables_for_preview(frm);
+	frappe.call({
+		method: "fleeto.api.eir_automation.preview_waybill_eir_recreation",
+		args: {
+			waybill: frm.doc.name,
+			containers: frm.doc.containers || [],
+			route_details: frm.doc.route_details || [],
+		},
+		freeze: true,
+		freeze_message: __("Checking EIRs..."),
+		callback(r) {
+			const data = r.message || {};
+			const items = data.items || [];
+			if (!items.length) {
+				confirm_plain();
+				return;
+			}
+			const allowed_role = data.allowed_role || "System Manager";
+			if (!data.can_confirm) {
+				frappe.msgprint({
+					title: __("Not Permitted"),
+					indicator: "red",
+					message: __(
+						"Container or route changes require EIR recreation. Only users with role {0} can confirm this.",
+						[allowed_role]
+					),
+				});
+				stop();
+				on_no && on_no();
+				return;
+			}
+			show_waybill_change_with_eir_dialog(
+				message,
+				items,
+				(picked) => {
+					allow_save();
+					on_yes && on_yes(picked);
+				},
+				() => {
+					stop();
+					on_no && on_no();
+				}
+			);
+		},
+		error() {
+			stop();
+			on_no && on_no();
+		},
+	});
+}
+
+function show_waybill_change_with_eir_dialog(message, items, on_yes, on_no) {
+	let confirmed = false;
+	let closed = false;
+	const cancel = () => {
+		if (confirmed || closed) {
+			return;
+		}
+		closed = true;
+		on_no && on_no();
+	};
+	const dialog = new frappe.ui.Dialog({
+		title: __("Confirm"),
+		size: "extra-large",
+		fields: [
+			{
+				fieldtype: "HTML",
+				fieldname: "body",
+				options: `<div>${message}</div>
+					<p class="text-muted" style="margin-top:12px;">${__(
+						"These EIRs will be canceled and recreated with the same gate times."
+					)}</p>
+					${waybill_eir_recreation_table_html(items)}`,
+			},
+		],
+		primary_action_label: __("Yes"),
+		primary_action() {
+			if (confirmed) {
+				return;
+			}
+			confirmed = true;
+			dialog.disable_primary_action();
+			dialog.hide();
+			on_yes && on_yes(items);
+		},
+		secondary_action_label: __("No"),
+		secondary_action() {
+			dialog.hide();
+		},
+	});
+	dialog.$wrapper.on("hidden.bs.modal", cancel);
+	dialog.show();
+}
+
+function show_waybill_eir_recreation_dialog(frm, items) {
+	return new Promise((resolve, reject) => {
+		let settled = false;
+		let confirmed = false;
+		const finish = (ok) => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			if (ok) {
+				resolve();
+			} else {
+				reject();
+			}
+		};
+
+		const dialog = new frappe.ui.Dialog({
+			title: __("Confirm EIR Recreation"),
+			size: "extra-large",
+			fields: [
+				{
+					fieldtype: "HTML",
+					fieldname: "help",
+					options: `<p class="text-muted">${__(
+						"These EIRs are invalid after the container/route change. Confirming cancels them and creates replacements with the same gate times."
+					)}</p>
+					${waybill_eir_recreation_table_html(items)}`,
+				},
+			],
+			primary_action_label: __("Recreate EIRs & Save"),
+			primary_action() {
+				dialog.disable_primary_action();
+				frappe.call({
+					method: "fleeto.api.eir_automation.apply_waybill_eir_recreation",
+					args: {
+						waybill: frm.doc.name,
+						items,
+					},
+					freeze: true,
+					freeze_message: __("Recreating EIRs..."),
+					callback(r) {
+						const result = r.message || {};
+						const created = result.created || [];
+						frappe.show_alert({
+							message: __("Recreated {0} EIR(s)", [created.length]),
+							indicator: "green",
+						});
+						confirmed = true;
+						dialog.hide();
+						finish(true);
+					},
+					error() {
+						dialog.enable_primary_action();
+					},
+				});
+			},
+			secondary_action_label: __("Cancel"),
+			secondary_action() {
+				dialog.hide();
+				finish(false);
+			},
+		});
+		dialog.$wrapper.on("hidden.bs.modal", () => {
+			if (!confirmed) {
+				finish(false);
+			}
+		});
+		dialog.show();
+	});
 }
 
 function setup_unlock_button(frm) {
@@ -5355,12 +6145,14 @@ function confirm_container_change(frm, cdt, cdn) {
 	}
 
 	frm._container_confirm_open = true;
-	frappe.confirm(
+	frm._eir_change_dialog_open = true;
+	confirm_waybill_change(
+		frm,
 		__(
 			"Update this container in Project Booking <b>{0}</b> as well?<br><br>{1}<br><br>The Waybill will be saved.",
 			[booking, changes.join("<br>")]
 		),
-		() => {
+		(items) => {
 			frm._container_confirm_open = false;
 			frappe.call({
 				method: "fleeto.fleeto.doctype.project_waybill.project_waybill.update_sales_order_container",
@@ -5385,18 +6177,25 @@ function confirm_container_change(frm, cdt, cdn) {
 							},
 							4
 						);
-						auto_save_waybill(frm); // save the Waybill right after the booking is updated
+						apply_waybill_eir_then(frm, items, () =>
+							save_waybill_after_eir_review(frm)
+						);
 					} else {
+						if (frm.flags) {
+							frm.flags.eir_recreation_reviewed = false;
+						}
 						revert_container_row(frm, cdt, cdn, snap);
 					}
 				},
 				error() {
+					if (frm.flags) {
+						frm.flags.eir_recreation_reviewed = false;
+					}
 					revert_container_row(frm, cdt, cdn, snap);
 				},
 			});
 		},
 		() => {
-			// "No": keep Waybill and Sales Order consistent by reverting the edit
 			frm._container_confirm_open = false;
 			revert_container_row(frm, cdt, cdn, snap);
 		}

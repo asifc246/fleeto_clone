@@ -74,6 +74,8 @@ frappe.ui.form.on("EIR", {
 		toggle_waybill_field(frm);
 		toggle_gate_fields(frm);
 		toggle_condition_fields(frm);
+		toggle_eir_cancel_reason_fields(frm);
+		setup_eir_cancel_reason_prompt(frm);
 		setup_damage_add_button(frm);
 		setup_repair_button(frm);
 		set_default_inspected_by(frm);
@@ -88,6 +90,7 @@ frappe.ui.form.on("EIR", {
 		render_recent_container_chips(frm);
 		setup_out_to_in_button(frm);
 		setup_in_to_out_button(frm);
+		fetch_customer_from_project(frm);
 		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm) && !frm.doc.gate_in_time) {
 			fetch_last_gate_in(frm);
 		}
@@ -118,13 +121,6 @@ frappe.ui.form.on("EIR", {
 	},
 
 	customer(frm) {
-		if (frm.doc.project && frm.doc.customer) {
-			frappe.db.get_value("Project", frm.doc.project, "customer", (r) => {
-				if (r && r.customer && r.customer !== frm.doc.customer) {
-					frm.set_value("project", "");
-				}
-			});
-		}
 		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm)) {
 			frm._fleeto_tariff_manual = 0;
 			suggest_stay_tariff(frm);
@@ -132,6 +128,7 @@ frappe.ui.form.on("EIR", {
 	},
 
 	project(frm) {
+		fetch_customer_from_project(frm);
 		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm)) {
 			frm._fleeto_tariff_manual = 0;
 			suggest_stay_tariff(frm);
@@ -325,7 +322,9 @@ frappe.ui.form.on("EIR", {
 		frm._fleeto_from_waybill = true;
 		frappe.model.with_doc("Project Waybill", frm.doc.project_waybill, () => {
 			const waybill_doc = frappe.model.get_doc("Project Waybill", frm.doc.project_waybill);
-			if (waybill_doc.customer && !frm.doc.customer) {
+			if (waybill_doc.project && !(frm.doc.project || "").trim()) {
+				frm.set_value("project", waybill_doc.project);
+			} else if (waybill_doc.customer && !frm.doc.customer) {
 				frm.set_value("customer", waybill_doc.customer);
 			}
 
@@ -355,9 +354,6 @@ frappe.ui.form.on("EIR", {
 			}
 			if (waybill_doc.driver && !frm.doc.driver) {
 				frm.set_value("driver", waybill_doc.driver);
-			}
-			if (waybill_doc.project && !(frm.doc.project || "").trim()) {
-				frm.set_value("project", waybill_doc.project);
 			}
 			apply_waybill_lolo(frm, waybill_doc);
 		});
@@ -726,6 +722,124 @@ function apply_eir_compact_layout(frm) {
 	);
 }
 
+function toggle_eir_cancel_reason_fields(frm) {
+	if (!frm.fields_dict.cancel_reason) {
+		return;
+	}
+	const has_reason = !!(frm.doc.cancel_reason || "").trim();
+	const show = has_reason || cint(frm.doc.docstatus) === 2;
+	frm.toggle_display("cancel_reason", show);
+	if (frm.fields_dict.cancel_by) {
+		frm.toggle_display(
+			"cancel_by",
+			show && !!(frm.doc.cancel_by || cint(frm.doc.docstatus) === 2)
+		);
+	}
+	if (frm.fields_dict.cancel_reason_detail) {
+		frm.toggle_display(
+			"cancel_reason_detail",
+			show &&
+				(has_reason ||
+					(frm.doc.cancel_reason || "").trim() === "Other" ||
+					cint(frm.doc.docstatus) === 2)
+		);
+	}
+}
+
+function setup_eir_cancel_reason_prompt(frm) {
+	if (frm.is_new() || cint(frm.doc.docstatus) !== 1) {
+		return;
+	}
+	if (frm._fleeto_cancel_wrapped) {
+		return;
+	}
+	frm._fleeto_cancel_wrapped = true;
+	const original = frm.savecancel.bind(frm);
+	frm.savecancel = function () {
+		if ((frm.doc.cancel_reason || "").trim()) {
+			return original();
+		}
+		return prompt_eir_cancel_reason(frm).then(() => original());
+	};
+}
+
+function prompt_eir_cancel_reason(frm) {
+	return new Promise((resolve, reject) => {
+		const dialog = new frappe.ui.Dialog({
+			title: __("Cancel EIR"),
+			fields: [
+				{
+					fieldname: "cancel_reason",
+					label: __("Cancel Reason"),
+					fieldtype: "Select",
+					options: [
+						"",
+						"Container Change",
+						"Route Change",
+						"Container and Route Change",
+						"Other",
+					],
+					reqd: 1,
+					onchange() {
+						const is_other = dialog.get_value("cancel_reason") === "Other";
+						dialog.set_df_property("cancel_reason_detail", "reqd", is_other ? 1 : 0);
+						dialog.set_df_property("cancel_reason_detail", "hidden", is_other ? 0 : 1);
+						if (!is_other) {
+							dialog.set_value("cancel_reason_detail", "");
+						}
+					},
+				},
+				{
+					fieldname: "cancel_reason_detail",
+					label: __("Cancel Reason Detail"),
+					fieldtype: "Small Text",
+					hidden: 1,
+				},
+			],
+			primary_action_label: __("Continue"),
+			primary_action(values) {
+				const reason = (values.cancel_reason || "").trim();
+				const detail = (values.cancel_reason_detail || "").trim();
+				if (!reason) {
+					frappe.msgprint(__("Cancel Reason is required."));
+					return;
+				}
+				if (reason === "Other" && !detail) {
+					frappe.msgprint(__("Please specify the cancel reason detail."));
+					return;
+				}
+				dialog.hide();
+				frappe.call({
+					method: "fleeto.fleeto.doctype.eir.eir.set_eir_cancel_reason",
+					args: {
+						eir: frm.doc.name,
+						cancel_reason: reason,
+						cancel_reason_detail: detail,
+					},
+					freeze: true,
+					callback(r) {
+						frm.doc.cancel_reason = r.message?.cancel_reason || reason;
+						frm.doc.cancel_reason_detail = r.message?.cancel_reason_detail || detail;
+						frm.refresh_field("cancel_reason");
+						frm.refresh_field("cancel_reason_detail");
+						toggle_eir_cancel_reason_fields(frm);
+						resolve();
+					},
+					error() {
+						reject();
+					},
+				});
+			},
+		});
+		dialog.set_secondary_action_label(__("Close"));
+		dialog.set_secondary_action(() => {
+			dialog.hide();
+			reject();
+		});
+		dialog.show();
+	});
+}
+
 function toggle_waybill_field(frm) {
 	const has_waybill = Boolean(frm.doc.project_waybill);
 	frm.set_df_property("project_waybill", "hidden", has_waybill ? 0 : 1);
@@ -985,6 +1099,13 @@ function build_release_order_view_html(data) {
 	if (qty_lines) {
 		push(__("Qty"), qty_lines);
 	}
+	const container_lines = (data.containers || [])
+		.map((row) => row.container_number)
+		.filter(Boolean)
+		.join(", ");
+	if (container_lines) {
+		push(__("Containers"), container_lines);
+	}
 
 	const open_link = `/app/release-order/${encodeURIComponent(data.name)}`;
 	return `<div class="fleeto-release-order-view" style="margin-top:4px;padding:6px 8px;border:1px solid var(--border-color);border-radius:6px;background:var(--control-bg);">
@@ -1013,9 +1134,6 @@ function apply_release_order_defaults(frm) {
 			const data = r.message;
 			if (!data) {
 				return;
-			}
-			if (data.line && !(frm.doc.customer || "").trim()) {
-				frm.set_value("customer", data.line);
 			}
 			if (data.destination && !(frm.doc.yard || "").trim()) {
 				frm.set_value("yard", data.destination);
@@ -1059,34 +1177,6 @@ function set_default_inspected_by(frm) {
 		frm.set_value("inspected_by", frappe.session.user);
 	}
 }
-
-const EIR_DAMAGE_LOCATIONS = [
-	"DOOR SIDE",
-	"RIGHT SIDE",
-	"FRONT SIDE",
-	"LEFT SIDE",
-	"ROOF / TOP",
-	"FLOOR",
-	"INTERIOR",
-	"UNDER SIDE",
-	"EXTERIOR",
-];
-
-const EIR_DAMAGE_TYPES = [
-	"BROKEN",
-	"LOOSE",
-	"CUT",
-	"DENT/BENT",
-	"DIRTY",
-	"FROZEN",
-	"HOLED",
-	"LEAK",
-	"RUSTY",
-	"LABELS",
-	"NAILS",
-	"MISSING",
-	"OIL STAINS",
-];
 
 function toggle_condition_fields(frm) {
 	if (!frm.fields_dict.condition) {
@@ -1155,145 +1245,53 @@ function setup_repair_button(frm) {
 	});
 }
 
+function save_eir_damage_and_sync(frm) {
+	const after = () => {
+		if (frm.is_new() || (frm.doc.condition || "").trim() !== "Damaged") {
+			setup_repair_button(frm);
+			return Promise.resolve();
+		}
+		return frappe
+			.call({
+				method: "fleeto.fleeto.doctype.container_repair.container_repair.sync_repair_from_eir",
+				args: { eir: frm.doc.name },
+			})
+			.then(() => {
+				setup_repair_button(frm);
+			});
+	};
+	if (frm.is_new() || !frm.is_dirty()) {
+		return after();
+	}
+	return frm.save().then(after);
+}
+
 function open_damage_selection_dialog(frm, opts) {
 	opts = opts || {};
-	let selected_location = null;
-	let selected_type = null;
-
-	const option_btn = (value, group) =>
-		`<button type="button" class="btn btn-default fleeto-damage-opt" data-group="${group}" data-value="${frappe.utils.escape_html(
-			value
-		)}" style="display:block;width:100%;margin:0 0 6px;text-align:left;">
-			${frappe.utils.escape_html(value)}
-		</button>`;
-
-	const dialog = new frappe.ui.Dialog({
+	if (!(window.fleeto && fleeto.damage && fleeto.damage.open_selection_dialog)) {
+		frappe.msgprint(__("Damage dialog is not loaded. Hard-refresh and try again."));
+		return;
+	}
+	fleeto.damage.open_selection_dialog({
 		title: __("Damage Selection"),
-		size: "large",
-		fields: [
-			{
-				fieldname: "picker",
-				fieldtype: "HTML",
-			},
-			{
-				fieldname: "photo",
-				label: __("Photo"),
-				fieldtype: "Attach Image",
-			},
-			{
-				fieldname: "notes",
-				label: __("Notes"),
-				fieldtype: "Small Text",
-			},
-		],
-		primary_action_label: __("Add"),
-		primary_action(values) {
-			if (!selected_location || !selected_type) {
-				frappe.msgprint(__("Select Location and Damage Type."));
+		done_label: __("Done"),
+		get_existing: () => frm.doc.damage_details || [],
+		on_add: (payload) => {
+			if (opts.on_add) {
+				opts.on_add(payload);
 				return;
 			}
-			const notes = ((values && values.notes) || "").trim();
-			const photo = ((values && values.photo) || "").trim();
-			const payload = {
-				location: selected_location,
-				damage_type: selected_type,
-				notes,
-				photo,
-			};
-			const add_row = () => {
-				if (opts.on_add) {
-					opts.on_add(payload);
-				} else {
-					frm.add_child("damage_details", payload);
-					frm.refresh_field("damage_details");
-					frappe.show_alert({
-						message: __("Added {0} · {1}", [selected_location, selected_type]),
-						indicator: "green",
-					});
-				}
-				selected_location = null;
-				selected_type = null;
-				dialog.set_value("photo", "");
-				dialog.set_value("notes", "");
-				paint();
-			};
-			const existing = (frm.doc.damage_details || []).some((row) => {
-				return (
-					(row.location || "").trim() === selected_location &&
-					(row.damage_type || "").trim() === selected_type
-				);
-			});
-			if (existing) {
-				frappe.confirm(
-					__("Damage already added: {0} · {1}. Add again?", [
-						selected_location,
-						selected_type,
-					]),
-					() => add_row()
-				);
+			frm.add_child("damage_details", payload);
+			frm.refresh_field("damage_details");
+		},
+		on_done: () => {
+			if (opts.on_done) {
+				opts.on_done();
 				return;
 			}
-			add_row();
-		},
-		secondary_action_label: __("Close"),
-		secondary_action() {
-			dialog.hide();
+			save_eir_damage_and_sync(frm);
 		},
 	});
-
-	dialog.fields_dict.picker.$wrapper.html(`
-		<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
-			<div>
-				<div style="background:#f8d7e3;padding:8px 10px;font-weight:600;margin-bottom:8px;">
-					${__("Location")}
-				</div>
-				<div class="fleeto-damage-locations">
-					${EIR_DAMAGE_LOCATIONS.map((v) => option_btn(v, "location")).join("")}
-				</div>
-			</div>
-			<div>
-				<div style="background:#f8d7e3;padding:8px 10px;font-weight:600;margin-bottom:8px;">
-					${__("Damage Type")}
-				</div>
-				<div class="fleeto-damage-types">
-					${EIR_DAMAGE_TYPES.map((v) => option_btn(v, "type")).join("")}
-				</div>
-			</div>
-		</div>
-		<p class="text-muted" style="margin-top:10px;margin-bottom:8px;">
-			${__("Select Location and Damage Type, optionally add Photo and Notes, then Add.")}
-		</p>
-	`);
-
-	const $wrap = dialog.fields_dict.picker.$wrapper;
-	const paint = () => {
-		$wrap.find(".fleeto-damage-opt").each(function () {
-			const $btn = $(this);
-			const group = $btn.data("group");
-			const value = $btn.data("value");
-			const active =
-				(group === "location" && value === selected_location) ||
-				(group === "type" && value === selected_type);
-			$btn.css({
-				background: active ? "#ffe566" : "",
-				"font-weight": active ? "600" : "",
-			});
-		});
-	};
-
-	$wrap.on("click", ".fleeto-damage-opt", function () {
-		const group = $(this).data("group");
-		const value = $(this).data("value");
-		if (group === "location") {
-			selected_location = value;
-		} else {
-			selected_type = value;
-		}
-		paint();
-	});
-
-	dialog.show();
-	dialog.$wrapper.find(".modal-dialog").css("max-width", "720px");
 }
 
 function same_value(a, b) {
@@ -1388,6 +1386,7 @@ function suggestion_has_changes(frm, data) {
 		["container_type", data.container_type],
 		["yard", data.yard],
 		["customer", data.customer],
+		["project", data.project],
 		["transporter", data.transporter],
 		["vehicle", data.vehicle],
 		["driver", data.driver],
@@ -1412,7 +1411,9 @@ function apply_container_suggestion(frm, data) {
 	if (data.yard) {
 		set_if_changed(frm, "yard", data.yard);
 	}
-	if (data.customer) {
+	if (data.project) {
+		set_if_changed(frm, "project", data.project);
+	} else if (data.customer) {
 		set_if_changed(frm, "customer", data.customer);
 	}
 	if (data.transporter) {
@@ -1640,14 +1641,31 @@ function fetch_last_gate_in(frm) {
 			} else {
 				clear_if_set(frm, "days_in_yard", 0);
 			}
-			if (r.message.customer) {
-				set_if_changed(frm, "customer", r.message.customer);
-			}
 			if (r.message.project && !(frm.doc.project || "").trim()) {
 				set_if_changed(frm, "project", r.message.project);
+			} else if (r.message.customer && !(frm.doc.project || "").trim()) {
+				set_if_changed(frm, "customer", r.message.customer);
 			}
 			suggest_stay_tariff(frm);
 		},
+	});
+}
+
+function fetch_customer_from_project(frm) {
+	if (is_submitted(frm)) {
+		return;
+	}
+	const project = (frm.doc.project || "").trim();
+	if (!project) {
+		return;
+	}
+	frappe.db.get_value("Project", project, "customer", (r) => {
+		if ((frm.doc.project || "").trim() !== project || !r || !r.customer) {
+			return;
+		}
+		if (r.customer !== frm.doc.customer) {
+			frm.set_value("customer", r.customer);
+		}
 	});
 }
 

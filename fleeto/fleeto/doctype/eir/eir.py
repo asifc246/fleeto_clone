@@ -45,6 +45,7 @@ class EIR(Document):
 		self._validate_condition_and_damage()
 		self._lock_out_customer()
 		self._fill_project()
+		self._set_customer_from_project()
 		self._apply_stay_charge()
 		self._apply_waybill_lolo()
 		self._validate_release_order()
@@ -89,15 +90,96 @@ class EIR(Document):
 		if self.container_type:
 			self.create_new_serial_number()
 
+	def on_update(self):
+		self._sync_container_repair_from_damage()
+
+	def on_update_after_submit(self):
+		self._sync_container_repair_from_damage()
+
+	def after_insert(self):
+		self._sync_container_repair_from_damage()
+
 	def on_submit(self):
 		self.create_stock_entry()
 		self._sync_inbound_container_status("Received")
 		self._sync_release_order_counts()
+		self._sync_container_repair_from_damage()
+
+	def before_cancel(self):
+		self._validate_cancel_reason()
 
 	def on_cancel(self):
 		self.cancel_stock_entry()
 		self._sync_inbound_container_status("Expected")
 		self._sync_release_order_counts()
+
+	def _validate_cancel_reason(self):
+		if not self.meta.has_field("cancel_reason"):
+			return
+		if self.flags.get("ignore_eir_cancel_reason"):
+			return
+		reason, detail = normalize_eir_cancel_reason(
+			self.get("cancel_reason"), self.get("cancel_reason_detail")
+		)
+		self.cancel_reason = reason
+		self.cancel_reason_detail = detail
+		updates = {
+			"cancel_reason": reason,
+			"cancel_reason_detail": detail,
+		}
+		if self.meta.has_field("cancel_by") and frappe.db.has_column("EIR", "cancel_by"):
+			if not (self.get("cancel_by") or "").strip():
+				user, _full_name = session_cancel_user()
+				if user:
+					self.cancel_by = user
+					updates["cancel_by"] = user
+		self.db_set(updates, update_modified=False)
+
+	def _sync_container_repair_from_damage(self):
+		if frappe.flags.get("in_container_repair_sync"):
+			return
+		if not self.name or self.is_new():
+			return
+		if not frappe.db.exists("DocType", "Container Repair"):
+			return
+		try:
+			from fleeto.fleeto.doctype.container_repair.container_repair import sync_repair_from_eir
+
+			result = sync_repair_from_eir(self.name)
+		except Exception:
+			frappe.log_error(frappe.get_traceback(), "EIR Container Repair Sync Failed")
+			frappe.msgprint(
+				_("Could not auto-create/update Container Repair. See Error Log."),
+				alert=True,
+				indicator="red",
+			)
+			return
+		if not result or not result.get("name"):
+			return
+		if result.get("created"):
+			frappe.msgprint(
+				_("Container Repair {0} created from damage details.").format(
+					get_link_to_form("Container Repair", result["name"])
+				),
+				alert=True,
+				indicator="green",
+			)
+		elif result.get("updated"):
+			frappe.msgprint(
+				_("Draft Container Repair {0} updated from damage changes.").format(
+					get_link_to_form("Container Repair", result["name"])
+				),
+				alert=True,
+				indicator="blue",
+			)
+		elif not (self.get("container_repair") or "").strip():
+			frappe.msgprint(
+				_("Container Repair {0} linked.").format(
+					get_link_to_form("Container Repair", result["name"])
+				),
+				alert=True,
+				indicator="blue",
+			)
 
 	def _sync_inbound_container_status(self, status: str):
 		if (self.gate_pass_type or "").strip() != "IN":
@@ -148,6 +230,18 @@ class EIR(Document):
 		project = self._project_from_links()
 		if project:
 			self.project = project
+
+	def _set_customer_from_project(self):
+		if cint(self.docstatus) == 1:
+			return
+		if not self.meta.has_field("project") or not self.meta.has_field("customer"):
+			return
+		project = (self.get("project") or "").strip()
+		if not project:
+			return
+		customer = (frappe.db.get_value("Project", project, "customer") or "").strip()
+		if customer:
+			self.customer = customer
 
 	def _last_in_row(self):
 		container = (self.container_number or "").strip()
@@ -790,6 +884,61 @@ class EIR(Document):
 			)
 
 
+EIR_CANCEL_REASONS = (
+	"Container Change",
+	"Route Change",
+	"Container and Route Change",
+	"Other",
+)
+
+
+def session_cancel_user():
+	user = frappe.session.user
+	if not user or user == "Guest":
+		return None, None
+	full_name = frappe.db.get_value("User", user, "full_name") or user
+	return user, full_name
+
+
+def normalize_eir_cancel_reason(reason: str | None, detail: str | None = None) -> tuple[str, str]:
+	reason = (reason or "").strip()
+	detail = (detail or "").strip()
+	if not reason:
+		frappe.throw(_("Cancel Reason is required."), title=_("Cancel Reason Required"))
+	if reason not in EIR_CANCEL_REASONS:
+		frappe.throw(_("Invalid Cancel Reason: {0}").format(reason))
+	if reason == "Other" and not detail:
+		frappe.throw(
+			_("Please specify the cancel reason detail."),
+			title=_("Cancel Reason Detail Required"),
+		)
+	if reason != "Other" and not detail:
+		detail = ""
+	return reason, detail
+
+
+@frappe.whitelist()
+def set_eir_cancel_reason(
+	eir: str | None = None, cancel_reason: str | None = None, cancel_reason_detail: str | None = None
+):
+	eir = (eir or "").strip()
+	if not eir:
+		frappe.throw(_("EIR is required."))
+	doc = frappe.get_doc("EIR", eir)
+	doc.check_permission("write")
+	if cint(doc.docstatus) != 1:
+		frappe.throw(_("EIR must be submitted before it can be canceled."))
+	reason, detail = normalize_eir_cancel_reason(cancel_reason, cancel_reason_detail)
+	doc.db_set(
+		{
+			"cancel_reason": reason,
+			"cancel_reason_detail": detail,
+		},
+		update_modified=False,
+	)
+	return {"cancel_reason": reason, "cancel_reason_detail": detail}
+
+
 def _exception_message(exc):
 	msg = frappe.as_unicode(exc)
 	if msg:
@@ -964,7 +1113,12 @@ def get_container_defaults(container_number: str | None = None):
 	waybill = _latest_waybill_for_container(container)
 	if waybill:
 		result.project_waybill = waybill.name
+		result.project = (waybill.project or "").strip() or None
 		result.customer = waybill.customer
+		if result.project:
+			project_customer = (frappe.db.get_value("Project", result.project, "customer") or "").strip()
+			if project_customer:
+				result.customer = project_customer
 		result.transporter = waybill.transporter
 		result.vehicle = waybill.vehicle
 		result.driver = waybill.driver
@@ -1010,6 +1164,7 @@ def _latest_waybill_for_container(container: str):
 	select_fields = [
 		"pw.name",
 		"pw.customer",
+		"pw.project",
 		"pw.transporter",
 		"pw.vehicle",
 		"pw.driver",
@@ -1379,9 +1534,11 @@ def _customer_from_in_row(row):
 		inbound = (getattr(row, "inbound_entry", None) or "").strip()
 	if not inbound or not frappe.db.exists("DocType", "Inbound Entry"):
 		return ""
-	line = (frappe.db.get_value("Inbound Entry", inbound, "line") or "").strip()
-	if line:
-		return line
+	project = (frappe.db.get_value("Inbound Entry", inbound, "project") or "").strip()
+	if project:
+		project_customer = (frappe.db.get_value("Project", project, "customer") or "").strip()
+		if project_customer:
+			return project_customer
 	return (frappe.db.get_value("Inbound Entry", inbound, "agent") or "").strip()
 
 

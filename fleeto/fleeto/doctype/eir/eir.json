@@ -35,6 +35,9 @@
   "container_repair",
   "stock_entry_ref",
   "remarks",
+  "cancel_reason",
+  "cancel_reason_detail",
+  "cancel_by",
   "section_break_stay",
   "stay_tariff_link",
   "stay_tariff",
@@ -90,6 +93,7 @@
    "reqd": 1
   },
   {
+   "fetch_from": "project.customer",
    "fieldname": "customer",
    "fieldtype": "Link",
    "in_list_view": 1,
@@ -244,6 +248,33 @@
    "fieldname": "remarks",
    "fieldtype": "Data",
    "label": "Remarks"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "cancel_reason",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Cancel Reason",
+   "no_copy": 1,
+   "options": "\nContainer Change\nRoute Change\nContainer and Route Change\nOther",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "cancel_reason_detail",
+   "fieldtype": "Small Text",
+   "label": "Cancel Reason Detail",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "cancel_by",
+   "fieldtype": "Link",
+   "label": "Cancelled By",
+   "no_copy": 1,
+   "options": "User",
+   "read_only": 1
   },
   {
    "depends_on": "eval:doc.gate_pass_type=='OUT'",

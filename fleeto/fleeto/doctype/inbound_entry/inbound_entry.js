@@ -5,11 +5,6 @@ frappe.ui.form.on("Inbound Entry", {
 				customer_group: "Agent",
 			},
 		}));
-		frm.set_query("line", () => ({
-			filters: {
-				customer_group: "Shiping Line",
-			},
-		}));
 	},
 	onload(frm) {
 		setup_container_link_validation(frm);
@@ -465,7 +460,7 @@ function open_add_containers_dialog(frm) {
 				reqd: 1,
 				cannot_get_next_row: false,
 				in_place_edit: true,
-				data: [{ container_number: "", size: "" }],
+				data: [{ container_number: "", size: "", type: "" }],
 				fields: [
 					{
 						fieldname: "container_number",
@@ -473,6 +468,7 @@ function open_add_containers_dialog(frm) {
 						fieldtype: "Data",
 						in_list_view: 1,
 						reqd: 1,
+						columns: 3,
 					},
 					{
 						fieldname: "size",
@@ -480,6 +476,16 @@ function open_add_containers_dialog(frm) {
 						fieldtype: "Select",
 						options: CONTAINER_SIZES.join("\n"),
 						in_list_view: 1,
+						columns: 2,
+					},
+					{
+						fieldname: "type",
+						label: __("Type"),
+						fieldtype: "Link",
+						options: "Container Type",
+						in_list_view: 1,
+						reqd: 1,
+						columns: 2,
 					},
 				],
 			},
@@ -497,10 +503,16 @@ function open_add_containers_dialog(frm) {
 				.map((row) => ({
 					container_number: (row.container_number || "").trim(),
 					size: (row.size || "").trim(),
+					type: (row.type || "").trim(),
 				}))
 				.filter((row) => row.container_number);
 			if (!rows.length) {
 				frappe.msgprint(__("Add at least one container."));
+				return;
+			}
+			const missing_type = rows.filter((row) => !row.type);
+			if (missing_type.length) {
+				frappe.msgprint(__("Select Type for every container."));
 				return;
 			}
 			dialog.hide();

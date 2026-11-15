@@ -140,6 +140,95 @@ def _update_way_bill_duration_kpis(way_bill) -> None:
 		way_bill.total_billable_hours = loading_hours + delivery_hours
 
 
+def _parse_damage_details(damage_details):
+	if not damage_details:
+		return []
+	if isinstance(damage_details, str):
+		damage_details = frappe.parse_json(damage_details)
+	if not isinstance(damage_details, list):
+		return []
+	rows = []
+	for row in damage_details:
+		if not isinstance(row, dict):
+			continue
+		location = (row.get("location") or "").strip()
+		damage_type = (row.get("damage_type") or "").strip()
+		if not location or not damage_type:
+			continue
+		rows.append(
+			{
+				"location": location,
+				"damage_type": damage_type,
+				"photo": (row.get("photo") or "").strip() or None,
+				"notes": (row.get("notes") or "").strip() or None,
+			}
+		)
+	return rows
+
+
+def _parse_container_conditions(container_conditions, fallback_condition=None, fallback_damage=None):
+	rows = []
+	if container_conditions:
+		if isinstance(container_conditions, str):
+			container_conditions = frappe.parse_json(container_conditions)
+		if isinstance(container_conditions, list):
+			for row in container_conditions:
+				if not isinstance(row, dict):
+					continue
+				container_number = (row.get("container_number") or "").strip()
+				if not container_number:
+					continue
+				condition = (row.get("condition") or "").strip() or "Sound"
+				if condition not in ("Sound", "Damaged", "Unclean"):
+					frappe.throw(
+						_("Invalid condition for container {0}: {1}").format(container_number, condition)
+					)
+				damage_rows = _parse_damage_details(row.get("damage_details"))
+				if condition == "Damaged" and not damage_rows:
+					frappe.throw(
+						_("Add at least one damage line for container {0}.").format(container_number)
+					)
+				rows.append(
+					{
+						"container_number": container_number,
+						"condition": condition,
+						"damage_details": damage_rows if condition == "Damaged" else [],
+					}
+				)
+
+	if rows:
+		return rows
+
+	condition = (fallback_condition or "").strip() or None
+	damage_rows = _parse_damage_details(fallback_damage)
+	if condition == "Damaged" and not damage_rows:
+		frappe.throw(_("Add at least one damage line when condition is Damaged."))
+	if condition and condition not in ("Sound", "Damaged", "Unclean"):
+		frappe.throw(_("Invalid container condition: {0}").format(condition))
+	if not condition:
+		return []
+	return [
+		{
+			"container_number": "*",
+			"condition": condition,
+			"damage_details": damage_rows if condition == "Damaged" else [],
+		}
+	]
+
+
+def _container_condition_map(parsed_rows):
+	by_container = {}
+	wildcard = None
+	for row in parsed_rows or []:
+		number = (row.get("container_number") or "").strip()
+		if number == "*":
+			wildcard = row
+			continue
+		if number:
+			by_container[number] = row
+	return by_container, wildcard
+
+
 @frappe.whitelist()
 def advance_way_bill_status(
 	way_bill_name: str,
@@ -147,6 +236,9 @@ def advance_way_bill_status(
 	eir_remarks: str | None = None,
 	pod_attachment: str | None = None,
 	pod_received: int | None = None,
+	container_condition: str | None = None,
+	damage_details: str | list | None = None,
+	container_conditions: str | list | None = None,
 ):
 	if not way_bill_name:
 		frappe.throw(_("Project Waybill name is required."))
@@ -173,9 +265,48 @@ def advance_way_bill_status(
 
 	from fleeto.api.eir_automation import auto_create_eirs_for_waybill
 
-	created_eirs = auto_create_eirs_for_waybill(
-		way_bill, requested_status, remarks=(eir_remarks or "").strip() or None
+	has_containers = any(
+		(row.get("container_number") or "").strip() for row in (way_bill.get("containers") or [])
 	)
+	has_materials = any(
+		(row.get("material") or row.get("unique_name") or "").strip()
+		for row in (way_bill.get("material_details") or [])
+	)
+
+	parsed_conditions = _parse_container_conditions(container_conditions, container_condition, damage_details)
+
+	op_activity = (way_bill.get("operation_activity") or "").strip()
+	if (
+		has_containers
+		and requested_status == "Delivered"
+		and op_activity.lower() == "shipping line"
+		and not parsed_conditions
+	):
+		frappe.throw(_("Select Sound or Damaged for Shipping Line delivery."))
+
+	if has_containers and requested_status == "Delivered" and op_activity.lower() == "shipping line":
+		waybill_numbers = {
+			(row.get("container_number") or "").strip()
+			for row in (way_bill.get("containers") or [])
+			if (row.get("container_number") or "").strip()
+		}
+		by_container, wildcard = _container_condition_map(parsed_conditions)
+		if not wildcard:
+			missing = sorted(waybill_numbers - set(by_container.keys()))
+			if missing:
+				frappe.throw(_("Missing condition for container(s): {0}").format(", ".join(missing)))
+			unknown = sorted(set(by_container.keys()) - waybill_numbers)
+			if unknown:
+				frappe.throw(_("Unknown container(s) in condition list: {0}").format(", ".join(unknown)))
+
+	created_eirs = []
+	if has_containers:
+		created_eirs = auto_create_eirs_for_waybill(
+			way_bill,
+			requested_status,
+			remarks=(eir_remarks or "").strip() or None,
+			container_conditions=parsed_conditions,
+		)
 
 	uploaded_pod = (pod_attachment or "").strip()
 	if requested_status == "Delivered" and pod_received is not None:
@@ -204,7 +335,14 @@ def advance_way_bill_status(
 
 	way_bill.status = requested_status
 	apply_way_bill_status_timestamps(way_bill, previous_status=current_status)
+	way_bill.flags.material_gates_finalized = []
 	way_bill.save()
+
+	finalized_materials = []
+	if has_materials:
+		finalized_materials = list(way_bill.flags.get("material_gates_finalized") or [])
+		if not finalized_materials:
+			finalized_materials = way_bill.finalize_materials_for_status() or []
 
 	if requested_status == "Delivered" and uploaded_pod:
 		_link_pod_file(way_bill.name, uploaded_pod)
@@ -213,6 +351,7 @@ def advance_way_bill_status(
 		"status": way_bill.status,
 		"next_status": get_next_way_bill_status(way_bill.status),
 		"created_eirs": created_eirs,
+		"finalized_materials": finalized_materials,
 	}
 
 

@@ -2,7 +2,7 @@
  "actions": [],
  "allow_rename": 1,
  "autoname": "CRO.YY.MM.####",
- "creation": "2026-10-15 10:40:00.000000",
+ "creation": "2026-10-15 10:40:00",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -22,6 +22,8 @@
   "amended_from",
   "section_break_qty",
   "quantities",
+  "section_break_containers",
+  "containers",
   "section_break_notes",
   "remarks"
  ],
@@ -103,6 +105,7 @@
    "hidden": 1,
    "in_list_view": 1,
    "label": "Booked",
+   "no_copy": 1,
    "non_negative": 1,
    "print_hide": 1,
    "read_only": 1
@@ -115,6 +118,7 @@
    "hidden": 1,
    "in_list_view": 1,
    "label": "Released",
+   "no_copy": 1,
    "non_negative": 1,
    "print_hide": 1,
    "read_only": 1
@@ -127,6 +131,7 @@
    "hidden": 1,
    "in_list_view": 1,
    "label": "Balance",
+   "no_copy": 1,
    "non_negative": 1,
    "print_hide": 1,
    "read_only": 1
@@ -155,6 +160,20 @@
    "reqd": 1
   },
   {
+   "fieldname": "section_break_containers",
+   "fieldtype": "Section Break",
+   "label": "Released Containers"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "containers",
+   "fieldtype": "Table",
+   "label": "Released Containers",
+   "no_copy": 1,
+   "options": "Release Order Container",
+   "read_only": 1
+  },
+  {
    "fieldname": "section_break_notes",
    "fieldtype": "Section Break"
   },
@@ -174,7 +193,7 @@
    "link_fieldname": "release_order"
   }
  ],
- "modified": "2026-10-15 10:40:00.000000",
+ "modified": "2026-11-04 13:42:16.213451",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Release Order",

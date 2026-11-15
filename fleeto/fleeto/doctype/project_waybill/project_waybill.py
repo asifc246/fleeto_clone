@@ -58,7 +58,7 @@ class ProjectWaybill(Document):
 		self._sync_invoicing_status_from_project()
 		self._sync_route_billing_amounts()
 		self._validate_containers()
-		self._validate_container_renames_against_eir()
+		self._validate_eir_recreation_required()
 		self.apply_auto_route_container_filter()
 		self._validate_row_limits()
 		self._validate_duplicate_route_activities()
@@ -81,7 +81,7 @@ class ProjectWaybill(Document):
 		self.validate_project_hold()
 
 	def before_update_after_submit(self):
-		self._validate_container_renames_against_eir()
+		self._validate_eir_recreation_required()
 		self._validate_row_limits()
 		self._sync_pod_audit_fields()
 		self._sync_fleet_after_submit()
@@ -94,6 +94,8 @@ class ProjectWaybill(Document):
 		validate_way_bill_status_transition(self)
 		apply_way_bill_status_timestamps(self)
 		self.sync_containers_to_sales_order()
+		self.sync_materials_to_sales_order()
+		self.set_material_movement()
 
 	def _sync_transporter_from_vehicle(self):
 		"""If the transporter is empty, take it from the Vehicle master."""
@@ -198,47 +200,33 @@ class ProjectWaybill(Document):
 			self.pod_skipped_by = frappe.session.user
 			self.pod_skipped_on = now_datetime()
 
-	def _validate_container_renames_against_eir(self):
+	def _validate_eir_recreation_required(self):
 		if self.is_new() or not self.name:
 			return
-		saved = {
-			row.name: (row.container_number or "").strip()
-			for row in frappe.get_all(
-				"Waybill Container",
-				filters={"parent": self.name, "parenttype": "Project Waybill"},
-				fields=["name", "container_number"],
-			)
-		}
-		if not saved:
+		if self.flags.get("eir_recreation_applied"):
 			return
-		for row in self.get("containers") or []:
-			row_name = (row.name or "").strip()
-			if not row_name or row_name not in saved:
-				continue
-			old = saved[row_name]
-			new = (row.container_number or "").strip()
-			if not old or not new or old.upper() == new.upper():
-				continue
-			eirs = frappe.get_all(
-				"EIR",
-				filters={
-					"project_waybill": self.name,
-					"container_number": old,
-					"docstatus": ["<", 2],
-				},
-				fields=["name"],
-				order_by="creation asc",
-			)
-			if not eirs:
-				continue
-			links = ", ".join(get_link_to_form("EIR", eir.name) for eir in eirs)
-			frappe.throw(
-				_(
-					"Cannot change container {0} to {1} because EIR(s) already exist: {2}. "
-					"Cancel those EIRs first, or keep the original container number."
-				).format(old, new, links),
-				title=_("Container Linked to EIR"),
-			)
+		if cint(self.docstatus) not in (0, 1):
+			return
+
+		from fleeto.api.eir_automation import _build_recreation_plan
+
+		items = _build_recreation_plan(
+			self.name,
+			containers=[row.as_dict() for row in (self.get("containers") or [])],
+			route_details=[row.as_dict() for row in (self.get("route_details") or [])],
+		)
+		if not items:
+			return
+
+		links = ", ".join(get_link_to_form("EIR", item["old_eir"]) for item in items)
+		frappe.throw(
+			_(
+				"Container or route changes invalidate EIR(s): {0}. "
+				"Confirm EIR recreation in the review dialog (requires Advanced Updation role), "
+				"then save again."
+			).format(links),
+			title=_("EIR Recreation Required"),
+		)
 
 	def on_submit(self):
 		if cint(self.outsource_transport):
@@ -1481,66 +1469,111 @@ class ProjectWaybill(Document):
 		self.weight = sum(row.qty or 0.0 for row in rows)
 		self.truck_qty = len(rows)
 
+	def _material_gate_allows_out(self):
+		from fleeto.api.project_waybill import (
+			WAY_BILL_STATUS_ORDER,
+			_normalize_way_bill_status,
+			_status_index,
+		)
+
+		status = _normalize_way_bill_status(self.status)
+		if status in ("Completed",):
+			return True
+		idx = _status_index(status)
+		leave_idx = WAY_BILL_STATUS_ORDER.index("Leave")
+		return idx is not None and idx >= leave_idx
+
+	def _material_gate_allows_in(self):
+		from fleeto.api.project_waybill import _normalize_way_bill_status
+
+		status = _normalize_way_bill_status(self.status)
+		return status in ("Delivered", "Completed")
+
 	def sync_materials_to_sales_order(self):
 		"""
-		Syncs material_in and material_out check statuses from Project Waybill
-		back to Sales Order's material child table (Booking Material Details).
+		Syncs material_in and material_out to the Sales Order material child table.
+		Gates by waybill status (mirror EIR): material_out from Leave+, material_in on Delivered.
 		Matches rows primarily by unique_name, then by (material + customer_name).
+		Returns list of gates applied in this call.
 		"""
+		finalized = []
+		self.flags.material_gates_finalized = finalized
+
 		if not self.booking_number:
-			return
+			return finalized
 
 		so = frappe.get_doc("Sales Order", self.booking_number)
 
-		# Replace 'custom_material_details' with the exact fieldname on your Sales Order
 		so_materials = so.get("custom_material_details") or so.get("material_details") or []
 		if not so_materials:
-			return
+			return finalized
 
+		allow_out = self._material_gate_allows_out()
+		allow_in = self._material_gate_allows_in()
 		updated = False
 
 		for wb_m in self.get("material_details") or []:
 			wb_in = cint(wb_m.get("material_in"))
 			wb_out = cint(wb_m.get("material_out"))
+			push_in = bool(wb_in and allow_in)
+			push_out = bool(wb_out and allow_out)
 
-			# Only sync if at least one check is marked
-			if not wb_in and not wb_out:
+			if not push_in and not push_out:
 				continue
 
 			wb_unique = (wb_m.get("unique_name") or "").strip()
-			wb_material = (wb_m.get("material") or "").strip().upper()
-			wb_customer = (wb_m.get("customer_name") or "").strip().upper()
+			wb_material = (wb_m.get("material") or "").strip()
+			wb_customer = (wb_m.get("customer_name") or "").strip()
+			wb_material_key = wb_material.upper()
+			wb_customer_key = wb_customer.upper()
 
 			target_row = None
 
-			# 1. Match by unique_name if available
 			if wb_unique:
 				for sm in so_materials:
 					if (sm.get("unique_name") or "").strip() == wb_unique:
 						target_row = sm
 						break
 
-			# 2. Fallback: Match by material and customer_name
-			if not target_row and wb_material:
+			if not target_row and wb_material_key:
 				for sm in so_materials:
 					sm_material = (sm.get("material") or "").strip().upper()
 					sm_customer = (sm.get("customer_name") or "").strip().upper()
-					if sm_material == wb_material and (not wb_customer or sm_customer == wb_customer):
+					if sm_material == wb_material_key and (
+						not wb_customer_key or sm_customer == wb_customer_key
+					):
 						target_row = sm
 						break
 
-			# 3. Apply the checked states (preserves existing 1s with OR assignment)
-			if target_row:
-				change = False
-				if wb_in and not cint(target_row.get("material_in")):
-					target_row.material_in = 1
-					change = True
-				if wb_out and not cint(target_row.get("material_out")):
-					target_row.material_out = 1
-					change = True
+			if not target_row:
+				continue
 
-				if change:
-					updated = True
+			change = False
+			if push_in and not cint(target_row.get("material_in")):
+				target_row.material_in = 1
+				change = True
+				finalized.append(
+					{
+						"unique_name": wb_unique,
+						"material": wb_material,
+						"customer_name": wb_customer,
+						"gate": "in",
+					}
+				)
+			if push_out and not cint(target_row.get("material_out")):
+				target_row.material_out = 1
+				change = True
+				finalized.append(
+					{
+						"unique_name": wb_unique,
+						"material": wb_material,
+						"customer_name": wb_customer,
+						"gate": "out",
+					}
+				)
+
+			if change:
+				updated = True
 
 		if updated:
 			if so.docstatus == 1:
@@ -1548,6 +1581,14 @@ class ProjectWaybill(Document):
 				so.save(ignore_permissions=True)
 			else:
 				so.save(ignore_permissions=True)
+
+		self.flags.material_gates_finalized = finalized
+		return finalized
+
+	def finalize_materials_for_status(self):
+		self.set_material_movement()
+		finalized = self.sync_materials_to_sales_order()
+		return finalized
 
 	def unlink_materials_from_sales_order(self):
 		"""
@@ -1579,27 +1620,44 @@ class ProjectWaybill(Document):
 			pluck="name",
 		)
 
-		# 2. Map existing active flags from other sibling waybills
+		# 2. Map active flags from siblings that have reached the matching gate status
+		from fleeto.api.project_waybill import (
+			WAY_BILL_STATUS_ORDER,
+			_normalize_way_bill_status,
+			_status_index,
+		)
+
 		other_in_keys = set()
 		other_out_keys = set()
+		leave_idx = WAY_BILL_STATUS_ORDER.index("Leave")
 
 		if sibling_wb_names:
-			sibling_materials = frappe.get_all(
-				"Waybill Material Details",
-				filters={"parent": ["in", sibling_wb_names], "parenttype": "Project Waybill"},
-				fields=["unique_name", "material", "customer_name", "material_in", "material_out"],
+			sibling_rows = frappe.db.sql(
+				"""
+				select m.unique_name, m.material, m.customer_name, m.material_in, m.material_out, pw.status
+				from `tabWaybill Material Details` m
+				inner join `tabProject Waybill` pw on pw.name = m.parent
+				where m.parent in %(parents)s and m.parenttype = 'Project Waybill'
+				""",
+				{"parents": sibling_wb_names},
+				as_dict=True,
 			)
 
-			for sm in sibling_materials:
+			for sm in sibling_rows:
 				key = (sm.get("unique_name") or "").strip()
 				if not key:
 					mat = (sm.get("material") or "").strip().upper()
 					cust = (sm.get("customer_name") or "").strip().upper()
 					key = f"{mat}::{cust}"
 
-				if cint(sm.get("material_in")):
+				status = _normalize_way_bill_status(sm.get("status"))
+				idx = _status_index(status)
+				allows_out = status == "Completed" or (idx is not None and idx >= leave_idx)
+				allows_in = status in ("Delivered", "Completed")
+
+				if cint(sm.get("material_in")) and allows_in:
 					other_in_keys.add(key)
-				if cint(sm.get("material_out")):
+				if cint(sm.get("material_out")) and allows_out:
 					other_out_keys.add(key)
 
 		updated = False

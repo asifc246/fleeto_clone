@@ -1,8 +1,5 @@
 frappe.ui.form.on("Release Order", {
 	setup(frm) {
-		frm.set_query("line", () => ({
-			filters: { customer_group: "Shiping Line", disabled: 0 },
-		}));
 		frm.set_query("shipper", () => ({
 			filters: { disabled: 0 },
 		}));
@@ -20,9 +17,6 @@ frappe.ui.form.on("Release Order", {
 					gate_pass_type: "OUT",
 					release_order: frm.doc.name,
 				};
-				if (frm.doc.line) {
-					values.customer = frm.doc.line;
-				}
 				if (frm.doc.destination) {
 					values.yard = frm.doc.destination;
 				}

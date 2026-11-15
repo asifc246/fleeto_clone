@@ -2,6 +2,7 @@ const STATUS_COLORS = {
 	"In Yard": "#0f766e",
 	"In Transit": "#c2410c",
 	"Moved Out": "#94a3b8",
+	Canceled: "#9f1239",
 };
 
 const DWELL_COLORS = {
@@ -14,6 +15,8 @@ const LATEST_ROW = {
 	"In Yard": { bg: "#ecfdf5", border: "#0f766e" },
 	"In Transit": { bg: "#fff1e7", border: "#c2410c" },
 };
+
+const CANCELED_ROW = { bg: "#fff1f2", border: "#9f1239" };
 
 frappe.query_reports["Container Movement"] = {
 	filters: [
@@ -179,6 +182,19 @@ frappe.query_reports["Container Movement"] = {
 			fieldtype: "Check",
 			default: 0,
 		},
+		{
+			fieldname: "show_canceled",
+			label: __("Show Canceled EIR"),
+			fieldtype: "Check",
+			default: 0,
+		},
+		{
+			fieldname: "row_limit",
+			label: __("Row Limit"),
+			fieldtype: "Int",
+			default: 100,
+			hidden: 1,
+		},
 	],
 
 	onload(report) {
@@ -189,6 +205,8 @@ frappe.query_reports["Container Movement"] = {
 				<span style="color:${STATUS_COLORS["In Transit"]};font-weight:600;">●</span> ${__("In Transit")}
 				&nbsp;&nbsp;
 				<span style="color:${STATUS_COLORS["Moved Out"]};font-weight:600;">●</span> ${__("Moved Out")}
+				&nbsp;&nbsp;
+				<span style="color:${STATUS_COLORS.Canceled};font-weight:600;">●</span> ${__("Canceled")}
 				&nbsp;|&nbsp;
 				<span style="color:${DWELL_COLORS.fresh};font-weight:600;">●</span> Fresh 0–2
 				&nbsp;&nbsp;
@@ -198,7 +216,23 @@ frappe.query_reports["Container Movement"] = {
 			</span>`
 		);
 
+		setup_container_movement_paging(report);
 		report.export_report = () => export_container_movement_with_columns(report);
+
+		if (!report._cm_refresh_wrapped) {
+			report._cm_refresh_wrapped = true;
+			const original_refresh = report.refresh.bind(report);
+			report.refresh = function (...args) {
+				if (report.$cm_paging) {
+					report.$cm_paging.hide();
+				}
+				return original_refresh(...args);
+			};
+		}
+	},
+
+	after_datatable_render() {
+		update_container_movement_paging(frappe.query_report);
 	},
 
 	formatter(value, row, column, data, default_formatter) {
@@ -213,32 +247,45 @@ frappe.query_reports["Container Movement"] = {
 				String(value)
 			)}</span>`;
 		} else if (column.fieldname === "current_status" && value) {
-			const is_latest = cint(data.is_latest);
-			const status = is_latest ? String(value).trim() : __("Moved Out");
-			const color =
-				STATUS_COLORS[is_latest ? String(value).trim() : "Moved Out"] || "#374151";
-			if (is_latest) {
+			if (cint(data.is_canceled)) {
 				content = `<span style="
 					display:inline-block;
 					padding:2px 10px;
 					border-radius:999px;
-					background:${color};
-					color:#fff;
+					background:#9f123918;
+					color:#9f1239;
 					font-weight:600;
 					font-size:12px;
 					line-height:1.4;
-				">${frappe.utils.escape_html(status)}</span>`;
+				">${frappe.utils.escape_html(String(value))}</span>`;
 			} else {
-				content = `<span style="
-					display:inline-block;
-					padding:2px 10px;
-					border-radius:999px;
-					background:${color}18;
-					color:${color};
-					font-weight:500;
-					font-size:12px;
-					line-height:1.4;
-				">${frappe.utils.escape_html(status)}</span>`;
+				const is_latest = cint(data.is_latest);
+				const status = is_latest ? String(value).trim() : __("Moved Out");
+				const color =
+					STATUS_COLORS[is_latest ? String(value).trim() : "Moved Out"] || "#374151";
+				if (is_latest) {
+					content = `<span style="
+						display:inline-block;
+						padding:2px 10px;
+						border-radius:999px;
+						background:${color};
+						color:#fff;
+						font-weight:600;
+						font-size:12px;
+						line-height:1.4;
+					">${frappe.utils.escape_html(status)}</span>`;
+				} else {
+					content = `<span style="
+						display:inline-block;
+						padding:2px 10px;
+						border-radius:999px;
+						background:${color}18;
+						color:${color};
+						font-weight:500;
+						font-size:12px;
+						line-height:1.4;
+					">${frappe.utils.escape_html(status)}</span>`;
+				}
 			}
 		} else if (column.fieldname === "movement_path" && value && value !== "—") {
 			const safe = frappe.utils.escape_html(String(value));
@@ -255,26 +302,44 @@ frappe.query_reports["Container Movement"] = {
 				font-family:ui-monospace, SFMono-Regular, Menlo, monospace;
 			">${safe}</span>`;
 		} else if (column.fieldname === "dwell_days") {
-			const days = cint(value);
-			const color =
-				days >= 7
-					? DWELL_COLORS.critical
-					: days >= 3
-					? DWELL_COLORS.watch
-					: DWELL_COLORS.fresh;
-			const label = days === 1 ? __("1 day") : __("{0} days", [days]);
-			content = `<span style="
-				display:inline-block;
-				padding:2px 10px;
-				border-radius:999px;
-				background:${color}18;
-				color:${color};
-				font-weight:600;
-				font-size:12px;
-				line-height:1.4;
-				min-width:3.5rem;
-				text-align:center;
-			">${frappe.utils.escape_html(label)}</span>`;
+			if (String(data.current_status || "").trim() === "In Transit") {
+				content = `<span style="color:#8a95a0;font-weight:600;">—</span>`;
+			} else {
+				const days = cint(value);
+				const color =
+					days >= 7
+						? DWELL_COLORS.critical
+						: days >= 3
+						? DWELL_COLORS.watch
+						: DWELL_COLORS.fresh;
+				const label = days === 1 ? __("1 day") : __("{0} days", [days]);
+				content = `<span style="
+					display:inline-block;
+					padding:2px 10px;
+					border-radius:999px;
+					background:${color}18;
+					color:${color};
+					font-weight:600;
+					font-size:12px;
+					line-height:1.4;
+					min-width:3.5rem;
+					text-align:center;
+				">${frappe.utils.escape_html(label)}</span>`;
+			}
+		} else if (column.fieldname === "cancel_reason" && value) {
+			content = `<span style="color:#9f1239;font-weight:500;">${frappe.utils.escape_html(
+				String(value)
+			)}</span>`;
+		}
+
+		if (cint(data.is_canceled)) {
+			return `<div style="
+				background:${CANCELED_ROW.bg};
+				margin:-0.5rem -0.625rem;
+				padding:0.5rem 0.625rem;
+				border-left:3px solid ${CANCELED_ROW.border};
+				color:#9f1239;
+			">${content}</div>`;
 		}
 
 		if (!cint(data.is_latest)) {
@@ -294,6 +359,118 @@ frappe.query_reports["Container Movement"] = {
 function cint(v) {
 	const n = parseInt(v, 10);
 	return isNaN(n) ? 0 : n;
+}
+
+const CM_PAGING_VALUES = [100, 200, 300, 2500];
+
+function setup_container_movement_paging(report) {
+	if (report._cm_paging_ready) {
+		return;
+	}
+	report._cm_paging_ready = true;
+	report._cm_page_count = 100;
+
+	report.$cm_paging = $(`
+		<div class="list-paging-area level cm-paging-area" style="display:none;margin-top:8px;">
+			<div class="level-left">
+				<div class="btn-group">
+					${CM_PAGING_VALUES.map(
+						(value) => `
+						<button type="button" class="btn btn-default btn-sm btn-paging"
+							data-value="${value}">
+							${value}
+						</button>
+					`
+					).join("")}
+				</div>
+			</div>
+			<div class="level-right">
+				<button type="button" class="btn btn-default btn-sm btn-more">
+					${__("Show More")}
+				</button>
+				<button type="button" class="btn btn-default btn-sm btn-show-all" style="margin-left:8px;">
+					${__("Show All")}
+				</button>
+			</div>
+		</div>
+	`);
+	if (report.$report?.length) {
+		report.$cm_paging.insertAfter(report.$report);
+	} else {
+		report.$cm_paging.appendTo(report.page.main);
+	}
+
+	mark_container_movement_paging_btn(report, report._cm_page_count);
+
+	report.$cm_paging.on("click", ".btn-paging", (e) => {
+		const value = cint($(e.currentTarget).data("value")) || 100;
+		report._cm_page_count = value;
+		mark_container_movement_paging_btn(report, value);
+		report.set_filter_value("row_limit", value);
+	});
+
+	report.$cm_paging.on("click", ".btn-more", () => {
+		const step = report._cm_page_count || 100;
+		const current = cint(report.get_filter_value("row_limit")) || step;
+		report.set_filter_value("row_limit", current + step);
+	});
+
+	report.$cm_paging.on("click", ".btn-show-all", () => {
+		report.set_filter_value("row_limit", 0);
+	});
+
+	(report.filters || []).forEach((f) => {
+		if (!f?.df || f.df.fieldname === "row_limit") {
+			return;
+		}
+		const prev = f.df.on_change;
+		f.df.on_change = () => {
+			report._cm_page_count = 100;
+			mark_container_movement_paging_btn(report, 100);
+			const lim = report.get_filter("row_limit");
+			if (lim && cint(lim.get_value()) !== 100) {
+				lim.set_input(100);
+			}
+			if (prev) {
+				prev(report);
+			}
+		};
+	});
+}
+
+function mark_container_movement_paging_btn(report, value) {
+	if (!report?.$cm_paging?.length) {
+		return;
+	}
+	report.$cm_paging.find(".btn-paging").removeClass("btn-info");
+	report.$cm_paging.find(`.btn-paging[data-value="${value}"]`).addClass("btn-info");
+}
+
+function update_container_movement_paging(report) {
+	if (!report?.$cm_paging?.length) {
+		return;
+	}
+	const meta = report.$status?.find(".cm-page-meta");
+	const has_more = cint(meta?.attr("data-has-more"));
+	const total = cint(meta?.attr("data-total"));
+	if (!total) {
+		report.$cm_paging.hide();
+		return;
+	}
+
+	report.$cm_paging.show();
+	report.$cm_paging.find(".btn-more").toggle(!!has_more);
+	report.$cm_paging.find(".btn-show-all").toggle(!!has_more);
+
+	const limit = cint(report.get_filter_value("row_limit"));
+	if (limit <= 0) {
+		report.$cm_paging.find(".btn-paging").removeClass("btn-info");
+	} else if (CM_PAGING_VALUES.includes(limit)) {
+		mark_container_movement_paging_btn(report, limit);
+		report._cm_page_count = limit;
+	} else {
+		mark_container_movement_paging_btn(report, report._cm_page_count || 100);
+	}
 }
 
 function export_container_movement_with_columns(report) {
@@ -346,19 +523,18 @@ function export_container_movement_with_columns(report) {
 				return;
 			}
 
-			const filters = report.get_filter_values(true);
+			const filters = report.get_filter_values(true) || {};
+			filters.row_limit = 0;
 			const applied_filters = {};
 			Object.entries(filters || {}).forEach(([key, value]) => {
+				if (key === "row_limit") {
+					return;
+				}
 				const filter = report.get_filter(key);
 				if (filter && filter.df && !filter.df.hidden_due_to_dependency) {
 					applied_filters[filter.df.label] = value;
 				}
 			});
-
-			const visible_idx = report.datatable?.bodyRenderer?.visibleRowIndices || [];
-			if (visible_idx.length + 1 === (report.data || []).length) {
-				visible_idx.push(visible_idx.length);
-			}
 
 			open_url_post(frappe.request.url, {
 				cmd: "fleeto.fleeto.report.container_movement.container_movement.export_with_columns",
@@ -367,7 +543,7 @@ function export_container_movement_with_columns(report) {
 				filters,
 				applied_filters,
 				selected_columns: selected,
-				visible_idx,
+				visible_idx: [],
 				include_filters: values.include_filters ? 1 : 0,
 				csv_delimiter: ",",
 				csv_quoting: 2,
