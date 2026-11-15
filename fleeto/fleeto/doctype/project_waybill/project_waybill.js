@@ -129,6 +129,7 @@ frappe.ui.form.on("Project Waybill", {
 		setup_waybill_cancel_ui(frm);
 		fleeto.way_bill.set_form_indicator(frm);
 		frm.toggle_display("truck_driver_assign", frm.doc.docstatus === 1);
+		setup_diesel_tab_ui(frm);
 		render_trip_expenses_html(frm);
 		update_activity_options(frm);
 		setup_activity_tooltips(frm);
@@ -224,13 +225,51 @@ frappe.ui.form.on("Project Waybill", {
 				});
 			});
 
-		if (frm.doc.petroapp_sync_status === "Diesel posted to PetroApp") {
-			frm.dashboard.set_headline(__("Diesel posted to PetroApp"), "green");
-		}
+		update_petroapp_diesel_headline(frm);
 
 		// Status indicator beside the Waybill ID (set last so nothing overrides it)
 		set_status_indicator(frm);
 		setTimeout(() => set_status_indicator(frm), 0);
+		render_diesel_adjustment_summary(frm);
+		lock_posted_diesel_adjustments(frm);
+		build_diesel_adjustment_snapshot(frm);
+	},
+
+	before_save(frm) {
+		if (cint(frm.doc.docstatus) !== 1) {
+			return;
+		}
+		if (frm._fleeto_diesel_adj_remove_confirmed) {
+			frm._fleeto_diesel_adj_remove_confirmed = false;
+			return;
+		}
+		const removed = get_removed_diesel_adjustment_expenses(frm);
+		if (!removed.length) {
+			return;
+		}
+		return new Promise((resolve, reject) => {
+			confirm_removed_diesel_adjustments(frm, removed, resolve, reject);
+		});
+	},
+
+	diesel_adjustments_add(frm, cdt, cdn) {
+		const row = locals[cdt] && locals[cdt][cdn];
+		if (row && !row.added_by) {
+			frappe.model.set_value(cdt, cdn, "added_by", frappe.session.user);
+		}
+		render_diesel_adjustment_summary(frm);
+		update_petroapp_diesel_headline(frm);
+		setup_diesel_adjustment_buttons(frm);
+	},
+
+	diesel_adjustments_remove(frm) {
+		render_diesel_adjustment_summary(frm);
+		update_petroapp_diesel_headline(frm);
+		setup_diesel_adjustment_buttons(frm);
+		frappe.show_alert({
+			message: __("Save the waybill to cancel the linked diesel trip expense."),
+			indicator: "orange",
+		});
 	},
 
 	validate(frm) {
@@ -1190,13 +1229,199 @@ function clear_branch_deliveries_if_disabled(frm) {
 	}
 }
 
+function get_diesel_tab_node(frm) {
+	const diesel_tab = (frm.layout?.tabs || []).find(
+		(tab) => tab.df.fieldname === "diesel_adjustment_tab"
+	);
+	if (!diesel_tab?.wrapper) return null;
+	return diesel_tab.wrapper.jquery ? diesel_tab.wrapper.get(0) : diesel_tab.wrapper;
+}
+
+function setup_diesel_tab_ui(frm) {
+	const tab_node = get_diesel_tab_node(frm);
+	if (!tab_node) return;
+
+	const diesel_tab = (frm.layout?.tabs || []).find(
+		(tab) => tab.df.fieldname === "diesel_adjustment_tab"
+	);
+	const tab_label = __("Trip and Diesel");
+	if (diesel_tab) {
+		diesel_tab.df.label = tab_label;
+	}
+	$(frm.wrapper).find('.form-tabs [data-fieldname="diesel_adjustment_tab"]').text(tab_label);
+
+	$(tab_node).addClass("fleeto-diesel-tab");
+
+	const section_wrapper = frm.fields_dict.section_break_expenses?.wrapper;
+	const section_node = section_wrapper
+		? section_wrapper.jquery
+			? section_wrapper.get(0)
+			: section_wrapper
+		: null;
+	const adj_wrapper = frm.fields_dict.diesel_adjustments?.wrapper;
+	const adj_node = adj_wrapper ? (adj_wrapper.jquery ? adj_wrapper.get(0) : adj_wrapper) : null;
+
+	ensure_diesel_tab_shell(frm, tab_node);
+	const shell_node = frm._fleeto_diesel_shell?.get?.(0);
+
+	if (shell_node) {
+		tab_node.prepend(shell_node);
+	}
+	if (adj_node) {
+		if (shell_node && shell_node.nextSibling !== adj_node) {
+			shell_node.after(adj_node);
+		} else if (!shell_node) {
+			tab_node.prepend(adj_node);
+		}
+	}
+	if (section_node) {
+		const anchor = adj_node || shell_node;
+		if (anchor && anchor.nextSibling !== section_node) {
+			anchor.after(section_node);
+		} else if (!anchor) {
+			tab_node.prepend(section_node);
+		}
+		const $head = $(section_node).find(".section-head").first();
+		if ($head.length) {
+			$head.text(__("Trip expenses"));
+		}
+	}
+	tab_node.querySelectorAll(":scope > .empty-section").forEach((el) => el.remove());
+
+	if (frm.fields_dict.trip_expenses_html) {
+		frm.set_df_property("trip_expenses_html", "label", "");
+	}
+	apply_diesel_adjustments_field_chrome(frm);
+
+	render_petroapp_diesel_consumption(frm);
+	render_diesel_adjustment_summary(frm);
+	style_diesel_adjustment_grid(frm);
+	setup_diesel_adjustment_buttons(frm);
+}
+
+function apply_diesel_adjustments_field_chrome(frm) {
+	const field = frm.fields_dict.diesel_adjustments;
+	if (!field?.$wrapper) return;
+	const label = __("Adjustments");
+	const description = __("Add or remove diesel expense.");
+
+	const meta_df = frappe.meta.get_docfield(
+		"Project Waybill",
+		"diesel_adjustments",
+		frm.doc?.name
+	);
+	if (meta_df) {
+		meta_df.label = label;
+		meta_df.description = description;
+	}
+	if (field.df) {
+		field.df.label = label;
+		field.df.description = description;
+	}
+
+	const paint = () => {
+		if (!frm.fields_dict.diesel_adjustments?.$wrapper) return;
+		const $wrap = frm.fields_dict.diesel_adjustments.$wrapper;
+		$wrap.find(".help-box, .fleeto-diesel-desc, .grid-description").remove();
+		$wrap.children("p, .help-box, .text-muted, .small").each(function () {
+			const text = ($(this).text() || "").trim();
+			if (
+				!text ||
+				text === description ||
+				text.includes("Post Adj") ||
+				text.includes("extra diesel") ||
+				text.includes("Add or remove diesel")
+			) {
+				$(this).remove();
+			}
+		});
+		$wrap.find(".control-label").first().text(label);
+		const $help = $('<p class="help-box small text-muted fleeto-diesel-desc"></p>').text(
+			description
+		);
+		const $label = $wrap.find(".control-label").first();
+		if ($label.length) {
+			$label.after($help);
+		} else {
+			$wrap.prepend($help);
+		}
+	};
+
+	paint();
+	setTimeout(paint, 0);
+	setTimeout(paint, 200);
+}
+
+function ensure_diesel_tab_shell(frm, tab_node) {
+	let $shell = $(tab_node).children(".fleeto-diesel-shell");
+	if (!$shell.length) {
+		$shell = $('<div class="fleeto-diesel-shell"></div>');
+		$(tab_node).prepend($shell);
+	}
+	if (!$shell.children(".fleeto-diesel-petroapp").length) {
+		$shell.append('<div class="fleeto-diesel-petroapp"></div>');
+	}
+	if (!$shell.children(".fleeto-diesel-totals").length) {
+		$shell.append('<div class="fleeto-diesel-totals"></div>');
+	}
+	frm._fleeto_diesel_shell = $shell;
+}
+
+function diesel_metric_html(label, value, tone) {
+	return `<div class="fleeto-diesel-metric" data-tone="${frappe.utils.escape_html(
+		tone || "muted"
+	)}">
+		<div class="fleeto-diesel-metric-label">${frappe.utils.escape_html(label)}</div>
+		<div class="fleeto-diesel-metric-value">${value}</div>
+	</div>`;
+}
+
+function render_petroapp_diesel_consumption(frm) {
+	const $shell = frm._fleeto_diesel_shell;
+	if (!$shell || !$shell.length) return;
+	const $box = $shell.children(".fleeto-diesel-petroapp");
+	if (frm.is_new()) {
+		$box.empty().hide();
+		return;
+	}
+	const waybill_name = frm.doc.name;
+	frappe.call({
+		method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_waybill_petroapp_diesel_consumption",
+		args: { waybill_name },
+		callback(r) {
+			if (!frm.doc || frm.doc.name !== waybill_name || !$box.closest("body").length) return;
+			const data = r.message || {};
+			if (!data.exists) {
+				$box.empty().hide();
+				return;
+			}
+			const money = (amount) =>
+				amount == null ? __("—") : format_way_bill_currency(frm, amount);
+			$box.show().html(
+				`<div class="fleeto-diesel-panel">
+						<div class="fleeto-diesel-panel-head">
+							<div class="fleeto-diesel-panel-title">${__("PetroApp")}</div>
+						</div>
+						<div class="fleeto-diesel-metrics is-three">
+							${diesel_metric_html(__("Max"), money(data.max), "primary")}
+							${diesel_metric_html(__("Consumed"), money(data.consumed), "danger")}
+							${diesel_metric_html(__("Remaining"), money(data.remaining), "success")}
+						</div>
+					</div>`
+			);
+		},
+	});
+}
+
 function render_trip_expenses_html(frm) {
 	const html_field = frm.get_field("trip_expenses_html");
 	if (!html_field) return;
 
 	if (frm.is_new()) {
 		html_field.$wrapper.html(
-			`<p class="text-muted">${__("Save the Project Waybill to view trip expenses.")}</p>`
+			`<div class="fleeto-trip-expenses-card"><div class="fleeto-trip-expenses-empty">${__(
+				"Save the Project Waybill to view trip expenses."
+			)}</div></div>`
 		);
 		return;
 	}
@@ -1205,6 +1430,38 @@ function render_trip_expenses_html(frm) {
 	frm._fleeto_trip_expenses_timer = setTimeout(() => {
 		_load_trip_expenses_html(frm, html_field);
 	}, 250);
+}
+
+function open_fleeto_expense_route(route) {
+	if (!route) return;
+	if (route.type === "form") {
+		frappe.set_route("Form", route.doctype, route.name);
+		return;
+	}
+	if (route.type === "list") {
+		frappe.set_route("List", route.doctype, route.filters || {});
+	}
+}
+
+function bind_trip_expenses_interactions($wrap) {
+	$wrap.find(".fleeto-expense-row").on("click", function (e) {
+		if ($(e.target).closest(".fleeto-unpaid-link").length) return;
+		const doctype = $(this).data("doctype");
+		const name = $(this).data("name");
+		if (doctype && name) {
+			frappe.set_route("Form", doctype, name);
+		}
+	});
+	$wrap.find(".fleeto-expense-row").on("keydown", function (e) {
+		if (e.key !== "Enter" && e.key !== " ") return;
+		e.preventDefault();
+		$(this).trigger("click");
+	});
+	$wrap.find(".fleeto-unpaid-link").on("click", function (e) {
+		e.preventDefault();
+		e.stopPropagation();
+		open_fleeto_expense_route($(this).data("route"));
+	});
 }
 
 function _load_trip_expenses_html(frm, html_field) {
@@ -1216,18 +1473,7 @@ function _load_trip_expenses_html(frm, html_field) {
 		callback(r) {
 			if (frm.doc.name !== way_bill_name) return;
 			html_field.$wrapper.html(r.message || "");
-			html_field.$wrapper.find(".fleeto-unpaid-link").on("click", function (e) {
-				e.preventDefault();
-				const route = $(this).data("route");
-				if (!route) return;
-				if (route.type === "form") {
-					frappe.set_route("Form", route.doctype, route.name);
-					return;
-				}
-				if (route.type === "list") {
-					frappe.set_route("List", route.doctype, route.filters || {});
-				}
-			});
+			bind_trip_expenses_interactions(html_field.$wrapper);
 		},
 	});
 }
@@ -1320,6 +1566,8 @@ function setup_trip_expense_actions(frm) {
 	frm.remove_custom_button(movementLabel, __("View"));
 	frm.remove_custom_button(movementLabel);
 
+	setup_diesel_adjustment_buttons(frm);
+
 	frm.add_custom_button(
 		viewLabel,
 		() => {
@@ -1356,9 +1604,15 @@ function setup_trip_expense_actions(frm) {
 				method: "fleeto.api.trip_expense.get_trip_expense_type_options",
 				args: { company: frm.doc.company || "" },
 				callback(r) {
-					const expenseTypes = r.message || [];
+					const expenseTypes = (r.message || []).filter(
+						(type) => (type || "").trim().toLowerCase() !== "diesel"
+					);
 					if (!expenseTypes.length) {
-						frappe.msgprint(__("No expense found in this waybill"));
+						frappe.msgprint(
+							__(
+								"No trip expense types available. Use Leave or Diesel Adjustments for diesel."
+							)
+						);
 						return;
 					}
 
@@ -1369,58 +1623,8 @@ function setup_trip_expense_actions(frm) {
 		__("Create")
 	);
 
-	setup_fake_pay_diesel_button(frm);
-}
-
-function setup_fake_pay_diesel_button(frm) {
-	const payLabel = __("Mark Diesel Paid");
-
-	frm.remove_custom_button(payLabel, __("Pay"));
-	frm.remove_custom_button(payLabel);
-
-	if (flt(frm.doc.total_diesel_cost) <= 0) return;
-
-	frappe.call({
-		method: "fleeto.api.driver_payment.get_diesel_payment_status",
-		args: { way_bill_name: frm.doc.name },
-		callback(r) {
-			if (frm.doc.name !== r.message?.way_bill) return;
-			if (!r.message?.can_pay_diesel) return;
-
-			frm.add_custom_button(
-				payLabel,
-				() => {
-					const unpaidCount = cint(r.message?.unpaid_diesel_count) || 1;
-					frappe.confirm(
-						unpaidCount > 1
-							? __(
-									"Mark {0} diesel expenses as paid without creating Payment Entries? This is temporary until accounting is configured.",
-									[unpaidCount]
-							  )
-							: __(
-									"Mark diesel expense as paid without creating a Payment Entry? This is temporary until accounting is configured."
-							  ),
-						() => {
-							frappe.call({
-								method: "fleeto.api.driver_payment.fake_pay_diesel",
-								args: { way_bill_name: frm.doc.name },
-								freeze: true,
-								callback(res) {
-									frappe.show_alert({
-										message:
-											res.message?.message || __("Diesel marked as paid."),
-										indicator: "green",
-									});
-									frm.reload_doc();
-								},
-							});
-						}
-					);
-				},
-				__("Pay")
-			);
-		},
-	});
+	frm.remove_custom_button(__("Mark Diesel Paid"), __("Pay"));
+	frm.remove_custom_button(__("Mark Diesel Paid"));
 }
 
 const WAY_BILL_STATUS_ORDER = ["Create", "Loading", "Leave", "Arrive", "Delivered"];
@@ -1716,7 +1920,7 @@ function handle_status_expense_prompts(frm, next_status) {
 		return;
 	}
 	if (next_status === "Leave") {
-		confirm_petroapp_then_advance(frm, next_status);
+		confirm_leave_diesel_post(frm, next_status);
 		return;
 	}
 	if (next_status === "Arrive" && flt(frm.doc.total_trip_amount) > 0) {
@@ -1733,14 +1937,554 @@ function format_way_bill_currency(frm, amount) {
 	});
 }
 
+function clear_diesel_adjustment_actions(frm) {
+	const field = frm.fields_dict.diesel_adjustments;
+	if (!field?.$wrapper) return;
+	field.$wrapper.find(".fleeto-diesel-actions").remove();
+}
+
+function show_diesel_adjustment_action(frm, { label, hint, on_click, petroapp, save_first }) {
+	const field = frm.fields_dict.diesel_adjustments;
+	if (!field?.$wrapper) return;
+
+	clear_diesel_adjustment_actions(frm);
+
+	const $bar = $(
+		`<div class="fleeto-diesel-actions is-visible" aria-live="polite">
+			<div class="fleeto-diesel-actions-copy">
+				<div class="fleeto-diesel-actions-hint"></div>
+			</div>
+			<button type="button" class="btn fleeto-diesel-actions-btn"></button>
+		</div>`
+	);
+	$bar.toggleClass("is-petroapp", !!petroapp && !save_first);
+	$bar.toggleClass("is-save-first", !!save_first);
+	$bar.find(".fleeto-diesel-actions-hint").text(hint || "");
+	const $btn = $bar.find(".fleeto-diesel-actions-btn");
+	if (save_first) {
+		$btn.remove();
+	} else {
+		$btn.text(label).toggleClass("is-petroapp", !!petroapp).on("click", on_click);
+	}
+
+	const $grid = field.$wrapper.find(".form-grid-container").first();
+	if ($grid.length) {
+		$bar.insertBefore($grid);
+	} else {
+		const $fallback = field.$wrapper.find(".form-grid").first();
+		if ($fallback.length) {
+			$bar.insertBefore($fallback);
+		} else {
+			field.$wrapper.append($bar);
+		}
+	}
+}
+
+function setup_diesel_adjustment_buttons(frm) {
+	if (frm._fleeto_diesel_actions_setup) {
+		clearTimeout(frm._fleeto_diesel_actions_setup);
+	}
+	frm._fleeto_diesel_actions_setup = setTimeout(() => {
+		_setup_diesel_adjustment_buttons(frm);
+	}, 50);
+}
+
+function _setup_diesel_adjustment_buttons(frm) {
+	const grid = frm.fields_dict.diesel_adjustments?.grid;
+	const adjsLabel = __("Post Adjustments");
+	const petroappLabel = __("Post Adjustments to PetroApp");
+	const legacyLabels = [
+		__("Post Diesel Adjustments"),
+		__("Post Adjs"),
+		__("Post Adj to PetroApp"),
+		__("Post Adjs to PetroApp"),
+		adjsLabel,
+		petroappLabel,
+	];
+	frm.remove_custom_button(adjsLabel);
+	frm.remove_custom_button(petroappLabel);
+	legacyLabels.forEach((label) => {
+		frm.remove_custom_button(label);
+		if (grid) remove_diesel_grid_button(grid, label);
+	});
+	clear_diesel_adjustment_actions(frm);
+	if (frm.is_new() || frm.doc.docstatus !== 1) return;
+
+	const drafts = diesel_adjustment_drafts(frm);
+	if (drafts.length && frm.is_dirty()) {
+		show_diesel_adjustment_action(frm, {
+			label: "",
+			hint: __("Save the waybill first, then post the pending adjustments."),
+			save_first: true,
+		});
+		return;
+	}
+
+	const add_petroapp_btn = () => {
+		show_diesel_adjustment_action(frm, {
+			label: petroappLabel,
+			hint: __("Send pending extras and deductions to PetroApp first."),
+			petroapp: true,
+			on_click: () => prompt_post_adjustments_to_petroapp(frm),
+		});
+	};
+	const add_adjs_btn = () => {
+		show_diesel_adjustment_action(frm, {
+			label: adjsLabel,
+			hint: __("Create journals for pending extras and deductions."),
+			petroapp: false,
+			on_click: () => post_diesel_adjustment_rows(frm, 0),
+		});
+	};
+
+	const setup_for_project = (posts_to_petroapp) => {
+		if (drafts.length) {
+			if (posts_to_petroapp) {
+				add_petroapp_btn();
+			} else {
+				add_adjs_btn();
+			}
+			return;
+		}
+		if (!posts_to_petroapp || frm.is_dirty()) return;
+		const waybill_name = frm.doc.name;
+		frappe.call({
+			method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_diesel_adjustment_petroapp_pending",
+			args: { waybill_name },
+			callback(r) {
+				if (!frm.doc || frm.doc.name !== waybill_name || frm.doc.docstatus !== 1) return;
+				if (frm.is_dirty()) return;
+				if (diesel_adjustment_drafts(frm).length) return;
+				if (!cint(r.message?.count)) return;
+				add_petroapp_btn();
+			},
+		});
+	};
+
+	if (!frm.doc.project) {
+		if (drafts.length) add_adjs_btn();
+		return;
+	}
+	frappe.db.get_value("Project", frm.doc.project, "custom_post_to_petroapp", (r) => {
+		setup_for_project(cint(r && r.custom_post_to_petroapp));
+	});
+}
+
+function remove_diesel_grid_button(grid, label) {
+	const button = grid.custom_buttons?.[label];
+	if (!button) return;
+	button.remove();
+	delete grid.custom_buttons[label];
+}
+
+function diesel_adjustment_drafts(frm) {
+	return (frm.doc.diesel_adjustments || []).filter(
+		(row) => (row.status || "Draft") !== "Posted" && flt(row.amount) > 0 && row.adjustment_type
+	);
+}
+
+function set_petroapp_diesel_headline(frm, message, indicator) {
+	if (!frm.dashboard) return;
+	if (!message) {
+		if (frm.dashboard.clear_headline) {
+			frm.dashboard.clear_headline();
+		} else if (frm.dashboard.set_headline_alert) {
+			frm.dashboard.set_headline_alert("");
+		}
+		return;
+	}
+	frm.dashboard.set_headline(message, indicator || "blue");
+}
+
+function update_petroapp_diesel_headline(frm) {
+	const status = (frm.doc.petroapp_sync_status || "").trim();
+	if (status === "Failed") {
+		const detail = (frm.doc.petroapp_response_message || "").trim();
+		set_petroapp_diesel_headline(
+			frm,
+			detail ? __("PetroApp failed: {0}", [detail]) : __("PetroApp failed"),
+			"red"
+		);
+		return;
+	}
+	if (status !== "Diesel posted to PetroApp") {
+		set_petroapp_diesel_headline(frm, "");
+		return;
+	}
+
+	const drafts = diesel_adjustment_drafts(frm).length;
+	if (drafts > 0) {
+		set_petroapp_diesel_headline(
+			frm,
+			drafts === 1
+				? __("Diesel posted to PetroApp - 1 adjustment not posted yet")
+				: __("Diesel posted to PetroApp - {0} adjustments not posted yet", [drafts]),
+			"orange"
+		);
+		return;
+	}
+
+	if (frm.is_new() || !frm.doc.name) {
+		set_petroapp_diesel_headline(frm, __("Diesel posted to PetroApp"), "green");
+		return;
+	}
+
+	const waybill_name = frm.doc.name;
+	const token = (frm._fleeto_petroapp_headline_token =
+		(frm._fleeto_petroapp_headline_token || 0) + 1);
+	frappe.call({
+		method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_diesel_adjustment_petroapp_pending",
+		args: { waybill_name },
+		callback(r) {
+			if (!frm.doc || frm.doc.name !== waybill_name) return;
+			if (frm._fleeto_petroapp_headline_token !== token) return;
+			if (diesel_adjustment_drafts(frm).length) {
+				update_petroapp_diesel_headline(frm);
+				return;
+			}
+			const pending = cint(r.message?.count);
+			if (pending > 0) {
+				set_petroapp_diesel_headline(
+					frm,
+					pending === 1
+						? __("Diesel posted to PetroApp - 1 adjustment still pending on PetroApp")
+						: __(
+								"Diesel posted to PetroApp - {0} adjustments still pending on PetroApp",
+								[pending]
+						  ),
+					"orange"
+				);
+				return;
+			}
+			set_petroapp_diesel_headline(frm, __("Diesel posted to PetroApp"), "green");
+		},
+		error() {
+			if (!frm.doc || frm.doc.name !== waybill_name) return;
+			if (frm._fleeto_petroapp_headline_token !== token) return;
+			set_petroapp_diesel_headline(frm, __("Diesel posted to PetroApp"), "green");
+		},
+	});
+}
+
+function post_diesel_adjustment_rows(frm, to_petroapp) {
+	const run = () => {
+		frappe.call({
+			method: "fleeto.fleeto.doctype.project_waybill.project_waybill.post_waybill_diesel_adjustments",
+			args: { waybill_name: frm.doc.name, to_petroapp: to_petroapp ? 1 : 0 },
+			freeze: true,
+			freeze_message: to_petroapp
+				? __("Sending diesel adjustments to PetroApp...")
+				: __("Posting diesel adjustments..."),
+			callback(r) {
+				if (r.exc) {
+					return;
+				}
+				const petroappErrors = r.message?.petroapp_errors || [];
+				frappe.show_alert({
+					message: r.message?.message || __("Diesel adjustments posted."),
+					indicator: petroappErrors.length ? "orange" : "green",
+				});
+				frm.reload_doc();
+			},
+		});
+	};
+
+	if (frm.is_dirty()) {
+		frm.save().then(run);
+		return;
+	}
+	run();
+}
+
+function prompt_post_adjustments_to_petroapp(frm) {
+	const open_dialog = () => {
+		frappe.call({
+			method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_diesel_adjustment_petroapp_preview",
+			args: { waybill_name: frm.doc.name },
+			freeze: true,
+			freeze_message: __("Fetching current consumption from PetroApp..."),
+			callback(r) {
+				if (r.exc || !r.message) return;
+				const preview = r.message;
+				if (!cint(preview.count)) {
+					frappe.msgprint(__("No diesel adjustment is waiting for PetroApp."));
+					return;
+				}
+				const currency = frm.doc.currency || "SAR";
+				const money = (amount) =>
+					amount == null ? __("-") : format_currency(amount, currency);
+				const trip_lines = preview.exists
+					? `<br>${__("Max")}: <b>${money(preview.max)}</b><br>${__(
+							"Consumed"
+					  )}: <b>${money(preview.consumed)}</b><br>${__("Remaining")}: <b>${money(
+							preview.remaining
+					  )}</b><br>${__("New max")}: <b>${money(preview.new_max)}</b>`
+					: "";
+				frappe.confirm(
+					__(
+						"Vehicle <b>{0}</b> ({1})<br>Trip: <b>{2}</b>{3}<br>Extra: <b>{4}</b><br>Deduction: <b>{5}</b><br><br>{6}",
+						[
+							frappe.utils.escape_html(preview.vehicle || frm.doc.vehicle || ""),
+							frappe.utils.escape_html(preview.plate || ""),
+							frappe.utils.escape_html(preview.waybill || frm.doc.name),
+							trip_lines,
+							money(preview.extra),
+							money(preview.deduction),
+							__(
+								"Confirm send to PetroApp? Journals are created only after PetroApp accepts."
+							),
+						]
+					),
+					() => post_diesel_adjustment_rows(frm, 1)
+				);
+			},
+		});
+	};
+	if (frm.is_dirty()) {
+		frm.save().then(open_dialog);
+		return;
+	}
+	open_dialog();
+}
+
+function diesel_adjustment_totals(frm) {
+	let extra = 0;
+	let deduction = 0;
+	let unposted = 0;
+	(frm.doc.diesel_adjustments || []).forEach((row) => {
+		const amount = flt(row.amount);
+		if (amount <= 0) {
+			return;
+		}
+		if ((row.adjustment_type || "") === "Deduction") {
+			deduction += amount;
+		} else if ((row.adjustment_type || "") === "Extra") {
+			extra += amount;
+		}
+		if ((row.status || "Draft") !== "Posted") {
+			unposted += 1;
+		}
+	});
+	const original = flt(frm.doc.total_diesel_cost);
+	return {
+		original,
+		extra: flt(extra, 2),
+		deduction: flt(deduction, 2),
+		final: flt(original + extra - deduction, 2),
+		unposted,
+	};
+}
+
+function render_diesel_adjustment_summary(frm) {
+	const $shell = frm._fleeto_diesel_shell;
+	const $box = $shell && $shell.length ? $shell.children(".fleeto-diesel-totals") : null;
+	if (!$box || !$box.length) {
+		return;
+	}
+	const totals = diesel_adjustment_totals(frm);
+	const money = (amount) => format_way_bill_currency(frm, amount);
+	const note =
+		totals.unposted > 0
+			? `<div class="fleeto-diesel-panel-note">${
+					totals.unposted === 1
+						? __("1 row is not posted yet")
+						: __("{0} rows are not posted yet", [totals.unposted])
+			  }</div>`
+			: "";
+	$box.html(
+		`<div class="fleeto-diesel-panel">
+			<div class="fleeto-diesel-panel-head">
+				<div class="fleeto-diesel-panel-title">${__("Diesel balance")}</div>
+			</div>
+			<div class="fleeto-diesel-metrics">
+				${diesel_metric_html(__("Original"), money(totals.original), "muted")}
+				${diesel_metric_html(__("Extra"), money(totals.extra), "success")}
+				${diesel_metric_html(__("Deduction"), money(totals.deduction), "danger")}
+				${diesel_metric_html(__("Final"), money(totals.final), "primary")}
+			</div>
+			${note}
+		</div>`
+	);
+}
+
+function style_diesel_adjustment_grid(frm) {
+	const field = frm.fields_dict.diesel_adjustments;
+	const grid = field?.grid;
+	if (!grid) return;
+
+	field.$wrapper.addClass("fleeto-diesel-adjustments");
+	if (grid.wrapper) {
+		$(grid.wrapper).addClass("fleeto-diesel-adjustments-grid");
+	}
+
+	if (!grid._fleeto_diesel_formatters) {
+		grid._fleeto_diesel_formatters = true;
+		grid.update_docfield_property("status", "formatter", (value) => {
+			const status = (value || "Draft").trim() || "Draft";
+			const cls = status === "Posted" ? "is-posted" : "is-draft";
+			return `<span class="fleeto-status-pill ${cls}">${frappe.utils.escape_html(
+				__(status)
+			)}</span>`;
+		});
+		grid.update_docfield_property("adjustment_type", "formatter", (value) => {
+			const type = (value || "").trim();
+			if (!type) return "";
+			const cls = type === "Deduction" ? "is-deduction" : "is-extra";
+			return `<span class="fleeto-type-pill ${cls}">${frappe.utils.escape_html(
+				__(type)
+			)}</span>`;
+		});
+	}
+
+	(grid.grid_rows || []).forEach((row) => {
+		if (row?.refresh) row.refresh();
+	});
+}
+
+frappe.ui.form.on("Waybill Diesel Adjustment", {
+	amount(frm) {
+		render_diesel_adjustment_summary(frm);
+		update_petroapp_diesel_headline(frm);
+		setup_diesel_adjustment_buttons(frm);
+	},
+	adjustment_type(frm) {
+		render_diesel_adjustment_summary(frm);
+		update_petroapp_diesel_headline(frm);
+		setup_diesel_adjustment_buttons(frm);
+	},
+});
+
+function lock_posted_diesel_adjustments(frm) {
+	const grid = frm.fields_dict.diesel_adjustments?.grid;
+	if (!grid) {
+		return;
+	}
+	(grid.grid_rows || []).forEach((row) => {
+		if (!row?.doc || (row.doc.status || "") !== "Posted" || !row.toggle_editable) {
+			return;
+		}
+		["adjustment_type", "amount", "remarks", "added_by"].forEach((fieldname) => {
+			row.toggle_editable(fieldname, false);
+		});
+	});
+}
+
+function build_diesel_adjustment_snapshot(frm) {
+	frm._diesel_adjustment_snapshot = {};
+	(frm.doc.diesel_adjustments || []).forEach((row) => {
+		if (!row.name) return;
+		frm._diesel_adjustment_snapshot[row.name] = {
+			trip_expense: (row.trip_expense || "").trim(),
+			amount: flt(row.amount),
+			adjustment_type: row.adjustment_type || "",
+			status: row.status || "Draft",
+		};
+	});
+}
+
+function get_removed_diesel_adjustment_expenses(frm) {
+	const snapshot = frm._diesel_adjustment_snapshot || {};
+	const current = {};
+	(frm.doc.diesel_adjustments || []).forEach((row) => {
+		if (row.name) current[row.name] = true;
+	});
+	const removed = [];
+	Object.keys(snapshot).forEach((row_name) => {
+		if (current[row_name]) return;
+		const snap = snapshot[row_name];
+		if (!(snap.trip_expense || "").trim()) return;
+		removed.push(snap);
+	});
+	return removed;
+}
+
+function confirm_removed_diesel_adjustments(frm, removed, resolve, reject) {
+	const names = removed.map((row) => row.trip_expense).filter(Boolean);
+	if (!names.length) {
+		resolve();
+		return;
+	}
+
+	let pending = names.length;
+	const previews = [];
+	const done = () => {
+		pending -= 1;
+		if (pending > 0) return;
+		const undo_rows = previews.filter((p) => p && p.needs_undo);
+		if (!undo_rows.length) {
+			frappe.confirm(
+				__("Save will cancel {0} linked diesel trip expense(s). Continue?", [
+					names.length,
+				]),
+				() => {
+					frm._fleeto_diesel_adj_remove_confirmed = true;
+					resolve();
+				},
+				() => reject(__("Save cancelled."))
+			);
+			return;
+		}
+		const currency = frm.doc.currency || frappe.defaults.get_default("currency") || "SAR";
+		const money = (amount) => format_currency(flt(amount), currency);
+		const lines = undo_rows.map((p) => {
+			const kind = p.is_adjustment ? __("Extra / deduction") : __("Route diesel");
+			return `${kind} <b>${frappe.utils.escape_html(p.trip_expense)}</b>: ${money(
+				p.amount
+			)} → PetroApp ${money(p.reverse_amount)}`;
+		});
+		frappe.confirm(
+			__("Saving will cancel these diesel expenses and undo PetroApp:<br>{0}<br><br>{1}", [
+				lines.join("<br>"),
+				__(
+					"Confirm? PetroApp is updated first for Paid rows; if undo fails, cancel is blocked."
+				),
+			]),
+			() => {
+				frm._fleeto_diesel_adj_remove_confirmed = true;
+				resolve();
+			},
+			() => reject(__("Save cancelled."))
+		);
+	};
+
+	names.forEach((trip_expense_name) => {
+		frappe.call({
+			method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_diesel_expense_petroapp_cancel_preview",
+			args: { trip_expense_name },
+			callback(r) {
+				previews.push(r.message || {});
+				done();
+			},
+			error() {
+				previews.push({});
+				done();
+			},
+		});
+	});
+}
+
 function prompt_diesel_before_leave(frm, next_status) {
+	if (!frm.doc.project) {
+		prompt_create_diesel_then_leave(frm, next_status);
+		return;
+	}
+	frappe.db.get_value("Project", frm.doc.project, "custom_post_to_petroapp", (r) => {
+		if (cint(r && r.custom_post_to_petroapp)) {
+			confirm_leave_diesel_post(frm, next_status);
+			return;
+		}
+		prompt_create_diesel_then_leave(frm, next_status);
+	});
+}
+
+function prompt_create_diesel_then_leave(frm, next_status) {
 	frappe.call({
 		method: "fleeto.api.driver_payment.get_diesel_payment_status",
 		args: { way_bill_name: frm.doc.name },
 		callback(r) {
 			const status = r.message || {};
 			if (status.trip_expense_posted) {
-				confirm_petroapp_then_advance(frm, next_status);
+				advance_way_bill_status(frm, next_status);
 				return;
 			}
 
@@ -1758,20 +2502,42 @@ function prompt_diesel_before_leave(frm, next_status) {
 							expense_type: "Diesel",
 						},
 						() =>
-							create_trip_expense_then_advance(frm, next_status, {
+							create_diesel_draft_then_advance(frm, next_status, {
 								amount: diesel_amount,
-								expense_type: "Diesel",
 								remarks: __("Diesel expense on leave"),
 							})
 					);
 				},
-				() => confirm_petroapp_then_advance(frm, next_status)
+				() => advance_way_bill_status(frm, next_status)
 			);
 		},
 	});
 }
 
-function confirm_petroapp_then_advance(frm, next_status) {
+function create_diesel_draft_then_advance(frm, next_status, payload) {
+	frappe.call({
+		method: "fleeto.api.trip_expense.create_diesel_draft_from_way_bill",
+		args: {
+			way_bill_name: frm.doc.name,
+			amount: payload.amount,
+			remarks: payload.remarks,
+		},
+		freeze: true,
+		callback(res) {
+			if (res.message?.name) {
+				frappe.show_alert({
+					message:
+						res.message.message ||
+						__("Diesel trip expense {0} created as draft.", [res.message.name]),
+					indicator: "green",
+				});
+			}
+			advance_way_bill_status(frm, next_status);
+		},
+	});
+}
+
+function confirm_leave_diesel_post(frm, next_status) {
 	if (next_status !== "Leave") {
 		advance_way_bill_status(frm, next_status);
 		return;
@@ -1807,16 +2573,32 @@ function confirm_petroapp_then_advance(frm, next_status) {
 							preview.existing_trip_number
 					  )}</b>`
 					: "";
+				const extra = flt(preview.extra);
+				const deduction = flt(preview.deduction);
+				const adj_lines = [];
+				if (extra > 0) {
+					adj_lines.push(`${__("Extra")}: <b>${format_currency(extra, currency)}</b>`);
+				}
+				if (deduction > 0) {
+					adj_lines.push(
+						`${__("Deduction")}: <b>${format_currency(deduction, currency)}</b>`
+					);
+				}
+				const adj_txt = adj_lines.length ? `<br>${adj_lines.join("<br>")}` : "";
 				frappe.confirm(
 					__(
-						"Vehicle <b>{0}</b> ({1}){2}<br>Current consumption: <b>{3}</b><br>Waybill diesel: <b>{4}</b><br>New trip max: <b>{5}</b><br><br>Confirm send to PetroApp and leave?",
+						"Vehicle <b>{0}</b> ({1}){2}<br>Current consumption: <b>{3}</b><br>Waybill diesel: <b>{4}</b>{5}<br>New trip max: <b>{6}</b><br><br>{7}",
 						[
 							frappe.utils.escape_html(preview.vehicle || frm.doc.vehicle),
 							frappe.utils.escape_html(preview.plate || ""),
 							trip_txt,
 							format_currency(preview.current_consumption, currency),
 							format_currency(preview.diesel_amount, currency),
+							adj_txt,
 							format_currency(preview.total_amount, currency),
+							__(
+								"Confirm send to PetroApp and leave? Journals are created only after PetroApp accepts."
+							),
 						]
 					),
 					() => advance_way_bill_status(frm, next_status)
@@ -1910,7 +2692,7 @@ function create_trip_expense_then_advance(frm, next_status, payload) {
 					indicator: "green",
 				});
 			}
-			confirm_petroapp_then_advance(frm, next_status);
+			advance_way_bill_status(frm, next_status);
 		},
 	});
 }
@@ -4644,7 +5426,6 @@ function calculate_booking_route_totals(frm) {
 	silent_set_value(frm, "total_trip_amount", trip_amt);
 }
 
-
 async function generate_material_rows(frm) {
 	const truck_qty = flt(frm.doc.truck_qty);
 	const total_weight = flt(frm.doc.weight);
@@ -4662,8 +5443,7 @@ async function generate_material_rows(frm) {
 	// Clear existing rows to avoid duplicate appending
 	frm.clear_table("material_details");
 
-	const split_weight =
-		distribute_weight && total_weight ? total_weight / truck_qty : 0;
+	const split_weight = distribute_weight && total_weight ? total_weight / truck_qty : 0;
 
 	for (let i = 0; i < truck_qty; i++) {
 		let row = frm.add_child("material_details");

@@ -1,0 +1,492 @@
+.fleeto-diesel-tab {
+	--fd-page: #f3f4f6;
+	--fd-surface: #fff;
+	--fd-border: #d9dee3;
+	--fd-text: #1f272e;
+	--fd-muted: #5b6770;
+	--fd-primary: #1f6fd1;
+	--fd-success: #14653a;
+	--fd-warning: #7a4b00;
+	--fd-danger: #9f1239;
+	--fd-radius: 8px;
+	font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+	color: var(--fd-text);
+}
+
+.fleeto-diesel-tab .fleeto-diesel-shell {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	margin: 0 0 4px;
+}
+
+.fleeto-diesel-tab .fleeto-diesel-panel {
+	background: var(--fd-surface);
+	border: 1px solid var(--fd-border);
+	border-radius: var(--fd-radius);
+	padding: 12px 14px;
+}
+
+.fleeto-diesel-tab .fleeto-diesel-panel-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+	margin-bottom: 10px;
+}
+
+.fleeto-diesel-tab .fleeto-diesel-panel-title {
+	font-size: 12px !important;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--fd-muted);
+	margin: 0;
+	line-height: 1.2;
+}
+
+.fleeto-diesel-tab .fleeto-diesel-panel-note {
+	font-size: 11px !important;
+	color: var(--fd-warning);
+	margin: 8px 0 0;
+	line-height: 1.35;
+}
+
+.fleeto-diesel-tab .fleeto-diesel-metrics {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 8px;
+}
+
+.fleeto-diesel-tab .fleeto-diesel-metrics.is-three {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 900px) {
+	.fleeto-diesel-tab .fleeto-diesel-metrics,
+	.fleeto-diesel-tab .fleeto-diesel-metrics.is-three {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+.fleeto-diesel-tab .fleeto-diesel-metric {
+	background: var(--fd-page);
+	border: 1px solid var(--fd-border);
+	border-left: 3px solid var(--fd-muted);
+	border-radius: 6px;
+	padding: 8px 10px;
+	min-width: 0;
+}
+
+.fleeto-diesel-tab .fleeto-diesel-metric[data-tone="primary"] {
+	border-left-color: var(--fd-primary);
+}
+
+.fleeto-diesel-tab .fleeto-diesel-metric[data-tone="success"] {
+	border-left-color: var(--fd-success);
+}
+
+.fleeto-diesel-tab .fleeto-diesel-metric[data-tone="danger"] {
+	border-left-color: var(--fd-danger);
+}
+
+.fleeto-diesel-tab .fleeto-diesel-metric[data-tone="muted"] {
+	border-left-color: var(--fd-muted);
+}
+
+.fleeto-diesel-tab .fleeto-diesel-metric-label {
+	font-size: 11px !important;
+	color: var(--fd-muted);
+	line-height: 1.2;
+}
+
+.fleeto-diesel-tab .fleeto-diesel-metric-value {
+	margin-top: 4px;
+	font-size: 14px !important;
+	font-weight: 600;
+	color: var(--fd-text);
+	line-height: 1.2;
+	font-variant-numeric: tabular-nums;
+	font-family: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+.fleeto-diesel-tab .form-section {
+	margin-top: 0 !important;
+}
+
+.fleeto-diesel-tab .form-section .section-head {
+	padding: 8px 0 6px !important;
+	font-size: 12px !important;
+	font-weight: 600;
+	letter-spacing: 0.03em;
+	text-transform: uppercase;
+	color: var(--fd-muted) !important;
+}
+
+.fleeto-diesel-tab .form-grid {
+	border: 1px solid var(--fd-border);
+	border-radius: var(--fd-radius);
+	overflow: hidden;
+	background: var(--fd-surface);
+}
+
+.fleeto-diesel-tab .form-grid .grid-heading-row,
+.fleeto-diesel-tab .form-grid .grid-row {
+	border-color: var(--fd-border) !important;
+}
+
+.fleeto-diesel-tab .form-grid .grid-heading-row {
+	background: var(--fd-page) !important;
+}
+
+.fleeto-diesel-tab .form-grid .grid-heading-row .grid-static-col,
+.fleeto-diesel-tab .form-grid .grid-heading-row .row-check,
+.fleeto-diesel-tab .form-grid .grid-heading-row .row-index {
+	font-size: 11px !important;
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	text-transform: uppercase;
+	color: var(--fd-muted) !important;
+}
+
+.fleeto-diesel-tab .form-grid .grid-row:hover {
+	background: #f8fafb;
+}
+
+.fleeto-diesel-tab .form-grid .grid-row .btn-open-row {
+	opacity: 0.55;
+}
+
+.fleeto-diesel-tab .form-grid .grid-row:hover .btn-open-row {
+	opacity: 1;
+}
+
+.fleeto-diesel-tab .fleeto-status-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: 999px;
+	font-size: 11px !important;
+	font-weight: 600;
+	line-height: 1.4;
+	white-space: nowrap;
+}
+
+.fleeto-diesel-tab .fleeto-status-pill.is-draft {
+	background: #eef1f4;
+	color: var(--fd-muted);
+}
+
+.fleeto-diesel-tab .fleeto-status-pill.is-posted {
+	background: #e7f6ec;
+	color: var(--fd-success);
+}
+
+.fleeto-diesel-tab .fleeto-type-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: 999px;
+	font-size: 11px !important;
+	font-weight: 600;
+	line-height: 1.4;
+}
+
+.fleeto-diesel-tab .fleeto-type-pill.is-extra {
+	background: #e7f6ec;
+	color: var(--fd-success);
+}
+
+.fleeto-diesel-tab .fleeto-type-pill.is-deduction {
+	background: #fde8ef;
+	color: var(--fd-danger);
+}
+
+.fleeto-diesel-tab .grid-buttons .btn,
+.fleeto-diesel-tab .grid-footer .btn {
+	border-radius: 6px;
+	font-size: 12px !important;
+	font-weight: 600;
+}
+
+.fleeto-diesel-tab .fleeto-diesel-actions,
+.fleeto-diesel-adjustments .fleeto-diesel-actions {
+	display: flex !important;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin: 0 0 10px;
+	padding: 10px 12px;
+	background: #eef5fc;
+	border: 1px solid #bfd6f2;
+	border-radius: 8px;
+}
+
+.fleeto-diesel-tab .fleeto-diesel-actions.is-petroapp,
+.fleeto-diesel-adjustments .fleeto-diesel-actions.is-petroapp {
+	background: #eaf6ef;
+	border-color: #b7dbc5;
+}
+
+.fleeto-diesel-tab .fleeto-diesel-actions.is-save-first,
+.fleeto-diesel-adjustments .fleeto-diesel-actions.is-save-first {
+	background: #fff7ed;
+	border-color: #f5d0a9;
+}
+
+.fleeto-diesel-tab .fleeto-diesel-actions.is-save-first .fleeto-diesel-actions-hint,
+.fleeto-diesel-adjustments .fleeto-diesel-actions.is-save-first .fleeto-diesel-actions-hint {
+	color: #7a4b00;
+	font-weight: 600;
+}
+
+.fleeto-diesel-tab .fleeto-diesel-actions-copy,
+.fleeto-diesel-adjustments .fleeto-diesel-actions-copy {
+	min-width: 0;
+	flex: 1 1 auto;
+}
+
+.fleeto-diesel-tab .fleeto-diesel-actions-hint,
+.fleeto-diesel-adjustments .fleeto-diesel-actions-hint {
+	font-size: 12px !important;
+	color: #5b6770;
+	line-height: 1.35;
+}
+
+.fleeto-diesel-tab .fleeto-diesel-actions-btn,
+.fleeto-diesel-adjustments .fleeto-diesel-actions-btn {
+	flex: 0 0 auto;
+	border: 0 !important;
+	border-radius: 8px !important;
+	padding: 9px 16px !important;
+	font-size: 13px !important;
+	font-weight: 700 !important;
+	line-height: 1.2 !important;
+	color: #fff !important;
+	background: #1f6fd1 !important;
+	box-shadow: 0 1px 2px rgba(31, 111, 209, 0.25);
+	white-space: nowrap;
+}
+
+.fleeto-diesel-tab .fleeto-diesel-actions-btn:hover,
+.fleeto-diesel-tab .fleeto-diesel-actions-btn:focus,
+.fleeto-diesel-adjustments .fleeto-diesel-actions-btn:hover,
+.fleeto-diesel-adjustments .fleeto-diesel-actions-btn:focus {
+	background: #1857a8 !important;
+	color: #fff !important;
+}
+
+.fleeto-diesel-tab .fleeto-diesel-actions-btn.is-petroapp,
+.fleeto-diesel-adjustments .fleeto-diesel-actions-btn.is-petroapp {
+	background: #14653a !important;
+	box-shadow: 0 1px 2px rgba(20, 101, 58, 0.25);
+}
+
+.fleeto-diesel-tab .fleeto-diesel-actions-btn.is-petroapp:hover,
+.fleeto-diesel-tab .fleeto-diesel-actions-btn.is-petroapp:focus,
+.fleeto-diesel-adjustments .fleeto-diesel-actions-btn.is-petroapp:hover,
+.fleeto-diesel-adjustments .fleeto-diesel-actions-btn.is-petroapp:focus {
+	background: #0f4f2d !important;
+}
+
+@media (max-width: 720px) {
+	.fleeto-diesel-tab .fleeto-diesel-actions,
+	.fleeto-diesel-adjustments .fleeto-diesel-actions {
+		flex-direction: column;
+		align-items: stretch;
+	}
+
+	.fleeto-diesel-tab .fleeto-diesel-actions-btn,
+	.fleeto-diesel-adjustments .fleeto-diesel-actions-btn {
+		width: 100%;
+		text-align: center;
+	}
+}
+
+.fleeto-trip-expenses {
+	margin: 0;
+}
+
+.fleeto-trip-expenses-card {
+	border: 1px solid var(--fd-border, #d9dee3);
+	border-radius: 8px;
+	overflow: hidden;
+	background: #fff;
+}
+
+.fleeto-trip-expenses-table {
+	width: 100%;
+	margin: 0;
+	font-size: 12.5px !important;
+	border-collapse: collapse;
+	font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+}
+
+.fleeto-trip-expenses-table thead th {
+	background: #f3f4f6;
+	color: #5b6770;
+	font-size: 11px !important;
+	font-weight: 600;
+	letter-spacing: 0.03em;
+	text-transform: uppercase;
+	padding: 9px 12px;
+	border-bottom: 1px solid #d9dee3;
+	white-space: nowrap;
+}
+
+.fleeto-trip-expenses-table tbody td {
+	padding: 10px 12px;
+	border-bottom: 1px solid #e8ecef;
+	vertical-align: middle;
+	color: #1f272e;
+}
+
+.fleeto-trip-expenses-table tbody tr:last-child td {
+	border-bottom: none;
+}
+
+.fleeto-trip-expenses-table tbody tr.fleeto-expense-row {
+	cursor: pointer;
+	transition: background 0.12s ease;
+}
+
+.fleeto-trip-expenses-table tbody tr.fleeto-expense-row:hover td {
+	background: #f8fafb;
+}
+
+.fleeto-trip-expenses-table tr.fleeto-expense-cancelled td {
+	background: #f7f8f9;
+	color: #8d99a6;
+}
+
+.fleeto-trip-expenses-table .col-money {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	min-width: 88px;
+	font-family: "IBM Plex Mono", ui-monospace, monospace;
+	font-size: 12px !important;
+}
+
+.fleeto-trip-expenses-table .col-money.due-positive {
+	color: #7a4b00;
+	font-weight: 600;
+}
+
+.fleeto-trip-expenses-table .col-money.due-zero {
+	color: #8d99a6;
+}
+
+.fleeto-trip-expenses-table .amount-credit {
+	color: #9f1239;
+	font-weight: 600;
+}
+
+.fleeto-trip-expenses-table .expense-name {
+	font-weight: 600;
+	font-size: 12.5px !important;
+	line-height: 1.3;
+	color: #1f272e;
+}
+
+.fleeto-trip-expenses-table .expense-meta {
+	color: #8d99a6;
+	font-size: 11px !important;
+	margin-top: 2px;
+	line-height: 1.35;
+}
+
+.fleeto-trip-expenses-table .type-badge {
+	display: inline-block;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: #eef1f4;
+	color: #384047;
+	font-size: 11px !important;
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.fleeto-trip-expenses-table .payment-cell {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	min-width: 120px;
+}
+
+.fleeto-trip-expenses-table .payment-cell .indicator-pill {
+	margin: 0;
+	font-size: 11px !important;
+}
+
+.fleeto-trip-expenses-table tfoot td {
+	padding: 11px 12px;
+	background: #f3f4f6;
+	border-top: 1px solid #d9dee3;
+	font-weight: 600;
+	vertical-align: middle;
+}
+
+.fleeto-trip-expenses-table tfoot .summary-label {
+	color: #1f272e;
+	font-size: 12.5px !important;
+}
+
+.fleeto-trip-expenses-table tfoot .summary-hint {
+	font-size: 11px !important;
+	font-weight: 400;
+	color: #8d99a6;
+	margin-top: 2px;
+}
+
+.fleeto-trip-expenses-table .unpaid-action {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 3px 9px;
+	border-radius: 999px;
+	border: 0;
+	background: #fff7ed;
+	color: #c2410c;
+	font-size: 12px !important;
+	font-weight: 600;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.fleeto-trip-expenses-table .unpaid-action:hover {
+	background: #ffedd5;
+	color: #9a3412;
+}
+
+.fleeto-trip-expenses-empty {
+	padding: 28px 16px;
+	text-align: center;
+	color: #8d99a6;
+	font-size: 13px !important;
+}
+
+.fleeto-cancelled-expenses {
+	margin-top: 8px;
+	border: 1px solid #d9dee3;
+	border-radius: 8px;
+	background: #fff;
+}
+
+.fleeto-cancelled-expenses summary {
+	cursor: pointer;
+	padding: 10px 12px;
+	color: #5b6770;
+	font-size: 12px !important;
+	font-weight: 600;
+	list-style: none;
+}
+
+.fleeto-cancelled-expenses summary::-webkit-details-marker {
+	display: none;
+}
+
+.fleeto-cancelled-expenses .fleeto-trip-expenses-table {
+	border-top: 1px solid #e8ecef;
+}
