@@ -74,8 +74,6 @@
   "column_break_lawq",
   "vessel",
   "plant",
-  "section_break_expenses",
-  "trip_expenses_html",
   "section_break_klpk",
   "route_details",
   "allow_branch_deliveries",
@@ -127,7 +125,11 @@
   "petroapp_section",
   "petroapp_sync_status",
   "petroapp_synced_on",
-  "petroapp_response_message"
+  "petroapp_response_message",
+  "diesel_adjustment_tab",
+  "section_break_expenses",
+  "trip_expenses_html",
+  "diesel_adjustments"
  ],
  "fields": [
   {
@@ -384,15 +386,14 @@
    "read_only": 1
   },
   {
-   "collapsible": 1,
    "fieldname": "section_break_expenses",
    "fieldtype": "Section Break",
-   "label": "Trip Expenses"
+   "label": "Trip expenses"
   },
   {
    "fieldname": "trip_expenses_html",
    "fieldtype": "HTML",
-   "label": "Trip Expenses"
+   "label": ""
   },
   {
    "fieldname": "amended_from",
@@ -928,6 +929,19 @@
    "label": "Response",
    "no_copy": 1,
    "read_only": 1
+  },
+  {
+   "fieldname": "diesel_adjustment_tab",
+   "fieldtype": "Tab Break",
+   "label": "Trip and Diesel"
+  },
+  {
+   "allow_on_submit": 1,
+   "description": "Add or remove diesel expense.",
+   "fieldname": "diesel_adjustments",
+   "fieldtype": "Table",
+   "label": "Adjustments",
+   "options": "Waybill Diesel Adjustment"
   }
  ],
  "grid_page_length": 50,

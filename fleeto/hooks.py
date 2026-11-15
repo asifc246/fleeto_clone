@@ -60,7 +60,7 @@ doctype_js = {
 }
 doctype_list_js = {
 	"Project Waybill": "public/js/project_waybill_status.js",
-    "Project": "public/js/project_list.js",
+	"Project": "public/js/project_list.js",
 }
 
 doc_events = {
@@ -73,7 +73,7 @@ doc_events = {
 	},
 	"Sales Order": {
 		"validate": "fleeto.api.project_booking.validate_sales_order_routes",
-        "on_change":"fleeto.api.project_booking.populate_empty_material_unique_names"
+		"on_change": "fleeto.api.project_booking.populate_empty_material_unique_names",
 	},
 	"Sales Invoice": {
 		"on_submit": "fleeto.api.sales_invoice.on_submit_sales_invoice",
@@ -296,7 +296,10 @@ override_doctype_class = {
 # default_log_clearing_doctypes = {
 # 	"Logging DocType Name": 30  # days to retain logs
 # }
-app_include_css = "/assets/fleeto/css/custom_desk.css"
+app_include_css = [
+	"/assets/fleeto/css/custom_desk.css",
+	"/assets/fleeto/css/fleeto_diesel_tab.css",
+]
 # app_include_js = "/assets/fleeto/js/route_fuel_calc.js"
 
 app_include_js = ["/assets/fleeto/js/route_fuel_calc.js", "/assets/fleeto/js/vehicle_entry_quick.js"]

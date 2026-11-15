@@ -50,6 +50,16 @@ def _get_trip_expense_payment_status(paid_amount: float, outstanding_amount: flo
 	return "Paid"
 
 
+def payment_status_for_expense_type(
+	expense_type: str | None, paid_amount: float, outstanding_amount: float
+) -> str:
+	if _is_diesel_expense(expense_type or ""):
+		if flt(paid_amount) > 0 and flt(outstanding_amount) <= 0:
+			return "Paid"
+		return "Unpaid"
+	return _get_trip_expense_payment_status(flt(paid_amount), flt(outstanding_amount))
+
+
 def _desk_form_path(doctype: str, name: str) -> str:
 	slug = frappe.scrub(doctype or "").replace("_", "-")
 	return f"/app/{slug}/{name}"
@@ -57,16 +67,30 @@ def _desk_form_path(doctype: str, name: str) -> str:
 
 def enrich_trip_expense_row_for_display(row) -> dict:
 	row = frappe._dict(row)
+	signed_amount = flt(row.amount)
+	row.is_deduction = signed_amount < 0
 	if (row.status or "").strip() != "Posted":
 		return row
 
-	payable_amount = get_trip_expense_payable_amount(row)
+	payable_amount = abs(get_trip_expense_payable_amount(row))
+	if row.is_deduction:
+		payable_amount = -payable_amount
 	paid_amount = flt(row.paid_amount)
-	outstanding_amount = max(payable_amount - paid_amount, 0)
+	if row.is_deduction:
+		outstanding_amount = payable_amount
+		if (row.payment_status or "").strip() != "Paid":
+			row.payment_status = "Deduction"
+	elif _is_diesel_expense(row.expense_type or ""):
+		outstanding_amount = max(payable_amount - paid_amount, 0)
+		row.payment_status = payment_status_for_expense_type(
+			row.expense_type, paid_amount, outstanding_amount
+		)
+	else:
+		outstanding_amount = max(payable_amount - paid_amount, 0)
+		row.payment_status = _get_trip_expense_payment_status(paid_amount, outstanding_amount)
 	row.amount = payable_amount
 	row.paid_amount = paid_amount
 	row.outstanding_amount = outstanding_amount
-	row.payment_status = _get_trip_expense_payment_status(paid_amount, outstanding_amount)
 	return row
 
 
@@ -74,6 +98,9 @@ def sync_trip_expense_amount_from_journal(trip_expense):
 	payable_amount = get_trip_expense_payable_amount(trip_expense)
 	if isinstance(trip_expense, str):
 		trip_expense = frappe.get_doc("Fleet Trip Expense", trip_expense)
+
+	if _is_diesel_expense(trip_expense.expense_type):
+		return flt(trip_expense.amount)
 
 	if flt(trip_expense.amount) == payable_amount:
 		return payable_amount
@@ -187,12 +214,32 @@ def fetch_trip_expenses_for_way_bill(way_bill_name: str) -> list[dict]:
 			"paid_amount",
 			"outstanding_amount",
 			"payment_entry",
+			"owner",
+			"creation",
+			"made_by",
+			"made_on",
+			"cancelled_by",
+			"cancelled_on",
 		],
 		order_by="creation desc",
 	)
 	for row in rows:
 		row["doctype"] = "Fleet Trip Expense"
+		made_by = (row.made_by or row.owner or "").strip()
+		row.made_by = made_by
+		row.made_by_name = _user_label(made_by)
+		row.made_on = row.made_on or row.creation
+		cancelled_by = (row.cancelled_by or "").strip()
+		row.cancelled_by_name = _user_label(cancelled_by)
 	return rows
+
+
+def _user_label(user: str) -> str:
+	user = (user or "").strip()
+	if not user:
+		return ""
+	full_name = frappe.db.get_value("User", user, "full_name")
+	return (full_name or "").strip() or user
 
 
 def get_driver_payable_account(company: str) -> str:
@@ -590,6 +637,7 @@ def validate_expense_claim_trip_cap(doc, method=None):
 
 
 DIESEL_EXPENSE_TYPE = "Diesel"
+DIESEL_JOURNAL_FACTOR = 1 / 1.15
 TRIP_MONEY_EXPENSE_TYPE = "Trip Money"
 
 
@@ -632,6 +680,73 @@ def get_trip_money_expense_status(way_bill_name: str):
 
 def _is_diesel_expense(expense_type: str) -> bool:
 	return _normalize_expense_type(expense_type).lower() == DIESEL_EXPENSE_TYPE.lower()
+
+
+def _waybill_posts_to_petroapp(way_bill) -> bool:
+	from fleeto.fleeto.doctype.project_waybill.project_waybill import project_posts_to_petroapp
+
+	return bool(project_posts_to_petroapp(_get_way_bill_project(way_bill)))
+
+
+def _should_defer_diesel_journal(way_bill) -> bool:
+	return True
+
+
+def create_diesel_trip_expense_draft(
+	way_bill,
+	amount,
+	remarks=None,
+	added_by=None,
+	*,
+	ignore_diesel_cap=False,
+):
+	amount_value = flt(amount)
+	if amount_value == 0:
+		frappe.throw(_("Trip Expense amount must be greater than zero."))
+	assert_waybill_allows_trip_expenses(way_bill)
+	if not (getattr(way_bill, "vehicle", None) or "").strip():
+		frappe.throw(
+			_("Vehicle is required before posting trip expense journal entries."),
+			title=_("Vehicle Required"),
+		)
+
+	trip_expense = frappe.new_doc("Fleet Trip Expense")
+	trip_expense.way_bill = way_bill.name
+	trip_expense.company = way_bill.company
+	trip_expense.currency = frappe.db.get_value("Company", way_bill.company, "default_currency")
+	trip_expense.posting_date = frappe.utils.today()
+	trip_expense.expense_type = DIESEL_EXPENSE_TYPE
+	trip_expense.amount = amount_value
+	trip_expense.remarks = (remarks or "").strip() or _get_way_bill_expense_remark(way_bill)
+	trip_expense.status = "Draft"
+	added_by = (added_by or "").strip()
+	if added_by:
+		trip_expense.made_by = added_by
+	if ignore_diesel_cap:
+		trip_expense.flags.ignore_diesel_cap = True
+		frappe.flags.ignore_diesel_cap = True
+	try:
+		trip_expense.insert(ignore_permissions=True)
+	finally:
+		if ignore_diesel_cap:
+			frappe.flags.ignore_diesel_cap = False
+	if added_by and added_by != (trip_expense.owner or ""):
+		frappe.db.set_value("Fleet Trip Expense", trip_expense.name, "owner", added_by, update_modified=False)
+		trip_expense.owner = added_by
+	return trip_expense
+
+
+def ensure_diesel_journal_and_submit(trip_expense_name: str, *, ignore_diesel_cap=False):
+	trip_expense_name = (trip_expense_name or "").strip()
+	if not trip_expense_name:
+		frappe.throw(_("Trip Expense name is required."))
+	if ignore_diesel_cap:
+		frappe.flags.ignore_diesel_cap = True
+	try:
+		return post_trip_expense(trip_expense_name)
+	finally:
+		if ignore_diesel_cap:
+			frappe.flags.ignore_diesel_cap = False
 
 
 def _get_way_bill_expense_remark(way_bill) -> str:
@@ -684,10 +799,24 @@ def _append_journal_row(
 	return row
 
 
+def _diesel_journal_amount(amount, company) -> float:
+	discounted = round_company_currency_amount(flt(amount) * DIESEL_JOURNAL_FACTOR, company)
+	if discounted <= 0:
+		frappe.throw(_("Diesel journal amount must be greater than zero."))
+	return discounted
+
+
 def _create_journal_entry(trip_expense, way_bill):
-	amount = round_company_currency_amount(trip_expense.amount, trip_expense.company)
-	if flt(trip_expense.amount) != amount:
-		trip_expense.db_set("amount", amount, update_modified=False)
+	signed_amount = round_company_currency_amount(trip_expense.amount, trip_expense.company)
+	if flt(trip_expense.amount) != signed_amount:
+		trip_expense.db_set("amount", signed_amount, update_modified=False)
+		trip_expense.amount = signed_amount
+
+	is_deduction = signed_amount < 0
+	basis = abs(signed_amount)
+	amount = basis
+	if _is_diesel_expense(trip_expense.expense_type):
+		amount = _diesel_journal_amount(basis, trip_expense.company)
 
 	accrual_accounts = get_expense_accrual_accounts(trip_expense.company, trip_expense.expense_type)
 	expense_account = accrual_accounts["expense_account"]
@@ -718,11 +847,16 @@ def _create_journal_entry(trip_expense, way_bill):
 		way_bill.name,
 		fleet_remark or row_remark,
 	)
+	if _is_diesel_expense(expense_type):
+		je.user_remark = _("{0} / Journal amount is diesel cost {1} / 1.15").format(
+			je.user_remark,
+			abs(signed_amount),
+		)
 	_append_journal_row(
 		je,
 		account=expense_account,
 		amount=amount,
-		is_debit=True,
+		is_debit=not is_deduction,
 		user_remark=row_remark,
 		project=project,
 		cost_center=cost_center,
@@ -747,7 +881,7 @@ def _create_journal_entry(trip_expense, way_bill):
 	_append_journal_row(
 		je,
 		account=accrual_account,
-		is_debit=False,
+		is_debit=is_deduction,
 		user_remark=accrual_user_remark,
 		**accrual_kwargs,
 	)
@@ -818,11 +952,7 @@ def post_trip_expense_api(trip_expense_name: str):
 @frappe.whitelist()
 def get_trip_expense_type_options(company: str | None = None):
 	company = (company or "").strip()
-	options = []
-	if _has_diesel_accrual_mapping(company):
-		options.append(DIESEL_EXPENSE_TYPE)
-	options.extend(_get_expense_claim_type_options(company))
-	return list(dict.fromkeys(options))
+	return list(dict.fromkeys(_get_expense_claim_type_options(company)))
 
 
 def _has_diesel_accrual_mapping(company: str | None = None) -> bool:
@@ -869,6 +999,26 @@ def _get_expense_claim_type_options(company: str | None = None) -> list[str]:
 
 
 @frappe.whitelist()
+def create_diesel_draft_from_way_bill(way_bill_name: str, amount=None, remarks=None):
+	way_bill = _get_way_bill_or_throw(way_bill_name)
+	if not way_bill.has_permission("write"):
+		frappe.throw(_("You do not have permission to update this Project Waybill."))
+	amount_value = frappe.utils.flt(amount)
+	if amount_value <= 0:
+		frappe.throw(_("Amount must be greater than zero."))
+	remarks_value = (remarks or "").strip() or _get_way_bill_expense_remark(way_bill)
+	draft = create_diesel_trip_expense_draft(way_bill, amount_value, remarks=remarks_value)
+	return {
+		"name": draft.name,
+		"doctype": "Fleet Trip Expense",
+		"journal_entry": None,
+		"message": _("Diesel trip expense {0} created as draft. Post the journal when ready.").format(
+			draft.name
+		),
+	}
+
+
+@frappe.whitelist()
 def create_trip_expense_from_way_bill(way_bill_name: str, amount=None, expense_type=None, remarks=None):
 	way_bill = _get_way_bill_or_throw(way_bill_name)
 	if not way_bill.has_permission("read"):
@@ -883,35 +1033,47 @@ def create_trip_expense_from_way_bill(way_bill_name: str, amount=None, expense_t
 	if not expense_type:
 		frappe.throw(_("Expense Type is required."))
 
-	if not _is_diesel_expense(expense_type):
-		claim = _create_expense_claim_from_way_bill(way_bill, amount_value, expense_type, remarks)
-		return {
-			"name": claim.name,
-			"doctype": "Expense Claim",
-			"journal_entry": None,
-			"message": _("Expense Claim {0} submitted for {1}.").format(claim.name, expense_type),
-		}
+	if _is_diesel_expense(expense_type):
+		frappe.throw(
+			_("Diesel is created from Leave or Diesel Adjustments, not Create Trip Expense."),
+			title=_("Use Diesel Adjustments"),
+		)
 
-	trip_expense = frappe.new_doc("Fleet Trip Expense")
-	trip_expense.way_bill = way_bill.name
-	trip_expense.company = way_bill.company
-	trip_expense.currency = frappe.db.get_value("Company", way_bill.company, "default_currency")
-	trip_expense.posting_date = frappe.utils.today()
-	trip_expense.expense_type = expense_type
-	trip_expense.amount = amount_value
-	trip_expense.remarks = (remarks or "").strip() or _get_way_bill_expense_remark(way_bill)
-	trip_expense.status = "Draft"
-	trip_expense.insert(ignore_permissions=True)
-	posted = post_trip_expense(trip_expense.name)
-
+	claim = _create_expense_claim_from_way_bill(way_bill, amount_value, expense_type, remarks)
 	return {
-		"name": posted.name,
-		"doctype": "Fleet Trip Expense",
-		"journal_entry": posted.journal_entry,
-		"message": _("Trip Expense {0} posted with Journal Entry {1}.").format(
-			posted.name, posted.journal_entry
-		),
+		"name": claim.name,
+		"doctype": "Expense Claim",
+		"journal_entry": None,
+		"message": _("Expense Claim {0} submitted for {1}.").format(claim.name, expense_type),
 	}
+
+
+def post_diesel_delta_expense(way_bill, delta, post_to_petroapp=False, added_by=None, create_journal=None):
+	delta = flt(delta)
+	if abs(delta) < 0.005:
+		return None
+
+	if delta > 0:
+		remarks = _("Extra diesel")
+	else:
+		remarks = _("Diesel deduction")
+	if cint(post_to_petroapp):
+		remarks = _("{0}. Post to PetroApp requested.").format(remarks)
+
+	added_by = (added_by or frappe.session.user or "").strip()
+	if create_journal is None:
+		create_journal = False
+
+	draft = create_diesel_trip_expense_draft(
+		way_bill,
+		delta,
+		remarks=remarks,
+		added_by=added_by,
+		ignore_diesel_cap=True,
+	)
+	if not create_journal:
+		return draft
+	return ensure_diesel_journal_and_submit(draft.name, ignore_diesel_cap=True)
 
 
 @frappe.whitelist()
@@ -927,7 +1089,8 @@ def create_accounting_entry_for_trip_expense(trip_expense_name: str):
 		frappe.throw(_("You do not have permission to post this Trip Expense."))
 	if trip_expense.journal_entry:
 		frappe.throw(_("Trip Expense {0} is already linked to a Journal Entry.").format(trip_expense.name))
-	if frappe.utils.flt(trip_expense.amount) <= 0:
+	amount = frappe.utils.flt(trip_expense.amount)
+	if amount == 0 or (amount < 0 and not _is_diesel_expense(trip_expense.expense_type)):
 		frappe.throw(_("Trip Expense amount must be greater than zero."))
 
 	way_bill = _get_way_bill_or_throw(trip_expense.way_bill)
@@ -954,13 +1117,12 @@ def get_trip_expenses_html(way_bill_name: str):
 	]
 	expenses.extend(fetch_expense_claims_for_way_bill(way_bill_name))
 	expenses.sort(key=lambda row: (row.get("posting_date") or "", row.get("name") or ""), reverse=True)
-	posted_expenses = [row for row in expenses if (row.status or "").strip() == "Posted"]
-	total_amount = sum(flt(row.amount) for row in posted_expenses)
-	total_paid = sum(flt(row.paid_amount) for row in posted_expenses)
-	total_unpaid = sum(
-		flt(row.outstanding_amount) for row in posted_expenses if flt(row.outstanding_amount) > 0
-	)
-	unpaid_rows = [row for row in posted_expenses if flt(row.outstanding_amount) > 0]
+	active_expenses = [row for row in expenses if (row.status or "").strip() != "Cancelled"]
+	cancelled_expenses = [row for row in expenses if (row.status or "").strip() == "Cancelled"]
+	total_amount = sum(flt(row.amount) for row in active_expenses)
+	total_paid = sum(flt(row.paid_amount) for row in active_expenses if flt(row.amount) > 0)
+	total_unpaid = sum(flt(row.outstanding_amount) for row in active_expenses)
+	unpaid_rows = [row for row in active_expenses if flt(row.outstanding_amount) > 0]
 	unpaid_expenses = [row.name for row in unpaid_rows]
 	unpaid_doctypes = {(row.get("doctype") or "Fleet Trip Expense") for row in unpaid_rows}
 
@@ -998,7 +1160,8 @@ def get_trip_expenses_html(way_bill_name: str):
 	return frappe.render_template(
 		"fleeto/fleeto/doctype/project_waybill/trip_expenses.html",
 		{
-			"expenses": expenses,
+			"expenses": active_expenses,
+			"cancelled_expenses": cancelled_expenses,
 			"total_amount": total_amount,
 			"total_paid": total_paid,
 			"total_unpaid": total_unpaid,
@@ -1009,7 +1172,37 @@ def get_trip_expenses_html(way_bill_name: str):
 		},
 	)
 
-def cancel_fleet_trip_expense_with_journal(trip_expense_name: str, reason: str = "Revised route totals after submit"):
+
+def unlink_diesel_adjustment_refs(trip_expense_name: str | None = None, journal_entry: str | None = None):
+	trip_expense_name = (trip_expense_name or "").strip()
+	journal_entry = (journal_entry or "").strip()
+	if not trip_expense_name and not journal_entry:
+		return
+	if not frappe.db.exists("DocType", "Waybill Diesel Adjustment"):
+		return
+
+	clauses = []
+	values = {}
+	if trip_expense_name:
+		clauses.append("`trip_expense` = %(trip_expense)s")
+		values["trip_expense"] = trip_expense_name
+	if journal_entry:
+		clauses.append("`journal_entry` = %(journal_entry)s")
+		values["journal_entry"] = journal_entry
+
+	frappe.db.sql(
+		f"""
+		UPDATE `tabWaybill Diesel Adjustment`
+		SET `journal_entry` = NULL, `trip_expense` = NULL, `status` = 'Draft'
+		WHERE {" OR ".join(clauses)}
+		""",
+		values,
+	)
+
+
+def cancel_fleet_trip_expense_with_journal(
+	trip_expense_name: str, reason: str = "Revised route totals after submit"
+):
 	"""
 	Appends cancellation reason to original remarks, unlinks the Journal Entry,
 	and cancels both records safely.
@@ -1019,6 +1212,8 @@ def cancel_fleet_trip_expense_with_journal(trip_expense_name: str, reason: str =
 
 	doc = frappe.get_doc("Fleet Trip Expense", trip_expense_name)
 	je_name = (doc.journal_entry or "").strip()
+
+	unlink_diesel_adjustment_refs(trip_expense_name=trip_expense_name, journal_entry=je_name)
 
 	# 1. Append cancellation trail to original remarks
 	orig_remarks = (doc.remarks or "").strip()
@@ -1072,7 +1267,9 @@ def cancel_expense_claim_safely(claim_name: str, reason: str = "Revised route to
 	for row in claim_doc.get("expenses") or []:
 		row_desc = (row.description or "").strip()
 		updated_row_desc = f"{row_desc}\n{cancel_note}" if row_desc else cancel_note
-		frappe.db.set_value("Expense Claim Detail", row.name, "description", updated_row_desc, update_modified=False)
+		frappe.db.set_value(
+			"Expense Claim Detail", row.name, "description", updated_row_desc, update_modified=False
+		)
 
 	claim_doc.reload()
 	if cint(claim_doc.docstatus) == 1:

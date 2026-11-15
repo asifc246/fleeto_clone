@@ -198,14 +198,14 @@
             </tr>
         </thead>
         <tbody>
-            {% 
+            {%
                 var currency = (data && data.length) ? (data[0].currency || "") : "";
                 var fmt = function(v) {
                     return frappe.format(v, {fieldtype: 'Currency', currency: currency});
                 };
             %}
 
-            {% for (var i = 0; i < data.length; i++) { 
+            {% for (var i = 0; i < data.length; i++) {
                 var row = data[i];
                 var row_name = String(row.name || "");
                 var is_total_row = row_name.indexOf("Total") !== -1;
@@ -244,8 +244,6 @@
                         <td class="text-center">
                             {% if (row.payment_status === "Paid") { %}
                                 <span class="status-badge status-paid">{%= __("Paid") %}</span>
-                            {% } else if (row.payment_status === "Partially Paid") { %}
-                                <span class="status-badge status-partial">{%= __("Partial") %}</span>
                             {% } else { %}
                                 <span class="status-badge status-unpaid">{%= __("Unpaid") %}</span>
                             {% } %}

@@ -94,17 +94,21 @@ function hard_reload_once() {
 	}
 	if (navigator.serviceWorker) {
 		tasks.push(
-			navigator.serviceWorker.getRegistrations().then((rs) => Promise.all(rs.map((r) => r.unregister())))
+			navigator.serviceWorker
+				.getRegistrations()
+				.then((rs) => Promise.all(rs.map((r) => r.unregister())))
 		);
 	}
-	Promise.all(tasks).catch(() => {}).finally(() => window.location.reload());
+	Promise.all(tasks)
+		.catch(() => {})
+		.finally(() => window.location.reload());
 	return true;
 }
 
 function payment_status_options(txt) {
-	return PAYMENT_STATUS_OPTIONS
-		.filter((o) => o.toLowerCase().includes((txt || "").toLowerCase()))
-		.map((o) => ({ value: o, description: "" }));
+	return PAYMENT_STATUS_OPTIONS.filter((o) =>
+		o.toLowerCase().includes((txt || "").toLowerCase())
+	).map((o) => ({ value: o, description: "" }));
 }
 
 frappe.query_reports["Fleet Report"] = {
@@ -160,7 +164,13 @@ frappe.query_reports["Fleet Report"] = {
 			label: __("Operation Type"),
 			fieldtype: "MultiSelectList",
 			get_data: function (txt) {
-				const opts = ["FULL CONTAINER", "EMPTY CONTAINER","LIQUID","POLYMERS","PLANT_LIVE LOADING"];
+				const opts = [
+					"FULL CONTAINER",
+					"EMPTY CONTAINER",
+					"LIQUID",
+					"POLYMERS",
+					"PLANT_LIVE LOADING",
+				];
 				return opts
 					.filter((o) => o.toLowerCase().includes((txt || "").toLowerCase()))
 					.map((o) => ({ value: o, description: "" }));
@@ -221,7 +231,9 @@ frappe.query_reports["Fleet Report"] = {
 			fieldname: "vehicle_bulk",
 			label: __("Paste Vehicles / Plates"),
 			fieldtype: "Small Text",
-			placeholder: __("Paste comma-separated, newlines, or space-separated plates (e.g., 7875 XSA, 5003 XSA, 9972 RSA)"),
+			placeholder: __(
+				"Paste comma-separated, newlines, or space-separated plates (e.g., 7875 XSA, 5003 XSA, 9972 RSA)"
+			),
 		},
 
 		// ---- everything below lives under "More Filters" ----
@@ -345,7 +357,9 @@ frappe.query_reports["Fleet Report"] = {
 			label: __("Diesel Money Status"),
 			fieldtype: "MultiSelectList",
 			get_data: function (txt) {
-				return payment_status_options(txt);
+				return ["Not Created", "Unpaid", "Paid"]
+					.filter((o) => o.toLowerCase().includes((txt || "").toLowerCase()))
+					.map((o) => ({ value: o, description: "" }));
 			},
 		},
 		{
@@ -399,11 +413,17 @@ frappe.query_reports["Fleet Report"] = {
 			}
 			if (column.fieldname === "route") {
 				return `<div style="padding-left:16px; color:#2563eb; font-weight:600;">
-					<i class="fa fa-level-up fa-rotate-90 text-muted mr-1"></i> ${frappe.utils.escape_html(data.route || "")}
+					<i class="fa fa-level-up fa-rotate-90 text-muted mr-1"></i> ${frappe.utils.escape_html(
+						data.route || ""
+					)}
 				</div>`;
 			}
-			if (["loading_location", "off_loading_location", "activity"].includes(column.fieldname)) {
-				return `<span style="color:#475569; font-size:11px;">${frappe.utils.escape_html(data[column.fieldname] || "")}</span>`;
+			if (
+				["loading_location", "off_loading_location", "activity"].includes(column.fieldname)
+			) {
+				return `<span style="color:#475569; font-size:11px;">${frappe.utils.escape_html(
+					data[column.fieldname] || ""
+				)}</span>`;
 			}
 			if (["route_revenue", "route_lolo"].includes(column.fieldname)) {
 				return `<span style="font-weight:600; color:#0f766e;">${value}</span>`;
@@ -420,7 +440,9 @@ frappe.query_reports["Fleet Report"] = {
 				"Partly Paid": "background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe;",
 				Paid: "background:#f0fdf4; color:#15803d; border:1px solid #bbf7d0;",
 			};
-			return `<span style="display:inline-block; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600; ${payStyle[st] || "background:#f8fafc; color:#64748b;"}">${frappe.utils.escape_html(st)}</span>`;
+			return `<span style="display:inline-block; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600; ${
+				payStyle[st] || "background:#f8fafc; color:#64748b;"
+			}">${frappe.utils.escape_html(st)}</span>`;
 		}
 
 		if (column.fieldname === "_select" && data) {
@@ -428,61 +450,104 @@ frappe.query_reports["Fleet Report"] = {
 			const isStaged = is_waybill_already_staged(report, data.waybill_number);
 
 			if (isStaged) {
-				return `<div class="text-center" style="padding-top:2px;" title="${__("Already staged in an invoice batch")}">
+				return `<div class="text-center" style="padding-top:2px;" title="${__(
+					"Already staged in an invoice batch"
+				)}">
 					<span class="badge badge-warning" style="font-size:9px; padding:2px 4px; cursor:not-allowed;">✓ Staged</span>
 				</div>`;
 			}
 
-			const checked = report._selected_waybills && report._selected_waybills.has(data.waybill_number);
+			const checked =
+				report._selected_waybills && report._selected_waybills.has(data.waybill_number);
 			return `<div class="text-center" style="padding-top:2px;">
 				<input type="checkbox" class="fleet-wb-select"
 					data-wb="${frappe.utils.escape_html(data.waybill_number)}"
-					data-customer="${frappe.utils.escape_html(data.customer || '')}"
-					data-project="${frappe.utils.escape_html(data.project_name_raw || data.project || '')}"
-					data-status="${frappe.utils.escape_html(data.status || '')}"
-					data-vehicle="${frappe.utils.escape_html(data.vehicle_name_raw || data.truck_number || '')}"
+					data-customer="${frappe.utils.escape_html(data.customer || "")}"
+					data-project="${frappe.utils.escape_html(data.project_name_raw || data.project || "")}"
+					data-status="${frappe.utils.escape_html(data.status || "")}"
+					data-vehicle="${frappe.utils.escape_html(data.vehicle_name_raw || data.truck_number || "")}"
 					${checked ? "checked" : ""}>
 			</div>`;
 		}
 
 		if (column.fieldname === "waybill_number" && data && data.waybill_number) {
-			return `<a href="/app/project-waybill/${encodeURIComponent(data.waybill_number)}" target="_blank" style="font-weight:600; color:#2563eb; text-decoration:none;">${data.waybill_number}</a>`;
+			return `<a href="/app/project-waybill/${encodeURIComponent(
+				data.waybill_number
+			)}" target="_blank" style="font-weight:600; color:#2563eb; text-decoration:none;">${
+				data.waybill_number
+			}</a>`;
 		}
 
 		if (column.fieldname === "project" && data && data.project_name_raw) {
-			return `<a href="/app/project/${encodeURIComponent(data.project_name_raw)}" target="_blank" style="color:#0f766e; font-weight:500; text-decoration:none;">${frappe.utils.escape_html(data.project)}</a>`;
+			return `<a href="/app/project/${encodeURIComponent(
+				data.project_name_raw
+			)}" target="_blank" style="color:#0f766e; font-weight:500; text-decoration:none;">${frappe.utils.escape_html(
+				data.project
+			)}</a>`;
 		}
 
 		if (column.fieldname === "customer" && data && data.customer) {
-			return `<a href="/app/customer/${encodeURIComponent(data.customer)}" target="_blank" style="color:#1d4ed8; font-weight:500; text-decoration:none;">${frappe.utils.escape_html(data.customer)}</a>`;
+			return `<a href="/app/customer/${encodeURIComponent(
+				data.customer
+			)}" target="_blank" style="color:#1d4ed8; font-weight:500; text-decoration:none;">${frappe.utils.escape_html(
+				data.customer
+			)}</a>`;
 		}
 
 		if (column.fieldname === "booking_number" && data && data.booking_number) {
-			return `<a href="/app/sales-order/${encodeURIComponent(data.booking_number)}" target="_blank" style="color:#7c3aed; font-weight:500; text-decoration:none;">${frappe.utils.escape_html(data.booking_number)}</a>`;
+			return `<a href="/app/sales-order/${encodeURIComponent(
+				data.booking_number
+			)}" target="_blank" style="color:#7c3aed; font-weight:500; text-decoration:none;">${frappe.utils.escape_html(
+				data.booking_number
+			)}</a>`;
 		}
 
 		if (column.fieldname === "truck_number" && data && data.vehicle_name_raw) {
-			return `<a href="/app/vehicle/${encodeURIComponent(data.vehicle_name_raw)}" target="_blank" style="color:#0369a1; font-weight:500; text-decoration:none;">${frappe.utils.escape_html(data.truck_number)}</a>`;
+			return `<a href="/app/vehicle/${encodeURIComponent(
+				data.vehicle_name_raw
+			)}" target="_blank" style="color:#0369a1; font-weight:500; text-decoration:none;">${frappe.utils.escape_html(
+				data.truck_number
+			)}</a>`;
 		}
 
 		if (column.fieldname === "vehicle_group" && data && data.vehicle_group) {
-			return `<a href="/app/vehicle-group/${encodeURIComponent(data.vehicle_group)}" target="_blank" style="color:#4f46e5; font-weight:500; text-decoration:none;">${frappe.utils.escape_html(data.vehicle_group)}</a>`;
+			return `<a href="/app/vehicle-group/${encodeURIComponent(
+				data.vehicle_group
+			)}" target="_blank" style="color:#4f46e5; font-weight:500; text-decoration:none;">${frappe.utils.escape_html(
+				data.vehicle_group
+			)}</a>`;
 		}
 
 		if (column.fieldname === "driver_name" && data && data.driver_name_raw) {
-			return `<a href="/app/driver/${encodeURIComponent(data.driver_name_raw)}" target="_blank" style="color:#0284c7; font-weight:500; text-decoration:none;">${frappe.utils.escape_html(data.driver_name)}</a>`;
+			return `<a href="/app/driver/${encodeURIComponent(
+				data.driver_name_raw
+			)}" target="_blank" style="color:#0284c7; font-weight:500; text-decoration:none;">${frappe.utils.escape_html(
+				data.driver_name
+			)}</a>`;
 		}
 
 		if (column.fieldname === "transporter_name" && data && data.transporter_name) {
-			return `<a href="/app/supplier/${encodeURIComponent(data.transporter_name)}" target="_blank" style="color:#b45309; font-weight:500; text-decoration:none;">${frappe.utils.escape_html(data.transporter_name)}</a>`;
+			return `<a href="/app/supplier/${encodeURIComponent(
+				data.transporter_name
+			)}" target="_blank" style="color:#b45309; font-weight:500; text-decoration:none;">${frappe.utils.escape_html(
+				data.transporter_name
+			)}</a>`;
 		}
 
 		if (column.fieldname === "created_by" && data && data.owner_raw) {
-			return `<a href="/app/user/${encodeURIComponent(data.owner_raw)}" target="_blank" style="color:#475569; text-decoration:none;">${frappe.utils.escape_html(data.created_by)}</a>`;
+			return `<a href="/app/user/${encodeURIComponent(
+				data.owner_raw
+			)}" target="_blank" style="color:#475569; text-decoration:none;">${frappe.utils.escape_html(
+				data.created_by
+			)}</a>`;
 		}
 
 		if (column.fieldname === "route" && data && data.legs_count > 1) {
-			return `<span>${data.route || ""}</span> <span class="badge badge-info" style="font-size:10px; margin-left:4px; padding:2px 6px;">${data.legs_count} Legs</span>`;
+			return `<span>${
+				data.route || ""
+			}</span> <span class="badge badge-info" style="font-size:10px; margin-left:4px; padding:2px 6px;">${
+				data.legs_count
+			} Legs</span>`;
 		}
 
 		if (column.fieldname === "status" && data) {
@@ -507,7 +572,9 @@ frappe.query_reports["Fleet Report"] = {
 				Invoiced: "background:#f0fdf4; color:#15803d; border:1px solid #bbf7d0;",
 				"Non-chargeable": "background:#f1f5f9; color:#475569; border:1px solid #cbd5e1;",
 			};
-			return `<span style="display:inline-block; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600; ${invStyle[st] || "background:#f8fafc; color:#64748b;"}">${frappe.utils.escape_html(st)}</span>`;
+			return `<span style="display:inline-block; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600; ${
+				invStyle[st] || "background:#f8fafc; color:#64748b;"
+			}">${frappe.utils.escape_html(st)}</span>`;
 		}
 
 		if (column.fieldname === "container_number" && data && data.container_number) {
@@ -579,7 +646,12 @@ function get_current_filters(report) {
 			const field = report.page.fields_dict[k];
 			if (field && typeof field.get_value === "function") {
 				const val = field.get_value();
-				if (val !== undefined && val !== null && val !== "" && !(Array.isArray(val) && !val.length)) {
+				if (
+					val !== undefined &&
+					val !== null &&
+					val !== "" &&
+					!(Array.isArray(val) && !val.length)
+				) {
 					filters[k] = val;
 				}
 			}
@@ -613,7 +685,9 @@ function open_pending_tab() {
 	const tab = window.open("", "_blank");
 	try {
 		if (tab) {
-			tab.document.body.innerHTML = `<p style="font-family:sans-serif; padding:24px; color:#475569;">${__("Creating invoice…")}</p>`;
+			tab.document.body.innerHTML = `<p style="font-family:sans-serif; padding:24px; color:#475569;">${__(
+				"Creating invoice…"
+			)}</p>`;
 		}
 	} catch (e) {}
 	return tab;
@@ -795,12 +869,16 @@ function render_truck_groups_html(groups) {
 		.map(
 			(g) => `
 			<div style="margin-bottom:5px; line-height:1.9;">
-				<span class="badge badge-info" style="font-size:11px; padding:3px 7px;">🚛 ${frappe.utils.escape_html(g.truck_number)}</span>
+				<span class="badge badge-info" style="font-size:11px; padding:3px 7px;">🚛 ${frappe.utils.escape_html(
+					g.truck_number
+				)}</span>
 				<span class="text-muted small">(${g.waybills.length})</span>
 				${g.waybills
 					.map(
 						(w) =>
-							`<span style="font-size:11px; font-family:monospace; background:#f1f5f9; padding:1px 6px; border-radius:3px; margin-right:3px; color:#334155;">${frappe.utils.escape_html(w)}</span>`
+							`<span style="font-size:11px; font-family:monospace; background:#f1f5f9; padding:1px 6px; border-radius:3px; margin-right:3px; color:#334155;">${frappe.utils.escape_html(
+								w
+							)}</span>`
 					)
 					.join("")}
 			</div>`
@@ -826,12 +904,18 @@ function build_pfd_dashboard(report) {
 			<p class="text-muted small">${__("Fleet (Filtered)")}</p>
 			<div class="pfd-fleet-cards" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:12px; margin-bottom:20px;"></div>
 
-			<p style="font-size:15px; font-weight:500; margin:0 0 2px;">${__("Fleet Overview — All Trucks")}</p>
-			<p style="font-size:12px; color:var(--text-muted); margin:0 0 12px;">${__("Company-wide totals · not affected by the filters above")}</p>
+			<p style="font-size:15px; font-weight:500; margin:0 0 2px;">${__(
+				"Fleet Overview — All Trucks"
+			)}</p>
+			<p style="font-size:12px; color:var(--text-muted); margin:0 0 12px;">${__(
+				"Company-wide totals · not affected by the filters above"
+			)}</p>
 			<div class="pfd-fleet-overview-cards" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:12px; margin-bottom:20px;"></div>
 
 			<p style="font-size:15px; font-weight:500; margin:0 0 2px;">${__("Own Fleet (Asset Trucks)")}</p>
-			<p style="font-size:12px; color:var(--text-muted); margin:0 0 12px;">${__("Vehicles marked as Own Asset")}</p>
+			<p style="font-size:12px; color:var(--text-muted); margin:0 0 12px;">${__(
+				"Vehicles marked as Own Asset"
+			)}</p>
 			<div class="pfd-own-fleet-cards" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:12px; margin-bottom:20px;"></div>
 
 			<div class="pfd-pipeline-row" style="display:flex; flex-wrap:wrap; align-items:flex-start; gap:24px; margin-bottom:20px;">
@@ -1022,12 +1106,56 @@ function render_pfd_trip_cards(report, d) {
 	$c.empty();
 	const total = d.total_trips;
 	const defs = [
-		{ label: __("Total Trips"), value: d.total_trips, bg: "#eef0f2", fg: "#3b4353", icon: "🚚", statuses: [], sub: __("All statuses"), pct: total ? 100 : 0 },
-		{ label: __("Ready to Dispatch"), value: d.ready_to_dispatch, bg: "#e3edfb", fg: "#1c5ab5", icon: "🕒", statuses: ["Create", "Loading"] },
-		{ label: __("In Transit"), value: d.in_transit, bg: "#fdecd2", fg: "#a15c07", icon: "🛣️", statuses: ["Leave"] },
-		{ label: __("At Site"), value: d.at_site, bg: "#dcf3f1", fg: "#106b63", icon: "📍", statuses: ["Arrive"] },
-		{ label: __("Delivered"), value: d.delivered, bg: "#dff5e3", fg: "#1e7d34", icon: "✅", statuses: ["Delivered"] },
-		{ label: __("Pending Trips"), value: d.pending_trips, bg: "#fbe2e0", fg: "#b5341c", icon: "⚠️", statuses: ["Create", "Loading", "Leave", "Arrive"] },
+		{
+			label: __("Total Trips"),
+			value: d.total_trips,
+			bg: "#eef0f2",
+			fg: "#3b4353",
+			icon: "🚚",
+			statuses: [],
+			sub: __("All statuses"),
+			pct: total ? 100 : 0,
+		},
+		{
+			label: __("Ready to Dispatch"),
+			value: d.ready_to_dispatch,
+			bg: "#e3edfb",
+			fg: "#1c5ab5",
+			icon: "🕒",
+			statuses: ["Create", "Loading"],
+		},
+		{
+			label: __("In Transit"),
+			value: d.in_transit,
+			bg: "#fdecd2",
+			fg: "#a15c07",
+			icon: "🛣️",
+			statuses: ["Leave"],
+		},
+		{
+			label: __("At Site"),
+			value: d.at_site,
+			bg: "#dcf3f1",
+			fg: "#106b63",
+			icon: "📍",
+			statuses: ["Arrive"],
+		},
+		{
+			label: __("Delivered"),
+			value: d.delivered,
+			bg: "#dff5e3",
+			fg: "#1e7d34",
+			icon: "✅",
+			statuses: ["Delivered"],
+		},
+		{
+			label: __("Pending Trips"),
+			value: d.pending_trips,
+			bg: "#fbe2e0",
+			fg: "#b5341c",
+			icon: "⚠️",
+			statuses: ["Create", "Loading", "Leave", "Arrive"],
+		},
 	];
 	defs.forEach((c) => {
 		if (c.pct === undefined) {
@@ -1044,7 +1172,15 @@ function render_pfd_fleet_cards(report, d) {
 	const $c = report._pfd.$fleet;
 	$c.empty();
 	const cards = [
-		{ label: __("Total Trucks"), value: d.total_trucks, bg: "#ece7fb", fg: "#5b34b5", icon: "🚛", sub: __("Active assignments"), pct: d.total_trucks ? 100 : 0 },
+		{
+			label: __("Total Trucks"),
+			value: d.total_trucks,
+			bg: "#ece7fb",
+			fg: "#5b34b5",
+			icon: "🚛",
+			sub: __("Active assignments"),
+			pct: d.total_trucks ? 100 : 0,
+		},
 		{
 			label: __("Active Trucks"),
 			value: d.active_trucks,
@@ -1052,7 +1188,11 @@ function render_pfd_fleet_cards(report, d) {
 			fg: "#1c5ab5",
 			icon: "⚙️",
 			pct: pfd_share(d.active_trucks, d.total_trucks),
-			sub: `${__("In current filter")} · ${pfd_share_text(d.active_trucks, d.total_trucks, __("utilization"))}`,
+			sub: `${__("In current filter")} · ${pfd_share_text(
+				d.active_trucks,
+				d.total_trucks,
+				__("utilization")
+			)}`,
 		},
 		{
 			label: __("Available Trucks"),
@@ -1061,7 +1201,11 @@ function render_pfd_fleet_cards(report, d) {
 			fg: "#1e7d34",
 			icon: "🅿️",
 			pct: pfd_share(d.available_trucks, d.total_trucks),
-			sub: `${__("In current filter")} · ${pfd_share_text(d.available_trucks, d.total_trucks, __("idle"))}`,
+			sub: `${__("In current filter")} · ${pfd_share_text(
+				d.available_trucks,
+				d.total_trucks,
+				__("idle")
+			)}`,
 		},
 	];
 	cards.forEach((c) => $c.append(pfd_card(c)));
@@ -1071,7 +1215,15 @@ function render_pfd_fleet_overview_cards(report, d) {
 	const $c = report._pfd.$fleetOverview;
 	$c.empty();
 	const cards = [
-		{ label: __("Total Fleet"), value: d.total_fleet, bg: "#ece7fb", fg: "#5b34b5", icon: "🚛", sub: __("All vehicles"), pct: d.total_fleet ? 100 : 0 },
+		{
+			label: __("Total Fleet"),
+			value: d.total_fleet,
+			bg: "#ece7fb",
+			fg: "#5b34b5",
+			icon: "🚛",
+			sub: __("All vehicles"),
+			pct: d.total_fleet ? 100 : 0,
+		},
 		{
 			label: __("Assigned"),
 			value: d.assigned_trucks,
@@ -1108,10 +1260,42 @@ function render_pfd_own_fleet_cards(report, d) {
 	$c.empty();
 	const own = d.own_total_fleet || 0;
 	const cards = [
-		{ label: __("Own Fleet"), value: own, bg: "#e0f2fe", fg: "#0369a1", icon: "🏢", sub: __("Total own asset vehicles"), pct: own ? 100 : 0 },
-		{ label: __("Own Assigned"), value: d.own_assigned_trucks || 0, bg: "#ede9fe", fg: "#6d28d9", icon: "🔗", sub: __("Own trucks assigned"), pct: pfd_share(d.own_assigned_trucks, own) },
-		{ label: __("Own Active"), value: d.own_active_trucks || 0, bg: "#fef3c7", fg: "#b45309", icon: "⚙️", sub: __("Own trucks on trip"), pct: pfd_share(d.own_active_trucks, own) },
-		{ label: __("Own Available"), value: d.own_available_now || 0, bg: "#dcfce7", fg: "#15803d", icon: "🅿️", sub: __("Own unassigned & ready"), pct: pfd_share(d.own_available_now, own) },
+		{
+			label: __("Own Fleet"),
+			value: own,
+			bg: "#e0f2fe",
+			fg: "#0369a1",
+			icon: "🏢",
+			sub: __("Total own asset vehicles"),
+			pct: own ? 100 : 0,
+		},
+		{
+			label: __("Own Assigned"),
+			value: d.own_assigned_trucks || 0,
+			bg: "#ede9fe",
+			fg: "#6d28d9",
+			icon: "🔗",
+			sub: __("Own trucks assigned"),
+			pct: pfd_share(d.own_assigned_trucks, own),
+		},
+		{
+			label: __("Own Active"),
+			value: d.own_active_trucks || 0,
+			bg: "#fef3c7",
+			fg: "#b45309",
+			icon: "⚙️",
+			sub: __("Own trucks on trip"),
+			pct: pfd_share(d.own_active_trucks, own),
+		},
+		{
+			label: __("Own Available"),
+			value: d.own_available_now || 0,
+			bg: "#dcfce7",
+			fg: "#15803d",
+			icon: "🅿️",
+			sub: __("Own unassigned & ready"),
+			pct: pfd_share(d.own_available_now, own),
+		},
 	];
 	cards.forEach((c) => $c.append(pfd_card(c)));
 }
@@ -1125,8 +1309,7 @@ function render_pfd_pipeline(report, d) {
 	const $strip = $('<div style="display:flex; gap:2px;"></div>');
 	stages.forEach((s, i) => {
 		const flex = Math.max(s.value, 0.4);
-		const radius =
-			i === 0 ? "8px 0 0 8px" : i === stages.length - 1 ? "0 8px 8px 0" : "0";
+		const radius = i === 0 ? "8px 0 0 8px" : i === stages.length - 1 ? "0 8px 8px 0" : "0";
 		$strip.append(`
 			<div style="flex:${flex}; background:${colors[i]}; color:#fff; padding:10px 8px; border-radius:${radius};">
 				<div style="font-size:12px; opacity:0.9;">${s.label}</div>
@@ -1203,11 +1386,13 @@ function render_pfd_created_by(report, d) {
 	}
 
 	if (!rows.length) {
-		$c.append(`<span class="text-muted small">${__("No waybills in the current filter")}</span>`);
+		$c.append(
+			`<span class="text-muted small">${__("No waybills in the current filter")}</span>`
+		);
 		return;
 	}
 	rows.forEach((row) => {
-		const countVal = row.value !== undefined ? row.value : (row.count || 0);
+		const countVal = row.value !== undefined ? row.value : row.count || 0;
 		const $chip = $(`
 			<div style="display:flex; align-items:center; gap:8px; background:#f4f5f7; border-radius:6px; padding:6px 10px; cursor:pointer;">
 				<span style="font-size:12px; color:#3b4353;">${frappe.utils.escape_html(row.label)}</span>
@@ -1287,13 +1472,20 @@ function render_pfd_user_activity(report, d) {
 	const activeRows = (ua.active_users || [])
 		.map(
 			(u, i) => `
-			<tr class="pfd-ua-click" data-user="${esc(u.name)}" title="${__("Click to filter the report by this user")}">
+			<tr class="pfd-ua-click" data-user="${esc(u.name)}" title="${__(
+				"Click to filter the report by this user"
+			)}">
 				<td>${i + 1}</td>
 				<td>${esc(u.full_name)}</td>
 				<td>${esc(u.role_profile)}</td>
 				<td>${
 					(u.projects || [])
-						.map((p) => `<span class="pfd-ua-proj" title="${esc(p.project)}">${esc(p.project)}<i>${p.waybills}</i></span>`)
+						.map(
+							(p) =>
+								`<span class="pfd-ua-proj" title="${esc(p.project)}">${esc(
+									p.project
+								)}<i>${p.waybills}</i></span>`
+						)
 						.join("") || `<span class="text-muted">-</span>`
 				}</td>
 				<td class="num" style="font-weight:600;">${u.waybills}</td>
@@ -1327,15 +1519,29 @@ function render_pfd_user_activity(report, d) {
 				</summary>
 				<div class="pfd-ua-body">
 					<div class="pfd-ua-stats">
-						<div class="pfd-ua-stat" style="background:#e0f2fe; color:#0369a1;"><b>${ua.total_users}</b><span>${__("Total users")}</span></div>
-						<div class="pfd-ua-stat" style="background:#dcfce7; color:#15803d;"><b>${ua.active_count}</b><span>${__("Active users (created waybills)")}</span></div>
-						<div class="pfd-ua-stat" style="background:#fef3c7; color:#b45309;"><b>${ua.silent_count}</b><span>${__("Silent users (no waybills)")}</span></div>
-						<div class="pfd-ua-stat" style="background:#eef0f2; color:#3b4353;"><b>${ua.total_waybills}</b><span>${__("Waybills by these users")}</span></div>
+						<div class="pfd-ua-stat" style="background:#e0f2fe; color:#0369a1;"><b>${
+							ua.total_users
+						}</b><span>${__("Total users")}</span></div>
+						<div class="pfd-ua-stat" style="background:#dcfce7; color:#15803d;"><b>${
+							ua.active_count
+						}</b><span>${__("Active users (created waybills)")}</span></div>
+						<div class="pfd-ua-stat" style="background:#fef3c7; color:#b45309;"><b>${
+							ua.silent_count
+						}</b><span>${__("Silent users (no waybills)")}</span></div>
+						<div class="pfd-ua-stat" style="background:#eef0f2; color:#3b4353;"><b>${
+							ua.total_waybills
+						}</b><span>${__("Waybills by these users")}</span></div>
 					</div>
-					<p class="text-muted small" style="margin-bottom:10px;">${__("Counts follow the report filters above (date range, project, status, etc.). Active = created at least one waybill in the current filter; silent = none.")}</p>
+					<p class="text-muted small" style="margin-bottom:10px;">${__(
+						"Counts follow the report filters above (date range, project, status, etc.). Active = created at least one waybill in the current filter; silent = none."
+					)}</p>
 
 					<details data-key="roles" ${openAttr("roles")}>
-						<summary><span class="pfd-ua-caret">▶</span>${__("Role Profile wise count")} <span class="badge badge-light ml-1">${(ua.role_wise || []).length}</span></summary>
+						<summary><span class="pfd-ua-caret">▶</span>${__(
+							"Role Profile wise count"
+						)} <span class="badge badge-light ml-1">${
+		(ua.role_wise || []).length
+	}</span></summary>
 						<div class="pfd-ua-body">
 							<div class="pfd-ua-scroll">
 								<table>
@@ -1353,7 +1559,11 @@ function render_pfd_user_activity(report, d) {
 					</details>
 
 					<details data-key="active" ${openAttr("active")}>
-						<summary><span class="pfd-ua-caret">▶</span>${__("Active users")} <span class="badge badge-success ml-1">${ua.active_count}</span></summary>
+						<summary><span class="pfd-ua-caret">▶</span>${__(
+							"Active users"
+						)} <span class="badge badge-success ml-1">${
+		ua.active_count
+	}</span></summary>
 						<div class="pfd-ua-body">
 							<div class="pfd-ua-scroll">
 								<table>
@@ -1371,7 +1581,11 @@ function render_pfd_user_activity(report, d) {
 					</details>
 
 					<details data-key="silent" ${openAttr("silent")}>
-						<summary><span class="pfd-ua-caret">▶</span>${__("Silent users")} <span class="badge badge-warning ml-1">${ua.silent_count}</span></summary>
+						<summary><span class="pfd-ua-caret">▶</span>${__(
+							"Silent users"
+						)} <span class="badge badge-warning ml-1">${
+		ua.silent_count
+	}</span></summary>
 						<div class="pfd-ua-body">
 							<div class="pfd-ua-scroll">
 								<table>
@@ -1434,7 +1648,11 @@ function setup_selection_buttons(report) {
 			const alreadyStaged = get_all_staged_waybills_set(report);
 
 			report.data.forEach((row) => {
-				if (row.waybill_number && !row._is_leg_row && !alreadyStaged.has(row.waybill_number)) {
+				if (
+					row.waybill_number &&
+					!row._is_leg_row &&
+					!alreadyStaged.has(row.waybill_number)
+				) {
 					report._selected_waybills.add(row.waybill_number);
 				}
 			});
@@ -1443,7 +1661,9 @@ function setup_selection_buttons(report) {
 			update_invoice_button_label(report);
 
 			frappe.show_alert({
-				message: __("Selected {0} available waybill(s).", [report._selected_waybills.size]),
+				message: __("Selected {0} available waybill(s).", [
+					report._selected_waybills.size,
+				]),
 				indicator: "blue",
 			});
 		},
@@ -1472,7 +1692,9 @@ function setup_selection_buttons(report) {
 		__("Review Staged Batches"),
 		function () {
 			if (!(report._staged_invoice_batches || []).length) {
-				frappe.msgprint(__("No staged batches yet. Use <b>Stage Batch (Custom Rate)</b> first."));
+				frappe.msgprint(
+					__("No staged batches yet. Use <b>Stage Batch (Custom Rate)</b> first.")
+				);
 				return;
 			}
 			open_staged_batches_review_dialog(report);
@@ -1483,21 +1705,29 @@ function setup_selection_buttons(report) {
 
 function update_invoice_button_label(report) {
 	const selCount = report._selected_waybills ? report._selected_waybills.size : 0;
-	const stagedBatches = report._staged_invoice_batches ? report._staged_invoice_batches.length : 0;
+	const stagedBatches = report._staged_invoice_batches
+		? report._staged_invoice_batches.length
+		: 0;
 
 	if (report._create_invoice_btn) {
 		if (stagedBatches > 0) {
 			report._create_invoice_btn.html(
-				`<i class="fa fa-file-text-o mr-1"></i> ${__("Create Invoice")} <span class="badge badge-light ml-1" style="color:#007fff; background:#fff;">${stagedBatches} Staged</span>`
+				`<i class="fa fa-file-text-o mr-1"></i> ${__(
+					"Create Invoice"
+				)} <span class="badge badge-light ml-1" style="color:#007fff; background:#fff;">${stagedBatches} Staged</span>`
 			);
 			report._create_invoice_btn.removeClass("btn-default").addClass("btn-primary");
 		} else if (selCount > 0) {
 			report._create_invoice_btn.html(
-				`<i class="fa fa-file-text-o mr-1"></i> ${__("Create Invoice")} <span class="badge badge-light ml-1" style="color:#007fff; background:#fff;">${selCount}</span>`
+				`<i class="fa fa-file-text-o mr-1"></i> ${__(
+					"Create Invoice"
+				)} <span class="badge badge-light ml-1" style="color:#007fff; background:#fff;">${selCount}</span>`
 			);
 			report._create_invoice_btn.removeClass("btn-default").addClass("btn-primary");
 		} else {
-			report._create_invoice_btn.html(`<i class="fa fa-file-text-o mr-1"></i> ${__("Create Invoice")}`);
+			report._create_invoice_btn.html(
+				`<i class="fa fa-file-text-o mr-1"></i> ${__("Create Invoice")}`
+			);
 			report._create_invoice_btn.removeClass("btn-primary").addClass("btn-default");
 		}
 	}
@@ -1509,7 +1739,8 @@ function setup_staging_and_invoice_buttons(report) {
 	});
 }
 
-const EXPORT_COLUMNS_METHOD = "fleeto.fleeto.report.fleet_report.fleet_report.get_export_column_options";
+const EXPORT_COLUMNS_METHOD =
+	"fleeto.fleeto.report.fleet_report.fleet_report.get_export_column_options";
 const EXPORT_COLUMNS_STORAGE_KEY = "fleet_report_export_columns";
 
 function setup_excel_export_button(report) {
@@ -1519,7 +1750,7 @@ function setup_excel_export_button(report) {
 			const filters = get_current_filters(report);
 			const url = frappe.urllib.get_full_url(
 				"/api/method/fleeto.fleeto.report.fleet_report.fleet_report.export_styled_excel?" +
-				$.param({ filters: JSON.stringify(filters) })
+					$.param({ filters: JSON.stringify(filters) })
 			);
 			window.open(url, "_blank");
 		},
@@ -1546,7 +1777,7 @@ function setup_excel_export_button(report) {
 			const filters = get_current_filters(report);
 			const url = frappe.urllib.get_full_url(
 				"/api/method/fleeto.fleeto.report.fleet_report.fleet_report.export_dashboard_pdf?" +
-				$.param({ filters: JSON.stringify(filters) })
+					$.param({ filters: JSON.stringify(filters) })
 			);
 			window.open(url, "_blank");
 		},
@@ -1558,7 +1789,8 @@ function setup_excel_export_button(report) {
 // Prepared Report toggle (System Manager only; global setting for this report)
 // ---------------------------------------------------------------------------
 
-const PREPARED_STATE_METHOD = "fleeto.fleeto.report.fleet_report.fleet_report.get_prepared_report_state";
+const PREPARED_STATE_METHOD =
+	"fleeto.fleeto.report.fleet_report.fleet_report.get_prepared_report_state";
 const PREPARED_SET_METHOD = "fleeto.fleeto.report.fleet_report.fleet_report.set_prepared_report";
 
 function setup_prepared_report_toggle(report) {
@@ -1579,8 +1811,12 @@ function setup_prepared_report_toggle(report) {
 				function () {
 					frappe.confirm(
 						enabled
-							? __("Turn OFF Prepared Report? The report will run live again for all users.")
-							: __("Turn ON Prepared Report? The report will run in the background for all users."),
+							? __(
+									"Turn OFF Prepared Report? The report will run live again for all users."
+							  )
+							: __(
+									"Turn ON Prepared Report? The report will run in the background for all users."
+							  ),
 						() => {
 							frappe.call({
 								method: PREPARED_SET_METHOD,
@@ -1680,10 +1916,10 @@ function open_export_columns_dialog(report) {
 
 					const url = frappe.urllib.get_full_url(
 						"/api/method/fleeto.fleeto.report.fleet_report.fleet_report.export_styled_excel?" +
-						$.param({
-							filters: JSON.stringify(filters),
-							columns: JSON.stringify(picked),
-						})
+							$.param({
+								filters: JSON.stringify(filters),
+								columns: JSON.stringify(picked),
+							})
 					);
 					window.open(url, "_blank");
 					d.hide();
@@ -1696,7 +1932,9 @@ function open_export_columns_dialog(report) {
 				<div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:8px;">
 					<button type="button" class="btn btn-xs btn-default fleet-exp-all">${__("Select All")}</button>
 					<button type="button" class="btn btn-xs btn-default fleet-exp-none">${__("Clear All")}</button>
-					<button type="button" class="btn btn-xs btn-default fleet-exp-visible">${__("Visible Columns Only")}</button>
+					<button type="button" class="btn btn-xs btn-default fleet-exp-visible">${__(
+						"Visible Columns Only"
+					)}</button>
 					<span class="text-muted small fleet-exp-count"></span>
 				</div>
 			`);
@@ -1710,7 +1948,9 @@ function open_export_columns_dialog(report) {
 			};
 			const set_checks = (predicate) => {
 				$checks().each(function () {
-					$(this).prop("checked", predicate($(this).attr("data-unit"))).trigger("change");
+					$(this)
+						.prop("checked", predicate($(this).attr("data-unit")))
+						.trigger("change");
 				});
 				update_count();
 			};
@@ -1737,7 +1977,9 @@ async function open_stage_batch_dialog(report) {
 		frappe.msgprint({
 			title: __("No Waybills Selected"),
 			indicator: "orange",
-			message: __("Please select waybills using the checkboxes first before staging a batch."),
+			message: __(
+				"Please select waybills using the checkboxes first before staging a batch."
+			),
 		});
 		return;
 	}
@@ -1749,13 +1991,17 @@ async function open_stage_batch_dialog(report) {
 		frappe.msgprint({
 			title: __("Already Staged"),
 			indicator: "orange",
-			message: __("All selected waybills have already been added to earlier staged batches."),
+			message: __(
+				"All selected waybills have already been added to earlier staged batches."
+			),
 		});
 		return;
 	}
 
 	const freshSet = new Set(freshSelected);
-	const dataRows = (report.data || []).filter((r) => !r._is_leg_row && freshSet.has(r.waybill_number));
+	const dataRows = (report.data || []).filter(
+		(r) => !r._is_leg_row && freshSet.has(r.waybill_number)
+	);
 	const rowByWb = {};
 	dataRows.forEach((r) => (rowByWb[r.waybill_number] = r));
 	const vehOf = (wb) => {
@@ -1763,28 +2009,45 @@ async function open_stage_batch_dialog(report) {
 		return r ? r.vehicle_name_raw || r.truck_number || "" : "";
 	};
 
-	const deliveredWbs = dataRows.filter((r) => r.status === "Delivered").map((r) => r.waybill_number);
-	const nonDeliveredWbs = dataRows.filter((r) => r.status !== "Delivered").map((r) => r.waybill_number);
+	const deliveredWbs = dataRows
+		.filter((r) => r.status === "Delivered")
+		.map((r) => r.waybill_number);
+	const nonDeliveredWbs = dataRows
+		.filter((r) => r.status !== "Delivered")
+		.map((r) => r.waybill_number);
 	const hasNonDelivered = nonDeliveredWbs.length > 0;
 	const deliveredSet = new Set(deliveredWbs);
 
 	const customers = Array.from(new Set(dataRows.map((r) => r.customer).filter(Boolean)));
-	const projects = Array.from(new Set(dataRows.map((r) => r.project_name_raw || r.project).filter(Boolean)));
+	const projects = Array.from(
+		new Set(dataRows.map((r) => r.project_name_raw || r.project).filter(Boolean))
+	);
 
-	const customer = customers.length ? customers[0] : first_value(report.get_filter_value("customer"));
-	const project = projects.length ? projects[0] : first_value(report.get_filter_value("projects"));
+	const customer = customers.length
+		? customers[0]
+		: first_value(report.get_filter_value("customer"));
+	const project = projects.length
+		? projects[0]
+		: first_value(report.get_filter_value("projects"));
 
 	const vehicleGroupFilter = report.get_filter_value("vehicle_group");
 	let defaultItemName = "Transport Service";
 	let defaultRate = 1000;
 
 	if (vehicleGroupFilter) {
-		const vgDoc = await frappe.db.get_value("Vehicle Group", vehicleGroupFilter, ["item_name", "rate"]);
+		const vgDoc = await frappe.db.get_value("Vehicle Group", vehicleGroupFilter, [
+			"item_name",
+			"rate",
+		]);
 		if (vgDoc && vgDoc.message) {
 			if (vgDoc.message.item_name) {
 				defaultItemName = vgDoc.message.item_name;
 			}
-			if (vgDoc.message.rate !== undefined && vgDoc.message.rate !== null && vgDoc.message.rate !== "") {
+			if (
+				vgDoc.message.rate !== undefined &&
+				vgDoc.message.rate !== null &&
+				vgDoc.message.rate !== ""
+			) {
 				defaultRate = flt(vgDoc.message.rate);
 			}
 		}
@@ -1850,7 +2113,11 @@ async function open_stage_batch_dialog(report) {
 			if (shownItemWise !== isItemWise) {
 				shownItemWise = isItemWise;
 				d.set_df_property("item_wise_waybills", "hidden", isItemWise ? 0 : 1);
-				d.set_df_property("qty", "label", isItemWise ? __("Qty") : __("Qty (Count of Trucks)"));
+				d.set_df_property(
+					"qty",
+					"label",
+					isItemWise ? __("Qty") : __("Qty (Count of Trucks)")
+				);
 				d.set_df_property("qty", "read_only", isItemWise ? 0 : 1);
 			}
 
@@ -1915,7 +2182,9 @@ async function open_stage_batch_dialog(report) {
 			options: "Truck Based\nItem Wise",
 			default: "Truck Based",
 			reqd: 1,
-			description: __("Truck Based: qty = number of trucks. Item Wise: choose the waybills, then enter item, qty (default 1), rate and UOM."),
+			description: __(
+				"Truck Based: qty = number of trucks. Item Wise: choose the waybills, then enter item, qty (default 1), rate and UOM."
+			),
 			onchange: () => {
 				if (!d) return;
 				if (d.get_value("invoicing_mode") === "Item Wise") sync_item_wise_checks();
@@ -1933,7 +2202,9 @@ async function open_stage_batch_dialog(report) {
 			]),
 			fieldtype: "Check",
 			default: 0,
-			description: __("Unchecked: only Delivered waybills are staged. Checked: non-delivered waybills are included too."),
+			description: __(
+				"Unchecked: only Delivered waybills are staged. Checked: non-delivered waybills are included too."
+			),
 			onchange: () => {
 				if (!d) return;
 				if (d.get_value("invoicing_mode") === "Item Wise") sync_item_wise_checks();
@@ -1949,7 +2220,9 @@ async function open_stage_batch_dialog(report) {
 		columns: 2,
 		hidden: 1,
 		options: freshSelected.map((wb) => ({
-			label: `${wb} · ${vehOf(wb) || "-"}${rowByWb[wb] && rowByWb[wb].status ? " · " + rowByWb[wb].status : ""}`,
+			label: `${wb} · ${vehOf(wb) || "-"}${
+				rowByWb[wb] && rowByWb[wb].status ? " · " + rowByWb[wb].status : ""
+			}`,
 			value: wb,
 			checked: !hasNonDelivered || deliveredSet.has(wb) ? 1 : 0,
 		})),
@@ -1994,7 +2267,8 @@ async function open_stage_batch_dialog(report) {
 		fieldtype: "Data",
 		default: vehicleGroupFilter
 			? `Vehicle Group: ${vehicleGroupFilter}`
-			: (report.get_filter_value("vehicle_bulk") || `Waybills: ${freshSelected.slice(0, 3).join(", ")}...`),
+			: report.get_filter_value("vehicle_bulk") ||
+			  `Waybills: ${freshSelected.slice(0, 3).join(", ")}...`,
 	});
 
 	d = new frappe.ui.Dialog({
@@ -2008,7 +2282,9 @@ async function open_stage_batch_dialog(report) {
 			if (!wbs.length) {
 				frappe.msgprint(
 					mode !== "Item Wise" && hasNonDelivered && !values.include_non_delivered
-						? __("No Delivered waybills available in this selection. Tick 'Include Non-Delivered Trips' or select delivered trips.")
+						? __(
+								"No Delivered waybills available in this selection. Tick 'Include Non-Delivered Trips' or select delivered trips."
+						  )
 						: __("Please select at least one waybill.")
 				);
 				return;
@@ -2081,7 +2357,10 @@ function handle_create_invoice_dispatch(report) {
 			frappe.msgprint({
 				title: __("Multiple Customers in Staged Batches"),
 				indicator: "red",
-				message: __("Staged batches contain multiple customers: <b>{0}</b>. Please clear or recreate batches for a single Customer.", [customers.join(", ")]),
+				message: __(
+					"Staged batches contain multiple customers: <b>{0}</b>. Please clear or recreate batches for a single Customer.",
+					[customers.join(", ")]
+				),
 			});
 			return;
 		}
@@ -2105,39 +2384,54 @@ function handle_create_invoice_dispatch(report) {
 		frappe.msgprint({
 			title: __("No Waybills Selected"),
 			indicator: "orange",
-			message: __("Please select waybills using the checkboxes or click <b>Stage Batch (Custom Rate)</b> under Selection."),
+			message: __(
+				"Please select waybills using the checkboxes or click <b>Stage Batch (Custom Rate)</b> under Selection."
+			),
 		});
 		return;
 	}
 
-	const dataRows = (report.data || []).filter((r) => !r._is_leg_row && currentSelected.includes(r.waybill_number));
+	const dataRows = (report.data || []).filter(
+		(r) => !r._is_leg_row && currentSelected.includes(r.waybill_number)
+	);
 	const customers = Array.from(new Set(dataRows.map((r) => r.customer).filter(Boolean)));
-	const projects = Array.from(new Set(dataRows.map((r) => r.project_name_raw || r.project).filter(Boolean)));
+	const projects = Array.from(
+		new Set(dataRows.map((r) => r.project_name_raw || r.project).filter(Boolean))
+	);
 
 	if (customers.length > 1) {
 		frappe.msgprint({
 			title: __("Multiple Customers Selected"),
 			indicator: "red",
-			message: __("Selected waybills belong to multiple customers: <b>{0}</b>.<br>A Sales Invoice can only be created for a single Customer.", [customers.join(", ")]),
+			message: __(
+				"Selected waybills belong to multiple customers: <b>{0}</b>.<br>A Sales Invoice can only be created for a single Customer.",
+				[customers.join(", ")]
+			),
 		});
 		return;
 	}
 
 	// non-delivered trips are left out (use Stage Batch to include them deliberately)
-	const nonDeliveredSet = new Set(dataRows.filter((r) => r.status !== "Delivered").map((r) => r.waybill_number));
+	const nonDeliveredSet = new Set(
+		dataRows.filter((r) => r.status !== "Delivered").map((r) => r.waybill_number)
+	);
 	const finalWbs = currentSelected.filter((wb) => !nonDeliveredSet.has(wb));
 
 	if (!finalWbs.length) {
 		frappe.msgprint({
 			title: __("No Delivered Waybills"),
 			indicator: "orange",
-			message: __("None of the selected waybills are Delivered. Use <b>Stage Batch (Custom Rate)</b> and tick <b>Include Non-Delivered Trips</b> to invoice them."),
+			message: __(
+				"None of the selected waybills are Delivered. Use <b>Stage Batch (Custom Rate)</b> and tick <b>Include Non-Delivered Trips</b> to invoice them."
+			),
 		});
 		return;
 	}
 	if (nonDeliveredSet.size) {
 		frappe.show_alert({
-			message: __("{0} non-delivered waybill(s) were left out of the invoice.", [nonDeliveredSet.size]),
+			message: __("{0} non-delivered waybill(s) were left out of the invoice.", [
+				nonDeliveredSet.size,
+			]),
 			indicator: "orange",
 		});
 	}
@@ -2153,7 +2447,10 @@ function handle_create_invoice_dispatch(report) {
 
 	if (projects.length > 1) {
 		frappe.show_alert({
-			message: __("Selected waybills span {0} projects. Invoicing under {1}.", [projects.length, project]),
+			message: __("Selected waybills span {0} projects. Invoicing under {1}.", [
+				projects.length,
+				project,
+			]),
 			indicator: "orange",
 		});
 	}
@@ -2170,7 +2467,10 @@ function open_staged_batches_review_dialog(report) {
 		frappe.msgprint({
 			title: __("Multiple Customers in Staged Batches"),
 			indicator: "red",
-			message: __("Staged batches contain multiple customers: <b>{0}</b>. Please clear or recreate batches for a single Customer.", [customers.join(", ")]),
+			message: __(
+				"Staged batches contain multiple customers: <b>{0}</b>. Please clear or recreate batches for a single Customer.",
+				[customers.join(", ")]
+			),
 		});
 		return;
 	}
@@ -2204,14 +2504,22 @@ function open_staged_batches_review_dialog(report) {
 			mode === "Item Wise"
 				? `<span class="badge badge-warning">${__("Item Wise")}</span>`
 				: `<span class="badge badge-primary">${__("Truck Based")}</span>`;
-		const qtyUnit = mode === "Item Wise" ? "" : `<div class="text-muted" style="font-size:10px; font-weight:400;">${__("trucks")}</div>`;
-		const trucks = b.trucks && b.trucks.length ? b.trucks : build_truck_groups(report, b.waybills || []);
+		const qtyUnit =
+			mode === "Item Wise"
+				? ""
+				: `<div class="text-muted" style="font-size:10px; font-weight:400;">${__(
+						"trucks"
+				  )}</div>`;
+		const trucks =
+			b.trucks && b.trucks.length ? b.trucks : build_truck_groups(report, b.waybills || []);
 
 		tableHtml += `
 			<tr>
 				<td>${idx + 1}</td>
 				<td><strong>${frappe.utils.escape_html(b.item_name)}</strong>
-					<div class="text-muted" style="font-size:11px;">${frappe.utils.escape_html(b.uom || "")}${b.note ? " · " + frappe.utils.escape_html(b.note) : ""}</div>
+					<div class="text-muted" style="font-size:11px;">${frappe.utils.escape_html(b.uom || "")}${
+			b.note ? " · " + frappe.utils.escape_html(b.note) : ""
+		}</div>
 				</td>
 				<td>${modeBadge}</td>
 				<td class="text-center font-weight-bold">${b.qty}${qtyUnit}</td>
@@ -2226,7 +2534,9 @@ function open_staged_batches_review_dialog(report) {
 			<tr>
 				<td></td>
 				<td colspan="6" style="background:#f8fafc;">
-					<div class="text-muted" style="font-size:11px; margin-bottom:3px;">${__("Trucks & Waybills")} (${trucks.length} ${__("trucks")}, ${(b.waybills || []).length} ${__("waybills")})</div>
+					<div class="text-muted" style="font-size:11px; margin-bottom:3px;">${__("Trucks & Waybills")} (${
+			trucks.length
+		} ${__("trucks")}, ${(b.waybills || []).length} ${__("waybills")})</div>
 					${render_truck_groups_html(trucks)}
 				</td>
 			</tr>
@@ -2293,7 +2603,10 @@ function open_staged_batches_review_dialog(report) {
 			update_invoice_button_label(report);
 			report.refresh();
 			d.hide();
-			frappe.show_alert({ message: __("Staged invoice batches cleared."), indicator: "orange" });
+			frappe.show_alert({
+				message: __("Staged invoice batches cleared."),
+				indicator: "orange",
+			});
 		},
 	});
 
@@ -2314,7 +2627,14 @@ function open_staged_batches_review_dialog(report) {
 	d.show();
 }
 
-function execute_create_staged_sales_invoice(report, customer, project, batches, dialogInstance, newTab) {
+function execute_create_staged_sales_invoice(
+	report,
+	customer,
+	project,
+	batches,
+	dialogInstance,
+	newTab
+) {
 	frappe.call({
 		method: "fleeto.fleeto.report.fleet_report.fleet_report.create_sales_invoice_from_staged_batches",
 		args: {
@@ -2341,7 +2661,9 @@ function execute_create_staged_sales_invoice(report, customer, project, batches,
 					indicator: "green",
 				});
 
-				const targetUrl = frappe.urllib.get_full_url(`/app/sales-invoice/${encodeURIComponent(invoice_name)}`);
+				const targetUrl = frappe.urllib.get_full_url(
+					`/app/sales-invoice/${encodeURIComponent(invoice_name)}`
+				);
 				if (newTab && !newTab.closed) {
 					newTab.location.href = targetUrl;
 					newTab.focus();
@@ -2366,25 +2688,40 @@ function execute_create_staged_sales_invoice(report, customer, project, batches,
 
 // Fallback dialog: only used when customer / project cannot be worked out from the selection
 function execute_standard_project_pricing_invoice(report, selected) {
-	const dataRows = (report.data || []).filter((r) => !r._is_leg_row && selected.includes(r.waybill_number));
+	const dataRows = (report.data || []).filter(
+		(r) => !r._is_leg_row && selected.includes(r.waybill_number)
+	);
 	const customers = Array.from(new Set(dataRows.map((r) => r.customer).filter(Boolean)));
-	const projects = Array.from(new Set(dataRows.map((r) => r.project_name_raw || r.project).filter(Boolean)));
+	const projects = Array.from(
+		new Set(dataRows.map((r) => r.project_name_raw || r.project).filter(Boolean))
+	);
 
-	const deliveredWbs = dataRows.filter((r) => r.status === "Delivered").map((r) => r.waybill_number);
-	const nonDeliveredWbs = dataRows.filter((r) => r.status !== "Delivered").map((r) => r.waybill_number);
+	const deliveredWbs = dataRows
+		.filter((r) => r.status === "Delivered")
+		.map((r) => r.waybill_number);
+	const nonDeliveredWbs = dataRows
+		.filter((r) => r.status !== "Delivered")
+		.map((r) => r.waybill_number);
 	const hasNonDelivered = nonDeliveredWbs.length > 0;
 
 	if (customers.length > 1) {
 		frappe.msgprint({
 			title: __("Multiple Customers Selected"),
 			indicator: "red",
-			message: __("Selected waybills belong to multiple customers: <b>{0}</b>.<br>A Sales Invoice can only be created for a single Customer.", [customers.join(", ")]),
+			message: __(
+				"Selected waybills belong to multiple customers: <b>{0}</b>.<br>A Sales Invoice can only be created for a single Customer.",
+				[customers.join(", ")]
+			),
 		});
 		return;
 	}
 
-	const fallbackCustomer = customers.length ? customers[0] : first_value(report.get_filter_value("customer"));
-	const fallbackProject = projects.length ? projects[0] : first_value(report.get_filter_value("projects"));
+	const fallbackCustomer = customers.length
+		? customers[0]
+		: first_value(report.get_filter_value("customer"));
+	const fallbackProject = projects.length
+		? projects[0]
+		: first_value(report.get_filter_value("projects"));
 
 	let d = null;
 
@@ -2427,7 +2764,9 @@ function execute_standard_project_pricing_invoice(report, selected) {
 		});
 		fields.push({
 			fieldname: "exclude_non_delivered",
-			label: __("Exclude Non-Delivered Trips (Keep only Delivered: {0})", [deliveredWbs.length]),
+			label: __("Exclude Non-Delivered Trips (Keep only Delivered: {0})", [
+				deliveredWbs.length,
+			]),
 			fieldtype: "Check",
 			default: 1,
 		});
@@ -2448,14 +2787,28 @@ function execute_standard_project_pricing_invoice(report, selected) {
 			}
 
 			const newTab = open_pending_tab();
-			execute_create_sales_invoice_api(report, finalWbs, values.customer, values.project, d, newTab);
+			execute_create_sales_invoice_api(
+				report,
+				finalWbs,
+				values.customer,
+				values.project,
+				d,
+				newTab
+			);
 		},
 	});
 
 	d.show();
 }
 
-function execute_create_sales_invoice_api(report, waybill_ids, customer, project, dialogInstance, newTab) {
+function execute_create_sales_invoice_api(
+	report,
+	waybill_ids,
+	customer,
+	project,
+	dialogInstance,
+	newTab
+) {
 	const filters = get_current_filters(report);
 
 	frappe.call({
@@ -2484,7 +2837,9 @@ function execute_create_sales_invoice_api(report, waybill_ids, customer, project
 					indicator: "green",
 				});
 
-				const targetUrl = frappe.urllib.get_full_url(`/app/sales-invoice/${encodeURIComponent(invoice_name)}`);
+				const targetUrl = frappe.urllib.get_full_url(
+					`/app/sales-invoice/${encodeURIComponent(invoice_name)}`
+				);
 				if (newTab && !newTab.closed) {
 					newTab.location.href = targetUrl;
 					newTab.focus();

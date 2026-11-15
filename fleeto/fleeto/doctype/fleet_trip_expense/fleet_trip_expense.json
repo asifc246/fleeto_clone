@@ -25,6 +25,12 @@
   "driver",
   "vehicle",
   "project",
+  "section_break_audit",
+  "made_by",
+  "made_on",
+  "column_break_audit",
+  "cancelled_by",
+  "cancelled_on",
   "amended_from"
  ],
  "fields": [
@@ -178,6 +184,47 @@
    "fieldtype": "Link",
    "label": "Project",
    "options": "Project",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_audit",
+   "fieldtype": "Section Break",
+   "label": "Audit"
+  },
+  {
+   "fieldname": "made_by",
+   "fieldtype": "Link",
+   "label": "Made By",
+   "no_copy": 1,
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "made_on",
+   "fieldtype": "Datetime",
+   "label": "Made On",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_audit",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "cancelled_by",
+   "fieldtype": "Link",
+   "label": "Cancelled By",
+   "no_copy": 1,
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "cancelled_on",
+   "fieldtype": "Datetime",
+   "label": "Cancelled On",
+   "no_copy": 1,
    "read_only": 1
   }
  ],

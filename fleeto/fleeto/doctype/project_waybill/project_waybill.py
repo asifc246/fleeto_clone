@@ -31,7 +31,10 @@ from fleeto.api.trip_expense import (
 	_get_way_bill_expense_remark,
 	cancel_expense_claim_safely,
 	cancel_fleet_trip_expense_with_journal,
+	create_diesel_trip_expense_draft,
 	create_trip_expense_from_way_bill,
+	ensure_diesel_journal_and_submit,
+	post_diesel_delta_expense,
 	round_company_currency_amount,
 )
 from fleeto.api.truck_driver_assign import (
@@ -79,6 +82,7 @@ class ProjectWaybill(Document):
 		self.sync_materials_to_sales_order()
 		self.set_material_movement()
 		self.validate_project_hold()
+		self._set_diesel_adjustment_owners()
 
 	def before_update_after_submit(self):
 		self._validate_container_renames_against_eir()
@@ -88,12 +92,94 @@ class ProjectWaybill(Document):
 		self._sync_transporter_from_vehicle()
 		self._sync_internal_supplier_flag()
 		self._sync_invoicing_status_after_waybill_type_change()
+		self._set_diesel_adjustment_owners()
+		self._sync_diesel_adjustment_trip_expenses()
 		# Totals must be calculated BEFORE the write so they are persisted
 		self._calculate_and_set_trip_totals()
 		self._round_trip_totals()
 		validate_way_bill_status_transition(self)
 		apply_way_bill_status_timestamps(self)
 		self.sync_containers_to_sales_order()
+
+	def _sync_diesel_adjustment_trip_expenses(self):
+		if self.flags.get("skip_diesel_adjustment_sync") or self.flags.get("skip_expense_adjustment"):
+			return
+		if not self.meta.has_field("diesel_adjustments"):
+			return
+		if int(self.docstatus or 0) != 1 or cint(self.outsource_transport):
+			return
+		if not (self.vehicle or "").strip():
+			return
+
+		previous = self.get_doc_before_save()
+		prev_by_name = {}
+		if previous:
+			for row in previous.get("diesel_adjustments") or []:
+				prev_by_name[(row.name or "").strip()] = row
+
+		current_names = set()
+		for row in self.get("diesel_adjustments") or []:
+			row_name = (row.name or "").strip()
+			if row_name:
+				current_names.add(row_name)
+			signed = _diesel_adjustment_signed_amount(row)
+			if signed is None:
+				continue
+
+			expense_name = (row.trip_expense or "").strip()
+			if expense_name and frappe.db.exists("Fleet Trip Expense", expense_name):
+				expense = frappe.get_doc("Fleet Trip Expense", expense_name)
+				if int(expense.docstatus or 0) == 2:
+					row.trip_expense = None
+					row.journal_entry = None
+					expense_name = ""
+				elif int(expense.docstatus or 0) == 1:
+					continue
+				else:
+					changed = False
+					if flt(expense.amount) != flt(signed):
+						expense.amount = signed
+						changed = True
+					wanted_remarks = _("Extra diesel") if signed > 0 else _("Diesel deduction")
+					if (row.remarks or "").strip():
+						wanted_remarks = (row.remarks or "").strip()
+					if (expense.remarks or "").strip() != wanted_remarks:
+						expense.remarks = wanted_remarks
+						changed = True
+					if changed:
+						expense.flags.ignore_diesel_cap = True
+						frappe.flags.ignore_diesel_cap = True
+						try:
+							expense.save(ignore_permissions=True)
+						finally:
+							frappe.flags.ignore_diesel_cap = False
+					continue
+
+			if expense_name:
+				continue
+
+			remarks = (row.remarks or "").strip()
+			if not remarks:
+				remarks = _("Extra diesel") if signed > 0 else _("Diesel deduction")
+			draft = create_diesel_trip_expense_draft(
+				self,
+				signed,
+				remarks=remarks,
+				added_by=(row.added_by or frappe.session.user or "").strip(),
+				ignore_diesel_cap=True,
+			)
+			row.trip_expense = draft.name
+
+		for row_name, prev_row in prev_by_name.items():
+			if row_name in current_names:
+				continue
+			expense_name = (prev_row.trip_expense or "").strip()
+			if not expense_name:
+				continue
+			cancel_fleet_trip_expense_with_journal(
+				expense_name,
+				reason=_("Diesel adjustment row removed"),
+			)
 
 	def _sync_transporter_from_vehicle(self):
 		"""If the transporter is empty, take it from the Vehicle master."""
@@ -324,6 +410,14 @@ class ProjectWaybill(Document):
 		self.unlink_materials_from_sales_order()
 		self._sync_connected_waybills(removing=True)
 
+	def _set_diesel_adjustment_owners(self):
+		if not self.meta.has_field("diesel_adjustments"):
+			return
+		user = frappe.session.user
+		for row in self.get("diesel_adjustments") or []:
+			if row.meta.has_field("added_by") and not (row.added_by or "").strip():
+				row.added_by = user
+
 	def before_cancel(self):
 		validate_cancel_reason(self.cancel_reason, self.cancel_reason_detail)
 
@@ -337,8 +431,9 @@ class ProjectWaybill(Document):
 		Diesel      (Fleet Trip Expense) depends on: vehicle, total_diesel_cost
 		Trip Money  (Expense Claim)      depends on: driver (employee), vehicle (dimension), total_trip_amount
 
-		- Unpaid expenses are cancelled and recreated.
-		- Paid / partly paid expenses are never touched: a warning and a comment are added.
+		- Extra diesel and deductions are posted from the Diesel tab and are left in place.
+		- A vehicle or route-diesel change still cancels unpaid route diesel expenses and recreates them.
+		- Paid / partly paid expenses are never cancelled: a warning and a comment are added.
 		- Switching to Outsource cancels unpaid expenses and creates nothing.
 		- Switching back to Internal creates only what the current status calls for
 		  (Diesel from Leave, Trip Money from Arrive).
@@ -378,6 +473,17 @@ class ProjectWaybill(Document):
 			},
 			fields=["name", "amount", "payment_status", "paid_amount", "payment_entry"],
 		)
+		adjustment_expenses = set()
+		if self.meta.has_field("diesel_adjustments"):
+			adjustment_expenses = {
+				(row.trip_expense or "").strip()
+				for row in (self.get("diesel_adjustments") or [])
+				if (row.trip_expense or "").strip()
+			}
+		if adjustment_expenses:
+			active_fleet_expenses = [
+				row for row in active_fleet_expenses if row.name not in adjustment_expenses
+			]
 
 		# --- Active Trip Money claims ---
 		active_claims = []
@@ -391,9 +497,8 @@ class ProjectWaybill(Document):
 		paid_fleet = [
 			e
 			for e in active_fleet_expenses
-			if flt(e.paid_amount) > 0
-			or (e.payment_entry or "").strip()
-			or (e.payment_status or "") in ("Paid", "Partially Paid")
+			if (e.payment_status or "").strip() == "Paid"
+			or (flt(e.paid_amount) > 0 and max(flt(e.amount) - flt(e.paid_amount), 0) <= 0)
 		]
 		paid_claims = [c for c in active_claims if c.status == "Paid" or flt(c.total_amount_reimbursed) > 0]
 
@@ -593,13 +698,13 @@ class ProjectWaybill(Document):
 			sp_diesel = "sp_create_diesel"
 			frappe.db.savepoint(sp_diesel)
 			try:
-				res = create_trip_expense_from_way_bill(
-					way_bill_name=self.name,
-					amount=diesel_cost,
-					expense_type=DIESEL_EXPENSE_TYPE,
+				draft = create_diesel_trip_expense_draft(
+					self,
+					diesel_cost,
 					remarks=full_remark,
+					ignore_diesel_cap=True,
 				)
-				created_docs.append(res.get("name"))
+				created_docs.append(draft.name)
 			except Exception as e:
 				frappe.db.rollback(save_point=sp_diesel)
 				frappe.log_error(
@@ -2499,6 +2604,197 @@ def get_or_create_reverse_route(project_name, row_data):
 	}
 
 
+def _diesel_adjustment_signed_amount(row):
+	adjustment_type = (row.adjustment_type or "").strip()
+	amount = flt(row.amount)
+	if amount <= 0:
+		return None
+	if adjustment_type == "Extra":
+		return amount
+	if adjustment_type == "Deduction":
+		return -amount
+	return None
+
+
+def _adjustment_expense_on_petroapp(trip_expense_name: str) -> bool:
+	from fleeto.api.trip_expense import get_trip_expense_payable_amount
+
+	trip_expense_name = (trip_expense_name or "").strip()
+	if not trip_expense_name or not frappe.db.exists("Fleet Trip Expense", trip_expense_name):
+		return False
+	expense = frappe.get_doc("Fleet Trip Expense", trip_expense_name)
+	if int(expense.docstatus or 0) != 1:
+		return False
+	payable = get_trip_expense_payable_amount(expense)
+	if payable <= 0:
+		return False
+	return max(payable - flt(expense.paid_amount), 0) <= 0
+
+
+def _pending_diesel_adjustment_rows(way_bill):
+	pending = []
+	for row in way_bill.get("diesel_adjustments") or []:
+		signed_amount = _diesel_adjustment_signed_amount(row)
+		if signed_amount is None:
+			continue
+		status = (row.status or "Draft").strip() or "Draft"
+		if status != "Posted":
+			pending.append({"row": row, "signed": signed_amount, "kind": "draft"})
+			continue
+		expense_name = (row.trip_expense or "").strip()
+		if expense_name and not _adjustment_expense_on_petroapp(expense_name):
+			pending.append(
+				{
+					"row": row,
+					"signed": signed_amount,
+					"kind": "unpaid",
+					"expense": expense_name,
+				}
+			)
+	return pending
+
+
+def _adjustment_waybill(waybill_name, permission="write"):
+	waybill_name = (waybill_name or "").strip()
+	if not waybill_name or not frappe.db.exists("Project Waybill", waybill_name):
+		frappe.throw(_("Project Waybill is required."))
+	way_bill = frappe.get_doc("Project Waybill", waybill_name)
+	if not way_bill.has_permission(permission):
+		if permission == "read":
+			frappe.throw(_("You do not have permission to read this Project Waybill."))
+		frappe.throw(_("You do not have permission to update this Project Waybill."))
+	return way_bill
+
+
+@frappe.whitelist()
+def get_diesel_adjustment_petroapp_pending(waybill_name):
+	way_bill = _adjustment_waybill(waybill_name, permission="read")
+	pending = _pending_diesel_adjustment_rows(way_bill)
+	return {
+		"count": len(pending),
+		"drafts": sum(1 for item in pending if item["kind"] == "draft"),
+	}
+
+
+@frappe.whitelist()
+def get_diesel_adjustment_petroapp_preview(waybill_name):
+	way_bill = _adjustment_waybill(waybill_name, permission="read")
+	pending = _pending_diesel_adjustment_rows(way_bill)
+	extra = flt(sum(item["signed"] for item in pending if item["signed"] > 0), 2)
+	deduction = flt(sum(-item["signed"] for item in pending if item["signed"] < 0), 2)
+	change = flt(extra - deduction, 2)
+	plate = ""
+	if (way_bill.vehicle or "").strip():
+		plate = _petroapp_plate(frappe.get_doc("Vehicle", way_bill.vehicle))
+	max_amount = None
+	consumed = None
+	remaining = None
+	settings = frappe.get_single("PetroApp Settings")
+	if settings.enabled and (way_bill.vehicle or "").strip():
+		account, environment = _waybill_petroapp_account(way_bill, settings)
+		reference = {"reference_doctype": "Project Waybill", "reference_name": way_bill.name}
+		try:
+			row = _petroapp_trip_log_row(environment, way_bill.name, reference, account=account)
+		except Exception:
+			frappe.log_error(title="PetroApp diesel adjustment preview", message=frappe.get_traceback())
+			row = None
+		if row:
+			max_amount = _petroapp_amount(row.get("trip_consumption"))
+			if max_amount is None:
+				max_amount = _petroapp_amount(row.get("trip_consumption_by_rial"))
+			consumed = _petroapp_amount(row.get("current_consumption_by_rial"))
+			if consumed is None:
+				consumed = _petroapp_amount(row.get("consumed"))
+			remaining = _petroapp_amount(row.get("remaining_balance"))
+			if remaining is None and max_amount is not None and consumed is not None:
+				remaining = flt(max_amount - consumed)
+	new_max = flt(max_amount + change, 2) if max_amount is not None else None
+	return {
+		"waybill": way_bill.name,
+		"vehicle": way_bill.vehicle or "",
+		"plate": plate,
+		"exists": max_amount is not None,
+		"max": max_amount,
+		"consumed": consumed,
+		"remaining": remaining,
+		"extra": extra,
+		"deduction": deduction,
+		"change": change,
+		"new_max": new_max,
+		"count": len(pending),
+	}
+
+
+@frappe.whitelist()
+def post_waybill_diesel_adjustments(waybill_name, to_petroapp=0):
+	to_petroapp = cint(to_petroapp)
+	way_bill = _adjustment_waybill(waybill_name)
+	if int(way_bill.docstatus or 0) != 1:
+		frappe.throw(_("Project Waybill must be submitted before posting diesel adjustments."))
+	if not (way_bill.vehicle or "").strip():
+		frappe.throw(
+			_("Vehicle is required before posting trip expense journal entries."),
+			title=_("Vehicle Required"),
+		)
+
+	pending = _pending_diesel_adjustment_rows(way_bill)
+	drafts = [item for item in pending if item["kind"] == "draft"]
+	unpaid = [item for item in pending if item["kind"] == "unpaid"]
+	if to_petroapp:
+		if not drafts and not unpaid:
+			frappe.throw(_("No diesel adjustment is waiting for PetroApp."))
+		_assert_adjustment_can_post_to_petroapp(way_bill)
+	elif not drafts:
+		frappe.throw(_("Add an extra or deduction row before posting."))
+
+	posted = []
+	petroapp_errors = []
+	for item in drafts:
+		row = item["row"]
+		signed_amount = item["signed"]
+		expense = _reuse_or_create_adjustment_expense(
+			way_bill,
+			row,
+			signed_amount,
+			post_to_petroapp=to_petroapp,
+			create_journal=not to_petroapp,
+		)
+		row.status = "Posted"
+		row.trip_expense = expense.name
+		row.journal_entry = expense.journal_entry
+		if to_petroapp:
+			error = _post_diesel_adjustment_to_petroapp(way_bill, expense.name, signed_amount)
+			if error:
+				petroapp_errors.append(error)
+			else:
+				expense.reload()
+				row.journal_entry = expense.journal_entry
+		posted.append(row.name)
+
+	if to_petroapp:
+		for item in unpaid:
+			error = _post_diesel_adjustment_to_petroapp(way_bill, item["expense"], item["signed"])
+			if error:
+				petroapp_errors.append(error)
+			else:
+				expense = frappe.get_doc("Fleet Trip Expense", item["expense"])
+				item["row"].journal_entry = expense.journal_entry
+				posted.append(item["row"].name)
+
+	if drafts or (to_petroapp and unpaid):
+		way_bill.flags.skip_expense_adjustment = True
+		way_bill.flags.skip_diesel_adjustment_sync = True
+		way_bill.save(ignore_permissions=True)
+	message = _("Posted {0} diesel adjustment(s).").format(len(posted))
+	if petroapp_errors:
+		message = "{} {}".format(message, " ".join(petroapp_errors))
+	return {
+		"posted": posted,
+		"petroapp_errors": petroapp_errors,
+		"message": message,
+	}
+
+
 @frappe.whitelist()
 def search_sales_orders_for_waybill(search_text=""):
 	search_term = f"%{(search_text or '').strip()}%"
@@ -2658,6 +2954,237 @@ def project_posts_to_petroapp(project: str | None) -> bool:
 	return cint(frappe.db.get_value("Project", project, "custom_post_to_petroapp")) == 1
 
 
+def _assert_adjustment_can_post_to_petroapp(way_bill):
+	if not project_posts_to_petroapp(way_bill.project):
+		frappe.throw(_("Post to PetroApp is not enabled for this project."))
+	if (
+		not way_bill.meta.has_field("petroapp_sync_status")
+		or way_bill.petroapp_sync_status != PETROAPP_POSTED
+	):
+		frappe.throw(_("Post the route diesel to PetroApp before sending an adjustment."))
+	settings = frappe.get_single("PetroApp Settings")
+	if not settings.enabled:
+		frappe.throw(_("تكامل PetroApp غير مفعّل في الإعدادات."))
+
+
+def _diesel_expense_petroapp_undo_info(trip_expense) -> dict:
+	from fleeto.api.driver_payment import get_trip_expense_payable_amount
+	from fleeto.api.trip_expense import DIESEL_EXPENSE_TYPE, _is_diesel_expense
+
+	empty = {"needs_undo": False}
+	if isinstance(trip_expense, str):
+		if not trip_expense or not frappe.db.exists("Fleet Trip Expense", trip_expense):
+			return empty
+		trip_expense = frappe.get_doc("Fleet Trip Expense", trip_expense)
+
+	if not _is_diesel_expense(trip_expense.expense_type or DIESEL_EXPENSE_TYPE):
+		return empty
+
+	payable = get_trip_expense_payable_amount(trip_expense)
+	outstanding = max(payable - flt(trip_expense.paid_amount), 0)
+	was_on_petroapp = (trip_expense.payment_status or "").strip() == "Paid" or (
+		payable > 0 and outstanding <= 0 and flt(trip_expense.paid_amount) > 0
+	)
+	if not was_on_petroapp:
+		return empty
+
+	way_bill_name = (trip_expense.way_bill or "").strip()
+	if not way_bill_name or not frappe.db.exists("Project Waybill", way_bill_name):
+		return empty
+	way_bill = frappe.get_doc("Project Waybill", way_bill_name)
+	if not project_posts_to_petroapp(way_bill.project):
+		return empty
+
+	signed_amount = flt(trip_expense.amount)
+	if abs(signed_amount) < 0.005:
+		return empty
+
+	is_adjustment = False
+	if way_bill.meta.has_field("diesel_adjustments"):
+		for row in way_bill.get("diesel_adjustments") or []:
+			if (row.trip_expense or "").strip() == trip_expense.name:
+				is_adjustment = True
+				break
+
+	plate = ""
+	if (way_bill.vehicle or "").strip():
+		plate = _petroapp_plate(frappe.get_doc("Vehicle", way_bill.vehicle))
+
+	return {
+		"needs_undo": True,
+		"trip_expense": trip_expense.name,
+		"waybill": way_bill.name,
+		"vehicle": way_bill.vehicle or "",
+		"plate": plate,
+		"amount": signed_amount,
+		"reverse_amount": flt(-signed_amount),
+		"is_adjustment": is_adjustment,
+		"journal_entry": (trip_expense.journal_entry or "").strip(),
+	}
+
+
+@frappe.whitelist()
+def get_diesel_expense_petroapp_cancel_preview(trip_expense_name):
+	trip_expense_name = (trip_expense_name or "").strip()
+	if not trip_expense_name:
+		return {"needs_undo": False}
+	if not frappe.db.exists("Fleet Trip Expense", trip_expense_name):
+		frappe.throw(_("Trip Expense {0} not found.").format(trip_expense_name))
+	expense = frappe.get_doc("Fleet Trip Expense", trip_expense_name)
+	if not expense.has_permission("read"):
+		frappe.throw(_("You do not have permission to read this Trip Expense."))
+	return _diesel_expense_petroapp_undo_info(expense)
+
+
+def undo_diesel_expense_on_petroapp(trip_expense) -> None:
+	from petroapp.petroapp_integration.client import call
+
+	info = _diesel_expense_petroapp_undo_info(trip_expense)
+	if not info.get("needs_undo"):
+		return
+
+	if isinstance(trip_expense, str):
+		trip_expense = frappe.get_doc("Fleet Trip Expense", trip_expense)
+
+	way_bill = frappe.get_doc("Project Waybill", info["waybill"])
+	settings = frappe.get_single("PetroApp Settings")
+	if not settings.enabled:
+		frappe.throw(_("PetroApp is not enabled. Cannot undo diesel on PetroApp."))
+
+	account, environment = _waybill_petroapp_account(way_bill, settings)
+	reference = {"reference_doctype": "Project Waybill", "reference_name": way_bill.name}
+	signed_amount = flt(info["amount"])
+	is_adjustment = bool(info.get("is_adjustment"))
+
+	try:
+		call(
+			environment,
+			"update_trip",
+			body={
+				"current_trip_number": way_bill.name,
+				"increase_trip_consumption": flt(-signed_amount),
+			},
+			account=account,
+			**reference,
+		)
+	except Exception as exc:
+		frappe.log_error(title="PetroApp diesel cancel undo", message=frappe.get_traceback())
+		frappe.throw(
+			_("PetroApp could not undo diesel for {0}: {1}").format(trip_expense.name, exc),
+			title=_("PetroApp Undo Failed"),
+		)
+
+	if is_adjustment:
+		changed = False
+		for row in way_bill.get("diesel_adjustments") or []:
+			if (row.trip_expense or "").strip() != trip_expense.name:
+				continue
+			row.status = "Draft"
+			row.journal_entry = None
+			row.trip_expense = None
+			changed = True
+		if changed:
+			way_bill.flags.skip_expense_adjustment = True
+			way_bill.flags.skip_diesel_adjustment_sync = True
+			way_bill.save(ignore_permissions=True)
+
+	way_bill.add_comment(
+		"Comment",
+		text=_("PetroApp trip consumption reversed by {0} after cancelling {1}.").format(
+			flt(-signed_amount), trip_expense.name
+		),
+	)
+
+
+def _post_diesel_adjustment_to_petroapp(way_bill, trip_expense_name: str, signed_amount: float) -> str | None:
+	from petroapp.petroapp_integration.client import call
+
+	from fleeto.api.driver_payment import mark_diesel_expense_paid
+
+	settings = frappe.get_single("PetroApp Settings")
+	account, environment = _waybill_petroapp_account(way_bill, settings)
+	reference = {"reference_doctype": "Project Waybill", "reference_name": way_bill.name}
+	try:
+		call(
+			environment,
+			"update_trip",
+			body={
+				"current_trip_number": way_bill.name,
+				"increase_trip_consumption": flt(signed_amount),
+			},
+			account=account,
+			**reference,
+		)
+	except Exception as exc:
+		frappe.log_error(title="PetroApp diesel adjustment", message=frappe.get_traceback())
+		return _("PetroApp was not updated for {0}: {1}. No journal was created.").format(
+			trip_expense_name, exc
+		)
+
+	try:
+		expense = frappe.get_doc("Fleet Trip Expense", trip_expense_name)
+		if int(expense.docstatus or 0) == 0 or not (expense.journal_entry or "").strip():
+			ensure_diesel_journal_and_submit(trip_expense_name, ignore_diesel_cap=True)
+	except Exception as exc:
+		frappe.log_error(title="Diesel JE after PetroApp adjustment", message=frappe.get_traceback())
+		return _("PetroApp accepted {0}, but the journal could not be created: {1}.").format(
+			trip_expense_name, exc
+		)
+
+	if not mark_diesel_expense_paid(trip_expense_name):
+		return _("PetroApp accepted {0}, but the trip expense could not be marked Paid.").format(
+			trip_expense_name
+		)
+	way_bill.add_comment(
+		"Comment",
+		text=_("PetroApp trip consumption changed by {0} for {1}.").format(
+			flt(signed_amount), trip_expense_name
+		),
+	)
+	return None
+
+
+@frappe.whitelist()
+def get_waybill_petroapp_diesel_consumption(waybill_name):
+	waybill_name = (waybill_name or "").strip()
+	empty = {"exists": False}
+	if not waybill_name or not frappe.db.exists("Project Waybill", waybill_name):
+		return empty
+	way_bill = frappe.get_doc("Project Waybill", waybill_name)
+	if not way_bill.has_permission("read"):
+		frappe.throw(_("You do not have permission to read this Project Waybill."))
+	if not (way_bill.vehicle or "").strip():
+		return empty
+	settings = frappe.get_single("PetroApp Settings")
+	if not settings.enabled:
+		return empty
+	account, environment = _waybill_petroapp_account(way_bill, settings)
+	reference = {"reference_doctype": "Project Waybill", "reference_name": way_bill.name}
+	try:
+		row = _petroapp_trip_log_row(environment, way_bill.name, reference, account=account)
+	except Exception:
+		frappe.log_error(title="PetroApp diesel consumption", message=frappe.get_traceback())
+		return empty
+	if not row:
+		return empty
+	max_amount = _petroapp_amount(row.get("trip_consumption"))
+	if max_amount is None:
+		max_amount = _petroapp_amount(row.get("trip_consumption_by_rial"))
+	consumed = _petroapp_amount(row.get("current_consumption_by_rial"))
+	if consumed is None:
+		consumed = _petroapp_amount(row.get("consumed"))
+	remaining = _petroapp_amount(row.get("remaining_balance"))
+	if remaining is None and max_amount is not None and consumed is not None:
+		remaining = flt(max_amount - consumed)
+	return {
+		"exists": True,
+		"trip_number": way_bill.name,
+		"max": max_amount,
+		"consumed": consumed,
+		"remaining": remaining,
+	}
+
+
 def maybe_allocate_diesel_to_petroapp_on_leave(way_bill) -> dict | None:
 	if cint(way_bill.get("outsource_transport")):
 		return None
@@ -2670,13 +3197,150 @@ def maybe_allocate_diesel_to_petroapp_on_leave(way_bill) -> dict | None:
 	return allocate_diesel_to_petroapp(way_bill.name)
 
 
+def _leave_diesel_adjustment_totals(way_bill):
+	pending = [item for item in _pending_diesel_adjustment_rows(way_bill) if item["kind"] == "draft"]
+	extra = flt(sum(item["signed"] for item in pending if item["signed"] > 0), 2)
+	deduction = flt(sum(-item["signed"] for item in pending if item["signed"] < 0), 2)
+	return {
+		"pending": pending,
+		"extra": extra,
+		"deduction": deduction,
+		"net_adjustment": flt(extra - deduction, 2),
+	}
+
+
+def _route_diesel_expense(way_bill_name: str):
+	from fleeto.api.driver_payment import _diesel_adjustment_expense_names, get_diesel_trip_expenses
+
+	skip = _diesel_adjustment_expense_names(way_bill_name)
+	for expense in get_diesel_trip_expenses(way_bill_name):
+		if expense.name not in skip:
+			return expense
+	return None
+
+
+def _ensure_leave_diesel_drafts(way_bill):
+	batch = []
+	route = _route_diesel_expense(way_bill.name)
+	diesel_amount = flt(way_bill.total_diesel_cost)
+	if diesel_amount > 0:
+		if route and int(route.docstatus or 0) == 0 and not (route.journal_entry or "").strip():
+			if flt(route.amount) != diesel_amount:
+				route.amount = diesel_amount
+				route.flags.ignore_permissions = True
+				route.save(ignore_permissions=True)
+			batch.append({"expense": route.name, "kind": "route"})
+		elif route and int(route.docstatus or 0) == 1:
+			batch.append({"expense": route.name, "kind": "route", "already_posted": True})
+		elif not route:
+			draft = create_diesel_trip_expense_draft(
+				way_bill,
+				diesel_amount,
+				remarks=_("Diesel expense on leave"),
+			)
+			batch.append({"expense": draft.name, "kind": "route"})
+
+	adj = _leave_diesel_adjustment_totals(way_bill)
+	for item in adj["pending"]:
+		row = item["row"]
+		signed_amount = item["signed"]
+		expense = _reuse_or_create_adjustment_expense(
+			way_bill,
+			row,
+			signed_amount,
+			post_to_petroapp=1,
+			create_journal=False,
+		)
+		row.status = "Posted"
+		row.trip_expense = expense.name
+		if not (expense.journal_entry or "").strip():
+			row.journal_entry = None
+		else:
+			row.journal_entry = expense.journal_entry
+		batch.append(
+			{
+				"expense": expense.name,
+				"kind": "adjustment",
+				"row": row.name,
+				"signed": signed_amount,
+			}
+		)
+
+	if adj["pending"]:
+		way_bill.flags.skip_expense_adjustment = True
+		way_bill.flags.skip_diesel_adjustment_sync = True
+		way_bill.save(ignore_permissions=True)
+
+	return batch, adj
+
+
+def _reuse_or_create_adjustment_expense(
+	way_bill, row, signed_amount, *, post_to_petroapp=0, create_journal=False
+):
+	expense_name = (row.trip_expense or "").strip()
+	if expense_name and frappe.db.exists("Fleet Trip Expense", expense_name):
+		expense = frappe.get_doc("Fleet Trip Expense", expense_name)
+		if int(expense.docstatus or 0) == 0:
+			if flt(expense.amount) != flt(signed_amount):
+				expense.amount = signed_amount
+				expense.flags.ignore_diesel_cap = True
+				frappe.flags.ignore_diesel_cap = True
+				try:
+					expense.save(ignore_permissions=True)
+				finally:
+					frappe.flags.ignore_diesel_cap = False
+			if create_journal:
+				return ensure_diesel_journal_and_submit(expense.name, ignore_diesel_cap=True)
+			return expense
+		if int(expense.docstatus or 0) == 1:
+			return expense
+
+	return post_diesel_delta_expense(
+		way_bill,
+		signed_amount,
+		post_to_petroapp=post_to_petroapp,
+		added_by=(row.added_by or frappe.session.user or "").strip(),
+		create_journal=create_journal,
+	)
+
+
+def _finalize_leave_diesel_journals(way_bill, batch):
+	from fleeto.api.driver_payment import mark_diesel_expense_paid
+
+	paid = []
+	for item in batch:
+		if item.get("already_posted"):
+			if mark_diesel_expense_paid(item["expense"]):
+				paid.append(item["expense"])
+			continue
+		expense = ensure_diesel_journal_and_submit(
+			item["expense"],
+			ignore_diesel_cap=item.get("kind") == "adjustment",
+		)
+		if item.get("kind") == "adjustment" and item.get("row"):
+			for row in way_bill.get("diesel_adjustments") or []:
+				if row.name == item["row"]:
+					row.journal_entry = expense.journal_entry
+					break
+		if mark_diesel_expense_paid(expense.name):
+			paid.append(expense.name)
+
+	if any(item.get("kind") == "adjustment" for item in batch):
+		way_bill.flags.skip_expense_adjustment = True
+		way_bill.flags.skip_diesel_adjustment_sync = True
+		way_bill.save(ignore_permissions=True)
+	return paid
+
+
 @frappe.whitelist()
 def get_petroapp_diesel_allocation_preview(waybill_name):
 	wb, settings, plate_formatted, reference = _petroapp_allocation_context(waybill_name)
 	snapshot = _petroapp_vehicle_trip_snapshot(settings.environment, plate_formatted, reference)
 	diesel_amount = flt(wb.total_diesel_cost)
 	current_consumption = flt(snapshot.get("current_consumption"))
-	total_amount = flt(diesel_amount + current_consumption)
+	adj = _leave_diesel_adjustment_totals(wb)
+	total_amount = flt(diesel_amount + current_consumption + adj["net_adjustment"])
+	route = _route_diesel_expense(wb.name)
 	return {
 		"waybill": wb.name,
 		"vehicle": wb.vehicle,
@@ -2684,7 +3348,13 @@ def get_petroapp_diesel_allocation_preview(waybill_name):
 		"existing_trip_number": snapshot.get("trip_number") or "",
 		"current_consumption": current_consumption,
 		"diesel_amount": diesel_amount,
+		"extra": adj["extra"],
+		"deduction": adj["deduction"],
+		"net_adjustment": adj["net_adjustment"],
 		"total_amount": total_amount,
+		"route_diesel_expense": route.name if route else "",
+		"route_diesel_posted": bool(route and int(route.docstatus or 0) == 1),
+		"pending_adjustment_count": len(adj["pending"]),
 	}
 
 
@@ -2696,7 +3366,9 @@ def allocate_diesel_to_petroapp(waybill_name):
 	snapshot = _petroapp_vehicle_trip_snapshot(settings.environment, plate_formatted, reference)
 	diesel_amount = flt(wb.total_diesel_cost)
 	current_consumption = flt(snapshot.get("current_consumption"))
-	total_amount = flt(diesel_amount + current_consumption)
+	batch, adj = _ensure_leave_diesel_drafts(wb)
+	wb.reload()
+	total_amount = flt(diesel_amount + current_consumption + adj["net_adjustment"])
 
 	start_date = str(wb.posting_date or nowdate())
 	if wb.vessel_departure_date:
@@ -2712,6 +3384,9 @@ def allocate_diesel_to_petroapp(waybill_name):
 		"end_date": end_date,
 		"current_consumption": current_consumption,
 		"diesel_amount": diesel_amount,
+		"extra": adj["extra"],
+		"deduction": adj["deduction"],
+		"net_adjustment": adj["net_adjustment"],
 	}
 
 	try:
@@ -2745,11 +3420,16 @@ def allocate_diesel_to_petroapp(waybill_name):
 
 	success_msg = response.get("message") or _("Trip has been inserted successfully.")
 	_set_petroapp_status(wb, PETROAPP_POSTED, success_msg)
+	try:
+		_finalize_leave_diesel_journals(wb, batch)
+	except Exception:
+		frappe.log_error(title="Failed to post diesel JE after PetroApp", message=frappe.get_traceback())
 	wb.add_comment(
 		"Comment",
 		text=(
 			f"تم ربط الرحلة بنجاح في PetroApp بمخصص {total_amount} ريال "
-			f"(ديزل {diesel_amount} + استهلاك سابق {current_consumption}) "
+			f"(ديزل {diesel_amount} + إضافي {adj['extra']} - خصم {adj['deduction']} "
+			f"+ استهلاك سابق {current_consumption}) "
 			f"للمركبة {plate_formatted}."
 		),
 	)
@@ -2758,6 +3438,9 @@ def allocate_diesel_to_petroapp(waybill_name):
 		"message": success_msg,
 		"current_consumption": current_consumption,
 		"diesel_amount": diesel_amount,
+		"extra": adj["extra"],
+		"deduction": adj["deduction"],
+		"net_adjustment": adj["net_adjustment"],
 		"total_amount": total_amount,
 	}
 
@@ -2810,22 +3493,49 @@ def _petroapp_vehicle_trip_snapshot(environment, plate, reference):
 	}
 
 
-def _assert_petroapp_trip_number_free(environment, trip_number, reference):
+def _petroapp_amount(value):
+	if value is None or value == "":
+		return None
+	return flt(value)
+
+
+def _waybill_petroapp_account(way_bill, settings):
+	account = None
+	environment = settings.environment
+	vehicle = (way_bill.vehicle or "").strip()
+	if vehicle and frappe.get_meta("Vehicle").has_field("custom_petroapp_account"):
+		account = (frappe.db.get_value("Vehicle", vehicle, "custom_petroapp_account") or "").strip() or None
+	if account:
+		environment = frappe.db.get_value("PetroApp Account", account, "environment") or environment
+	return account, environment
+
+
+def _petroapp_trip_log_row(environment, trip_number, reference, account=None):
 	from petroapp.petroapp_integration.client import call
 
+	trip_number = str(trip_number or "").strip()
+	if not trip_number:
+		return None
 	trip_log = call(
 		environment,
 		"get_vehicles_trip_log",
 		query={"page": 1, "trip_number": trip_number},
 		record=False,
+		account=account,
 		**reference,
 	)
 	for row in _petroapp_rows(trip_log):
 		if str(row.get("trip_number") or "").strip() == trip_number:
-			frappe.throw(
-				_("A PetroApp trip already exists for {0}").format(trip_number),
-				exc=frappe.ValidationError,
-			)
+			return row
+	return None
+
+
+def _assert_petroapp_trip_number_free(environment, trip_number, reference):
+	if _petroapp_trip_log_row(environment, trip_number, reference):
+		frappe.throw(
+			_("A PetroApp trip already exists for {0}").format(trip_number),
+			exc=frappe.ValidationError,
+		)
 
 
 def _require_petroapp_vehicle(environment, plate, reference):
