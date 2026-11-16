@@ -72,26 +72,29 @@
 .fleeto-diesel-tab .fleeto-diesel-metric {
 	background: var(--fd-page);
 	border: 1px solid var(--fd-border);
-	border-left: 3px solid var(--fd-muted);
 	border-radius: 6px;
 	padding: 8px 10px;
 	min-width: 0;
 }
 
 .fleeto-diesel-tab .fleeto-diesel-metric[data-tone="primary"] {
-	border-left-color: var(--fd-primary);
+	background: #eef5fc;
+	border-color: #bfd6f2;
 }
 
 .fleeto-diesel-tab .fleeto-diesel-metric[data-tone="success"] {
-	border-left-color: var(--fd-success);
+	background: #eaf6ef;
+	border-color: #b7dbc5;
 }
 
 .fleeto-diesel-tab .fleeto-diesel-metric[data-tone="danger"] {
-	border-left-color: var(--fd-danger);
+	background: #fde8ef;
+	border-color: #f0c2d2;
 }
 
 .fleeto-diesel-tab .fleeto-diesel-metric[data-tone="muted"] {
-	border-left-color: var(--fd-muted);
+	background: var(--fd-page);
+	border-color: var(--fd-border);
 }
 
 .fleeto-diesel-tab .fleeto-diesel-metric-label {
@@ -202,6 +205,11 @@
 	color: var(--fd-danger);
 }
 
+.fleeto-diesel-tab .fleeto-type-pill.is-route {
+	background: #eef5fc;
+	color: var(--fd-primary);
+}
+
 .fleeto-diesel-tab .grid-buttons .btn,
 .fleeto-diesel-tab .grid-footer .btn {
 	border-radius: 6px;
@@ -304,14 +312,93 @@
 }
 
 .fleeto-trip-expenses {
+	--fd-page: #f3f4f6;
+	--fd-surface: #fff;
+	--fd-border: #d9dee3;
+	--fd-text: #1f272e;
+	--fd-muted: #5b6770;
+	--fd-primary: #1f6fd1;
+	--fd-success: #14653a;
+	--fd-warning: #7a4b00;
+	--fd-danger: #9f1239;
+	--fd-radius: 8px;
 	margin: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+	color: var(--fd-text);
 }
 
 .fleeto-trip-expenses-card {
-	border: 1px solid var(--fd-border, #d9dee3);
-	border-radius: 8px;
+	border: 1px solid var(--fd-border);
+	border-radius: var(--fd-radius);
 	overflow: hidden;
-	background: #fff;
+	background: var(--fd-surface);
+}
+
+.fleeto-trip-expenses-card[data-section="diesel"] .fleeto-trip-expenses-head {
+	background: #f7f8f9;
+}
+
+.fleeto-trip-expenses-card[data-section="trip-money"] .fleeto-trip-expenses-head {
+	background: #eef5fc;
+}
+
+.fleeto-trip-expenses-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 12px 14px 10px;
+	border-bottom: 1px solid var(--fd-border);
+}
+
+.fleeto-trip-expenses-section-title {
+	margin: 0;
+	padding: 0;
+	font-size: 12px !important;
+	font-weight: 700;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--fd-muted);
+	line-height: 1.2;
+}
+
+.fleeto-trip-expenses-section-sub {
+	margin: 4px 0 0;
+	font-size: 11px !important;
+	font-weight: 400;
+	color: #8d99a6;
+	line-height: 1.3;
+}
+
+.fleeto-trip-expenses-count {
+	flex: 0 0 auto;
+	min-width: 1.75rem;
+	height: 1.75rem;
+	padding: 0 8px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 999px;
+	background: var(--fd-surface);
+	border: 1px solid var(--fd-border);
+	font-size: 11px !important;
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+	font-family: "IBM Plex Mono", ui-monospace, monospace;
+	color: var(--fd-muted);
+}
+
+.fleeto-trip-expenses-card[data-section="trip-money"] .fleeto-trip-expenses-count {
+	border-color: #bfd6f2;
+	color: var(--fd-primary);
+}
+
+.fleeto-trip-expenses-scroll {
+	overflow-x: auto;
+	-webkit-overflow-scrolling: touch;
 }
 
 .fleeto-trip-expenses-table {
@@ -319,18 +406,17 @@
 	margin: 0;
 	font-size: 12.5px !important;
 	border-collapse: collapse;
-	font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
 }
 
 .fleeto-trip-expenses-table thead th {
-	background: #f3f4f6;
-	color: #5b6770;
+	background: var(--fd-page);
+	color: var(--fd-muted);
 	font-size: 11px !important;
 	font-weight: 600;
 	letter-spacing: 0.03em;
 	text-transform: uppercase;
 	padding: 9px 12px;
-	border-bottom: 1px solid #d9dee3;
+	border-bottom: 1px solid var(--fd-border);
 	white-space: nowrap;
 }
 
@@ -338,7 +424,7 @@
 	padding: 10px 12px;
 	border-bottom: 1px solid #e8ecef;
 	vertical-align: middle;
-	color: #1f272e;
+	color: var(--fd-text);
 }
 
 .fleeto-trip-expenses-table tbody tr:last-child td {
@@ -347,11 +433,20 @@
 
 .fleeto-trip-expenses-table tbody tr.fleeto-expense-row {
 	cursor: pointer;
-	transition: background 0.12s ease;
+	transition: background 0.15s ease;
 }
 
 .fleeto-trip-expenses-table tbody tr.fleeto-expense-row:hover td {
 	background: #f8fafb;
+}
+
+.fleeto-trip-expenses-table tbody tr.fleeto-expense-row:focus {
+	outline: none;
+}
+
+.fleeto-trip-expenses-table tbody tr.fleeto-expense-row:focus-visible td {
+	background: #eef5fc;
+	box-shadow: inset 0 0 0 1px #bfd6f2;
 }
 
 .fleeto-trip-expenses-table tr.fleeto-expense-cancelled td {
@@ -369,7 +464,7 @@
 }
 
 .fleeto-trip-expenses-table .col-money.due-positive {
-	color: #7a4b00;
+	color: var(--fd-warning);
 	font-weight: 600;
 }
 
@@ -378,15 +473,19 @@
 }
 
 .fleeto-trip-expenses-table .amount-credit {
-	color: #9f1239;
+	color: var(--fd-danger);
 	font-weight: 600;
+}
+
+.fleeto-trip-expenses-table .cell-empty {
+	color: #8d99a6;
 }
 
 .fleeto-trip-expenses-table .expense-name {
 	font-weight: 600;
 	font-size: 12.5px !important;
 	line-height: 1.3;
-	color: #1f272e;
+	color: var(--fd-text);
 }
 
 .fleeto-trip-expenses-table .expense-meta {
@@ -396,8 +495,16 @@
 	line-height: 1.35;
 }
 
+.fleeto-trip-expenses-table .expense-remarks {
+	max-width: 28ch;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 .fleeto-trip-expenses-table .type-badge {
-	display: inline-block;
+	display: inline-flex;
+	align-items: center;
 	padding: 2px 8px;
 	border-radius: 999px;
 	background: #eef1f4;
@@ -405,6 +512,53 @@
 	font-size: 11px !important;
 	font-weight: 600;
 	white-space: nowrap;
+	line-height: 1.4;
+}
+
+.fleeto-trip-expenses-table .type-badge.is-diesel {
+	background: #eef1f4;
+	color: #384047;
+}
+
+.fleeto-trip-expenses-table .type-badge.is-trip-money {
+	background: #e7f0fb;
+	color: #1857a8;
+}
+
+.fleeto-trip-expenses-table .fleeto-te-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: 999px;
+	font-size: 11px !important;
+	font-weight: 600;
+	line-height: 1.4;
+	white-space: nowrap;
+}
+
+.fleeto-trip-expenses-table .fleeto-te-pill.is-posted {
+	background: #e7f6ec;
+	color: var(--fd-success);
+}
+
+.fleeto-trip-expenses-table .fleeto-te-pill.is-pending {
+	background: #fde8ef;
+	color: var(--fd-danger);
+}
+
+.fleeto-trip-expenses-table .fleeto-te-pill.is-partial {
+	background: #fff7ed;
+	color: #c2410c;
+}
+
+.fleeto-trip-expenses-table .fleeto-te-pill.is-deduction {
+	background: #fde8ef;
+	color: var(--fd-danger);
+}
+
+.fleeto-trip-expenses-table .fleeto-te-pill.is-cancelled {
+	background: #eef1f4;
+	color: var(--fd-muted);
 }
 
 .fleeto-trip-expenses-table .payment-cell {
@@ -415,21 +569,16 @@
 	min-width: 120px;
 }
 
-.fleeto-trip-expenses-table .payment-cell .indicator-pill {
-	margin: 0;
-	font-size: 11px !important;
-}
-
 .fleeto-trip-expenses-table tfoot td {
 	padding: 11px 12px;
-	background: #f3f4f6;
-	border-top: 1px solid #d9dee3;
+	background: var(--fd-page);
+	border-top: 1px solid var(--fd-border);
 	font-weight: 600;
 	vertical-align: middle;
 }
 
 .fleeto-trip-expenses-table tfoot .summary-label {
-	color: #1f272e;
+	color: var(--fd-text);
 	font-size: 12.5px !important;
 }
 
@@ -453,6 +602,7 @@
 	font-weight: 600;
 	white-space: nowrap;
 	cursor: pointer;
+	transition: background 0.15s ease, color 0.15s ease;
 }
 
 .fleeto-trip-expenses-table .unpaid-action:hover {
@@ -460,27 +610,59 @@
 	color: #9a3412;
 }
 
+.fleeto-trip-expenses-table .unpaid-action:focus-visible {
+	outline: 2px solid #f5d0a9;
+	outline-offset: 2px;
+}
+
+.fleeto-trip-expenses-empty-card {
+	background: var(--fd-page);
+}
+
 .fleeto-trip-expenses-empty {
 	padding: 28px 16px;
 	text-align: center;
-	color: #8d99a6;
+}
+
+.fleeto-trip-expenses-empty-title {
 	font-size: 13px !important;
+	font-weight: 600;
+	color: var(--fd-muted);
+	line-height: 1.3;
+}
+
+.fleeto-trip-expenses-empty-hint {
+	margin-top: 4px;
+	font-size: 12px !important;
+	color: #8d99a6;
+	line-height: 1.4;
 }
 
 .fleeto-cancelled-expenses {
-	margin-top: 8px;
-	border: 1px solid #d9dee3;
-	border-radius: 8px;
-	background: #fff;
+	border: 1px solid var(--fd-border);
+	border-radius: var(--fd-radius);
+	background: var(--fd-surface);
+	overflow: hidden;
 }
 
 .fleeto-cancelled-expenses summary {
 	cursor: pointer;
-	padding: 10px 12px;
-	color: #5b6770;
+	padding: 10px 14px;
+	color: var(--fd-muted);
 	font-size: 12px !important;
 	font-weight: 600;
 	list-style: none;
+	background: #f7f8f9;
+	border-bottom: 1px solid transparent;
+	transition: background 0.15s ease;
+}
+
+.fleeto-cancelled-expenses summary:hover {
+	background: #f0f2f4;
+}
+
+.fleeto-cancelled-expenses[open] summary {
+	border-bottom-color: var(--fd-border);
 }
 
 .fleeto-cancelled-expenses summary::-webkit-details-marker {
@@ -488,5 +670,17 @@
 }
 
 .fleeto-cancelled-expenses .fleeto-trip-expenses-table {
-	border-top: 1px solid #e8ecef;
+	border-top: 0;
+}
+
+@media (max-width: 720px) {
+	.fleeto-trip-expenses-head {
+		padding: 10px 12px;
+	}
+
+	.fleeto-trip-expenses-table thead th,
+	.fleeto-trip-expenses-table tbody td,
+	.fleeto-trip-expenses-table tfoot td {
+		padding: 9px 10px;
+	}
 }
