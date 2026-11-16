@@ -90,7 +90,7 @@ function vehicle_petroapp_html(data) {
 	const vehicle = data.vehicle || {};
 	const consumption = data.consumption || {};
 	const trips = data.active_trips || [];
-	const caption = [data.environment, data.account].filter(Boolean).join(" · ");
+	const caption = data.environment || "";
 	return `
 		<div style="font-family:'IBM Plex Sans',sans-serif;color:#1f272e;">
 			<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;margin-bottom:8px;">
