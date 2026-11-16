@@ -147,6 +147,8 @@ def advance_way_bill_status(
 	eir_remarks: str | None = None,
 	pod_attachment: str | None = None,
 	pod_received: int | None = None,
+	defer_route_diesel: int | None = None,
+	defer_trip_money: int | None = None,
 ):
 	if not way_bill_name:
 		frappe.throw(_("Project Waybill name is required."))
@@ -197,9 +199,19 @@ def advance_way_bill_status(
 	if requested_status == "Leave":
 		from fleeto.fleeto.doctype.project_waybill.project_waybill import (
 			maybe_allocate_diesel_to_petroapp_on_leave,
+			queue_deferred_route_diesel,
 		)
 
-		maybe_allocate_diesel_to_petroapp_on_leave(way_bill)
+		if cint(defer_route_diesel):
+			queue_deferred_route_diesel(way_bill.name)
+		else:
+			maybe_allocate_diesel_to_petroapp_on_leave(way_bill)
+		way_bill.reload()
+
+	if requested_status == "Arrive" and cint(defer_trip_money):
+		from fleeto.fleeto.doctype.project_waybill.project_waybill import queue_deferred_trip_money
+
+		queue_deferred_trip_money(way_bill.name)
 		way_bill.reload()
 
 	way_bill.status = requested_status

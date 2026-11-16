@@ -36,6 +36,11 @@
   "company",
   "operation_template",
   "shipment_number",
+  "transportion_system_section",
+  "end",
+  "start",
+  "vechie",
+  "table_nrgx",
   "section_break_fleet",
   "driver",
   "driver_name",
@@ -129,7 +134,21 @@
   "diesel_adjustment_tab",
   "section_break_expenses",
   "trip_expenses_html",
-  "diesel_adjustments"
+  "diesel_adjustments",
+  "section_break_diesel_balance",
+  "diesel_original",
+  "diesel_extra",
+  "column_break_diesel_balance",
+  "diesel_deduction",
+  "diesel_final",
+  "section_break_trip_money_adjustments",
+  "trip_money_adjustments",
+  "section_break_trip_money_balance",
+  "trip_money_original",
+  "trip_money_extra",
+  "column_break_trip_money_balance",
+  "trip_money_deduction",
+  "trip_money_final"
  ],
  "fields": [
   {
@@ -393,7 +412,7 @@
   {
    "fieldname": "trip_expenses_html",
    "fieldtype": "HTML",
-   "label": ""
+   "no_copy": 1
   },
   {
    "fieldname": "amended_from",
@@ -941,7 +960,133 @@
    "fieldname": "diesel_adjustments",
    "fieldtype": "Table",
    "label": "Adjustments",
+   "no_copy": 1,
    "options": "Waybill Diesel Adjustment"
+  },
+  {
+   "fieldname": "section_break_diesel_balance",
+   "fieldtype": "Section Break",
+   "label": "Diesel balance",
+   "no_copy": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "diesel_original",
+   "fieldtype": "Currency",
+   "label": "Original",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "diesel_extra",
+   "fieldtype": "Currency",
+   "label": "Extra",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_diesel_balance",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "diesel_deduction",
+   "fieldtype": "Currency",
+   "label": "Deduction",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "diesel_final",
+   "fieldtype": "Currency",
+   "label": "Final",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_trip_money_adjustments",
+   "fieldtype": "Section Break",
+   "label": "Trip Money Adjustments"
+  },
+  {
+   "allow_on_submit": 1,
+   "description": "Add or remove trip money.",
+   "fieldname": "trip_money_adjustments",
+   "fieldtype": "Table",
+   "label": "Trip Money Adjustments",
+   "no_copy": 1,
+   "options": "Waybill Trip Money Adjustment"
+  },
+  {
+   "fieldname": "section_break_trip_money_balance",
+   "fieldtype": "Section Break",
+   "label": "Trip money balance",
+   "no_copy": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "trip_money_original",
+   "fieldtype": "Currency",
+   "label": "Original",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "trip_money_extra",
+   "fieldtype": "Currency",
+   "label": "Extra",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_trip_money_balance",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "trip_money_deduction",
+   "fieldtype": "Currency",
+   "label": "Deduction",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "trip_money_final",
+   "fieldtype": "Currency",
+   "label": "Final",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "end",
+   "fieldtype": "Date",
+   "label": "End"
+  },
+  {
+   "fieldname": "start",
+   "fieldtype": "Date",
+   "label": "Start"
+  },
+  {
+   "fieldname": "table_nrgx",
+   "fieldtype": "Table",
+   "options": "Sales Invoice Item"
+  },
+  {
+   "fieldname": "vechie",
+   "fieldtype": "Link",
+   "label": "Vechie",
+   "options": "Vehicle"
+  },
+  {
+   "fieldname": "transportion_system_section",
+   "fieldtype": "Section Break",
+   "hidden": 1,
+   "label": "Transportion System"
   }
  ],
  "grid_page_length": 50,
@@ -953,7 +1098,7 @@
    "link_fieldname": "project_waybill"
   }
  ],
- "modified": "2026-11-07 14:26:27.066813",
+ "modified": "2026-11-16 15:12:31.662290",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",

@@ -644,6 +644,15 @@ def get_trip_expense_cap_status(
 		"title": title,
 	}
 
+	if amount < 0:
+		return {
+			**base,
+			"allowed": True,
+			"requires_confirmation": False,
+			"blocked": False,
+			"message": _("Deduction reduces posted trip money."),
+		}
+
 	if cap <= 0 and amount > 0:
 		return {
 			**base,

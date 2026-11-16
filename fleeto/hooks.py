@@ -84,6 +84,8 @@ doc_events = {
 			"fleeto.api.trip_expense.validate_expense_claim_trip_cap",
 			"fleeto.api.trip_expense.apply_project_cost_center_on_expense_claim",
 		],
+		"on_submit": "fleeto.api.trip_expense.make_negative_expense_claim_gl_entries",
+		"on_cancel": "fleeto.api.trip_expense.make_negative_expense_claim_gl_entries",
 	},
 	"Vehicle": {
 		"validate": "fleeto.api.vehicle.validate_vehicle_license_plate",

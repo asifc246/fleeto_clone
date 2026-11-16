@@ -59,7 +59,9 @@ class FleetTripExpense(Document):
 
 	def _validate_amount(self):
 		amount = flt(self.amount)
-		if amount == 0 or (amount < 0 and (self.expense_type or "").strip() != "Diesel"):
+		expense_type = (self.expense_type or "").strip()
+		allows_negative = expense_type in ("Diesel", "Trip Money")
+		if amount == 0 or (amount < 0 and not allows_negative):
 			frappe.throw(_("Trip Expense amount must be greater than zero."))
 
 	def _sync_from_way_bill(self):

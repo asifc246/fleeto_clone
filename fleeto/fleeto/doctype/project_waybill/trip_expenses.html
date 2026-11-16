@@ -1,20 +1,26 @@
 <div class="fleeto-trip-expenses">
-	{% if expenses %}
-	<div class="fleeto-trip-expenses-card">
-		<div style="overflow-x: auto;">
+	{% if diesel_expenses %}
+	<section class="fleeto-trip-expenses-card" data-section="diesel" aria-labelledby="fleeto-te-diesel-title">
+		<header class="fleeto-trip-expenses-head">
+			<div>
+				<h3 id="fleeto-te-diesel-title" class="fleeto-trip-expenses-section-title">{{ _("Diesel") }}</h3>
+				<p class="fleeto-trip-expenses-section-sub">{{ _("Journal amounts · PetroApp posting") }}</p>
+			</div>
+			<span class="fleeto-trip-expenses-count">{{ diesel_expenses|length }}</span>
+		</header>
+		<div class="fleeto-trip-expenses-scroll">
 			<table class="fleeto-trip-expenses-table">
 				<thead>
 					<tr>
 						<th>{{ _("Expense") }}</th>
 						<th>{{ _("Type") }}</th>
 						<th class="col-money">{{ _("Amount") }}</th>
-						<th class="col-money">{{ _("Paid") }}</th>
-						<th class="col-money">{{ _("Due") }}</th>
-						<th>{{ _("Payment") }}</th>
+						<th class="col-money">{{ _("Journal") }}</th>
+						<th>{{ _("PetroApp") }}</th>
 					</tr>
 				</thead>
 				<tbody>
-					{% for row in expenses %}
+					{% for row in diesel_expenses %}
 					{% set expense_doctype = row.doctype or "Fleet Trip Expense" %}
 					<tr
 						class="fleeto-expense-row{% if row.status == 'Cancelled' %} fleeto-expense-cancelled{% endif %}"
@@ -29,46 +35,124 @@
 							{% if row.made_by_name or row.made_by %}
 							<div class="expense-meta">{{ _("Made by {0} on {1}").format(row.made_by_name or row.made_by, frappe.utils.format_datetime(row.made_on or row.creation)) }}</div>
 							{% endif %}
-							{% if row.status == "Cancelled" %}
-							<div class="expense-meta"><span class="indicator-pill gray">{{ _("Cancelled") }}</span></div>
-							{% if row.cancelled_by %}
-							<div class="expense-meta">{{ _("Cancelled by {0} on {1}").format(row.cancelled_by_name or row.cancelled_by, frappe.utils.format_datetime(row.cancelled_on)) }}</div>
-							{% endif %}
-							{% endif %}
 							{% if row.journal_entry %}
 							<div class="expense-meta">{{ _("JE {0}").format(row.journal_entry) }}</div>
 							{% endif %}
 							{% if row.remarks %}
-							<div class="expense-meta" title="{{ frappe.utils.escape_html(row.remarks) }}">{{ row.remarks }}</div>
+							<div class="expense-meta expense-remarks" title="{{ frappe.utils.escape_html(row.remarks) }}">{{ row.remarks }}</div>
 							{% endif %}
 						</td>
-						<td>
-							<span class="type-badge">{{ row.expense_type }}</span>
-						</td>
+						<td><span class="type-badge is-diesel">{{ row.expense_type }}</span></td>
 						<td class="col-money{% if row.amount < 0 %} amount-credit{% endif %}">{{ frappe.utils.fmt_money(row.amount, currency=currency) }}</td>
 						<td class="col-money">
 							{% if row.amount < 0 %}
-							<span class="text-muted">—</span>
+							<span class="cell-empty">—</span>
+							{% elif row.payment_status == "Posted" %}
+							{{ frappe.utils.fmt_money(row.amount, currency=currency) }}
+							{% else %}
+							<span class="cell-empty">—</span>
+							{% endif %}
+						</td>
+						<td>
+							{% if row.payment_status == "Posted" %}
+							<span class="fleeto-te-pill is-posted">{{ _("Posted") }}</span>
+							{% else %}
+							<span class="fleeto-te-pill is-pending">{{ _("Not posted") }}</span>
+							{% endif %}
+						</td>
+					</tr>
+					{% endfor %}
+				</tbody>
+				<tfoot>
+					<tr>
+						<td colspan="2">
+							<div class="summary-label">{{ _("Diesel total") }}</div>
+							<div class="summary-hint">{{ _("Cancelled rows are not included.") }}</div>
+						</td>
+						<td class="col-money{% if diesel_total_amount < 0 %} amount-credit{% endif %}">{{ frappe.utils.fmt_money(diesel_total_amount, currency=currency) }}</td>
+						<td class="col-money">{{ frappe.utils.fmt_money(diesel_total_paid, currency=currency) }}</td>
+						<td>
+							{% if diesel_all_posted %}
+							<span class="fleeto-te-pill is-posted">{{ _("All posted") }}</span>
+							{% else %}
+							<span class="summary-hint">{{ _("PetroApp status") }}</span>
+							{% endif %}
+						</td>
+					</tr>
+				</tfoot>
+			</table>
+		</div>
+	</section>
+	{% endif %}
+
+	{% if trip_money_expenses %}
+	<section class="fleeto-trip-expenses-card" data-section="trip-money" aria-labelledby="fleeto-te-tm-title">
+		<header class="fleeto-trip-expenses-head">
+			<div>
+				<h3 id="fleeto-te-tm-title" class="fleeto-trip-expenses-section-title">{{ _("Trip Money") }}</h3>
+				<p class="fleeto-trip-expenses-section-sub">{{ _("Expense claims · full amount") }}</p>
+			</div>
+			<span class="fleeto-trip-expenses-count">{{ trip_money_expenses|length }}</span>
+		</header>
+		<div class="fleeto-trip-expenses-scroll">
+			<table class="fleeto-trip-expenses-table">
+				<thead>
+					<tr>
+						<th>{{ _("Expense") }}</th>
+						<th>{{ _("Type") }}</th>
+						<th class="col-money">{{ _("Amount") }}</th>
+						<th class="col-money">{{ _("Paid") }}</th>
+						<th class="col-money">{{ _("Due") }}</th>
+						<th>{{ _("Payment") }}</th>
+					</tr>
+				</thead>
+				<tbody>
+					{% for row in trip_money_expenses %}
+					{% set expense_doctype = row.doctype or "Expense Claim" %}
+					<tr
+						class="fleeto-expense-row{% if row.status == 'Cancelled' %} fleeto-expense-cancelled{% endif %}"
+						data-doctype="{{ expense_doctype }}"
+						data-name="{{ row.name }}"
+						tabindex="0"
+						role="link"
+						aria-label="{{ _('Open {0}').format(row.name) }}"
+					>
+						<td>
+							<div class="expense-name">{{ row.name }}</div>
+							{% if row.made_by_name or row.made_by %}
+							<div class="expense-meta">{{ _("Made by {0} on {1}").format(row.made_by_name or row.made_by, frappe.utils.format_datetime(row.made_on or row.creation)) }}</div>
+							{% endif %}
+							{% if row.remarks %}
+							<div class="expense-meta expense-remarks" title="{{ frappe.utils.escape_html(row.remarks) }}">{{ row.remarks }}</div>
+							{% endif %}
+						</td>
+						<td><span class="type-badge is-trip-money">{{ row.expense_type }}</span></td>
+						<td class="col-money{% if row.amount < 0 %} amount-credit{% endif %}">{{ frappe.utils.fmt_money(row.amount, currency=currency) }}</td>
+						<td class="col-money">
+							{% if row.amount < 0 or row.payment_status == "Deduction" %}
+							<span class="cell-empty">—</span>
 							{% else %}
 							{{ frappe.utils.fmt_money(row.paid_amount or 0, currency=currency) }}
 							{% endif %}
 						</td>
-						<td class="col-money{% if row.outstanding_amount > 0 %} due-positive{% elif row.outstanding_amount < 0 %} amount-credit{% else %} due-zero{% endif %}">
+						<td class="col-money{% if row.amount < 0 or row.payment_status == "Deduction" %} due-zero{% elif row.outstanding_amount > 0 %} due-positive{% elif row.outstanding_amount < 0 %} amount-credit{% else %} due-zero{% endif %}">
+							{% if row.amount < 0 or row.payment_status == "Deduction" %}
+							<span class="cell-empty">—</span>
+							{% else %}
 							{{ frappe.utils.fmt_money(row.outstanding_amount or 0, currency=currency) }}
+							{% endif %}
 						</td>
 						<td>
 							{% if row.payment_status == "Paid" %}
-							<span class="indicator-pill green">{{ _("Paid") }}</span>
-							{% elif row.amount < 0 %}
-							<span class="indicator-pill gray">{{ _("Deduction") }}</span>
-							{% elif row.expense_type == "Diesel" %}
-							<span class="indicator-pill red">{{ _("Unpaid") }}</span>
+							<span class="fleeto-te-pill is-posted">{{ _("Paid") }}</span>
+							{% elif row.amount < 0 or row.payment_status == "Deduction" %}
+							<span class="fleeto-te-pill is-deduction">{{ _("Deduction") }}</span>
 							{% else %}
 							<div class="payment-cell">
 								{% if row.payment_status == "Partially Paid" %}
-								<span class="indicator-pill orange">{{ row.payment_status }}</span>
+								<span class="fleeto-te-pill is-partial">{{ row.payment_status }}</span>
 								{% else %}
-								<span class="indicator-pill red">{{ row.payment_status or _("Unpaid") }}</span>
+								<span class="fleeto-te-pill is-pending">{{ row.payment_status or _("Unpaid") }}</span>
 								{% endif %}
 								{% if row.payment_entry %}
 								<span class="expense-meta">{{ row.payment_entry }}</span>
@@ -82,51 +166,57 @@
 				<tfoot>
 					<tr>
 						<td colspan="2">
-							<div class="summary-label">{{ _("Active total") }}</div>
-							<div class="summary-hint">{{ _("Cancelled expenses are not included") }}</div>
+							<div class="summary-label">{{ _("Trip money total") }}</div>
+							<div class="summary-hint">{{ _("Cancelled rows are not included.") }}</div>
 						</td>
-						<td class="col-money{% if total_amount < 0 %} amount-credit{% endif %}">{{ frappe.utils.fmt_money(total_amount, currency=currency) }}</td>
-						<td class="col-money">{{ frappe.utils.fmt_money(total_paid, currency=currency) }}</td>
-						<td class="col-money{% if total_unpaid > 0 %} due-positive{% elif total_unpaid < 0 %} amount-credit{% else %} due-zero{% endif %}">
-							{% if unpaid_route and total_unpaid > 0 %}
+						<td class="col-money{% if tm_total_amount < 0 %} amount-credit{% endif %}">{{ frappe.utils.fmt_money(tm_total_amount, currency=currency) }}</td>
+						<td class="col-money">{{ frappe.utils.fmt_money(tm_total_paid, currency=currency) }}</td>
+						<td class="col-money{% if tm_total_unpaid > 0 %} due-positive{% else %} due-zero{% endif %}">
+							{% if tm_unpaid_route and tm_total_unpaid > 0 %}
 							<button
 								type="button"
 								class="fleeto-unpaid-link unpaid-action"
-								data-route='{{ unpaid_route | tojson }}'
+								data-route='{{ tm_unpaid_route | tojson }}'
 							>
-								{{ frappe.utils.fmt_money(total_unpaid, currency=currency) }}
-								<span>→</span>
+								{{ frappe.utils.fmt_money(tm_total_unpaid, currency=currency) }}
+								<span aria-hidden="true">→</span>
 							</button>
 							{% else %}
-							{{ frappe.utils.fmt_money(total_unpaid, currency=currency) }}
+							{{ frappe.utils.fmt_money(tm_total_unpaid, currency=currency) }}
 							{% endif %}
 						</td>
 						<td>
-							{% if total_unpaid > 0 %}
+							{% if tm_total_unpaid > 0 %}
 							<span class="summary-hint">{{ _("Net still due") }}</span>
-							{% elif total_unpaid < 0 %}
-							<span class="summary-hint">{{ _("Net credit") }}</span>
 							{% else %}
-							<span class="indicator-pill green">{{ _("Fully Paid") }}</span>
+							<span class="fleeto-te-pill is-posted">{{ _("Fully Paid") }}</span>
 							{% endif %}
 						</td>
 					</tr>
 				</tfoot>
 			</table>
 		</div>
-	</div>
-	{% elif not cancelled_expenses %}
-	<div class="fleeto-trip-expenses-card">
-		<div class="fleeto-trip-expenses-empty">{{ _("No trip expenses recorded for this Project Waybill.") }}</div>
-	</div>
+	</section>
 	{% endif %}
-	{% if cancelled_expenses %}
+
+	{% if not diesel_expenses and not trip_money_expenses and not cancelled_diesel and not cancelled_trip_money %}
+	<section class="fleeto-trip-expenses-card fleeto-trip-expenses-empty-card">
+		<div class="fleeto-trip-expenses-empty">
+			<div class="fleeto-trip-expenses-empty-title">{{ _("No trip expenses yet") }}</div>
+			<div class="fleeto-trip-expenses-empty-hint">{{ _("Diesel journals and trip money claims for this waybill will show up here.") }}</div>
+		</div>
+	</section>
+	{% endif %}
+
+	{% if cancelled_diesel or cancelled_trip_money %}
 	<details class="fleeto-cancelled-expenses">
-		<summary>{{ _("{0} cancelled, not in the total").format(cancelled_expenses|length) }}</summary>
-		<div style="overflow-x: auto;">
+		<summary>
+			<span>{{ _("{0} cancelled, not in the total").format((cancelled_diesel|length) + (cancelled_trip_money|length)) }}</span>
+		</summary>
+		<div class="fleeto-trip-expenses-scroll">
 			<table class="fleeto-trip-expenses-table">
 				<tbody>
-					{% for row in cancelled_expenses %}
+					{% for row in cancelled_diesel + cancelled_trip_money %}
 					{% set expense_doctype = row.doctype or "Fleet Trip Expense" %}
 					<tr
 						class="fleeto-expense-row fleeto-expense-cancelled"
@@ -134,6 +224,7 @@
 						data-name="{{ row.name }}"
 						tabindex="0"
 						role="link"
+						aria-label="{{ _('Open {0}').format(row.name) }}"
 					>
 						<td>
 							<div class="expense-name">{{ row.name }}</div>
@@ -141,12 +232,12 @@
 							<div class="expense-meta">{{ _("Cancelled by {0} on {1}").format(row.cancelled_by_name or row.cancelled_by, frappe.utils.format_datetime(row.cancelled_on)) }}</div>
 							{% endif %}
 							{% if row.remarks %}
-							<div class="expense-meta" title="{{ frappe.utils.escape_html(row.remarks) }}">{{ row.remarks }}</div>
+							<div class="expense-meta expense-remarks" title="{{ frappe.utils.escape_html(row.remarks) }}">{{ row.remarks }}</div>
 							{% endif %}
 						</td>
 						<td><span class="type-badge">{{ row.expense_type }}</span></td>
 						<td class="col-money">{{ frappe.utils.fmt_money(row.amount, currency=currency) }}</td>
-						<td colspan="3"><span class="indicator-pill gray">{{ _("Cancelled") }}</span></td>
+						<td colspan="3"><span class="fleeto-te-pill is-cancelled">{{ _("Cancelled") }}</span></td>
 					</tr>
 					{% endfor %}
 				</tbody>
