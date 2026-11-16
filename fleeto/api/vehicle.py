@@ -39,13 +39,10 @@ def get_vehicle_petroapp(vehicle):
 	if not settings.enabled:
 		return {"exists": False, "reason": "disabled", "plate": plate}
 
-	account = (doc.get("custom_petroapp_account") or "").strip() or None
 	environment = settings.environment
-	if account:
-		environment = frappe.db.get_value("PetroApp Account", account, "environment") or environment
 	reference = {"reference_doctype": "Vehicle", "reference_name": doc.name}
 	try:
-		row = _lookup_petroapp_vehicle(environment, plate, account, reference)
+		row = _lookup_petroapp_vehicle(environment, plate, reference)
 	except Exception:
 		frappe.log_error(title="PetroApp vehicle", message=frappe.get_traceback())
 		return {"exists": False, "reason": "error", "plate": plate}
@@ -59,7 +56,7 @@ def get_vehicle_petroapp(vehicle):
 	active_trips = []
 	if trip_number:
 		try:
-			trip_row = _lookup_petroapp_trip(environment, trip_number, account, reference)
+			trip_row = _lookup_petroapp_trip(environment, trip_number, reference)
 		except Exception:
 			frappe.log_error(title="PetroApp vehicle trip", message=frappe.get_traceback())
 			trip_row = None
@@ -68,7 +65,6 @@ def get_vehicle_petroapp(vehicle):
 	return {
 		"exists": True,
 		"plate": plate,
-		"account": account or "",
 		"environment": environment or "",
 		"vehicle": _petroapp_vehicle_payload(row),
 		"consumption": _petroapp_consumption_payload(row),
@@ -76,7 +72,7 @@ def get_vehicle_petroapp(vehicle):
 	}
 
 
-def _lookup_petroapp_vehicle(environment, plate, account, reference):
+def _lookup_petroapp_vehicle(environment, plate, reference):
 	from petroapp.petroapp_integration.client import call
 
 	from fleeto.fleeto.doctype.project_waybill.project_waybill import (
@@ -90,7 +86,6 @@ def _lookup_petroapp_vehicle(environment, plate, account, reference):
 		"get_vehicles",
 		query={"page": 1, "plate": plate},
 		record=False,
-		account=account,
 		**reference,
 	)
 	rows = _petroapp_rows(payload)
@@ -107,7 +102,7 @@ def _lookup_petroapp_vehicle(environment, plate, account, reference):
 	return None
 
 
-def _lookup_petroapp_trip(environment, trip_number, account, reference):
+def _lookup_petroapp_trip(environment, trip_number, reference):
 	from petroapp.petroapp_integration.client import call
 
 	from fleeto.fleeto.doctype.project_waybill.project_waybill import _petroapp_rows
@@ -117,7 +112,6 @@ def _lookup_petroapp_trip(environment, trip_number, account, reference):
 		"get_vehicles_trip_log",
 		query={"page": 1, "trip_number": trip_number},
 		record=False,
-		account=account,
 		**reference,
 	)
 	for row in _petroapp_rows(payload):

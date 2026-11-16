@@ -2691,10 +2691,10 @@ def get_diesel_adjustment_petroapp_preview(waybill_name):
 	remaining = None
 	settings = frappe.get_single("PetroApp Settings")
 	if settings.enabled and (way_bill.vehicle or "").strip():
-		account, environment = _waybill_petroapp_account(way_bill, settings)
+		environment = settings.environment
 		reference = {"reference_doctype": "Project Waybill", "reference_name": way_bill.name}
 		try:
-			row = _petroapp_trip_log_row(environment, way_bill.name, reference, account=account)
+			row = _petroapp_trip_log_row(environment, way_bill.name, reference)
 		except Exception:
 			frappe.log_error(title="PetroApp diesel adjustment preview", message=frappe.get_traceback())
 			row = None
@@ -3051,7 +3051,7 @@ def undo_diesel_expense_on_petroapp(trip_expense) -> None:
 	if not settings.enabled:
 		frappe.throw(_("PetroApp is not enabled. Cannot undo diesel on PetroApp."))
 
-	account, environment = _waybill_petroapp_account(way_bill, settings)
+	environment = settings.environment
 	reference = {"reference_doctype": "Project Waybill", "reference_name": way_bill.name}
 	signed_amount = flt(info["amount"])
 	is_adjustment = bool(info.get("is_adjustment"))
@@ -3064,7 +3064,6 @@ def undo_diesel_expense_on_petroapp(trip_expense) -> None:
 				"current_trip_number": way_bill.name,
 				"increase_trip_consumption": flt(-signed_amount),
 			},
-			account=account,
 			**reference,
 		)
 	except Exception as exc:
@@ -3102,7 +3101,7 @@ def _post_diesel_adjustment_to_petroapp(way_bill, trip_expense_name: str, signed
 	from fleeto.api.driver_payment import mark_diesel_expense_paid
 
 	settings = frappe.get_single("PetroApp Settings")
-	account, environment = _waybill_petroapp_account(way_bill, settings)
+	environment = settings.environment
 	reference = {"reference_doctype": "Project Waybill", "reference_name": way_bill.name}
 	try:
 		call(
@@ -3112,7 +3111,6 @@ def _post_diesel_adjustment_to_petroapp(way_bill, trip_expense_name: str, signed
 				"current_trip_number": way_bill.name,
 				"increase_trip_consumption": flt(signed_amount),
 			},
-			account=account,
 			**reference,
 		)
 	except Exception as exc:
@@ -3158,10 +3156,10 @@ def get_waybill_petroapp_diesel_consumption(waybill_name):
 	settings = frappe.get_single("PetroApp Settings")
 	if not settings.enabled:
 		return empty
-	account, environment = _waybill_petroapp_account(way_bill, settings)
+	environment = settings.environment
 	reference = {"reference_doctype": "Project Waybill", "reference_name": way_bill.name}
 	try:
-		row = _petroapp_trip_log_row(environment, way_bill.name, reference, account=account)
+		row = _petroapp_trip_log_row(environment, way_bill.name, reference)
 	except Exception:
 		frappe.log_error(title="PetroApp diesel consumption", message=frappe.get_traceback())
 		return empty
@@ -3499,18 +3497,7 @@ def _petroapp_amount(value):
 	return flt(value)
 
 
-def _waybill_petroapp_account(way_bill, settings):
-	account = None
-	environment = settings.environment
-	vehicle = (way_bill.vehicle or "").strip()
-	if vehicle and frappe.get_meta("Vehicle").has_field("custom_petroapp_account"):
-		account = (frappe.db.get_value("Vehicle", vehicle, "custom_petroapp_account") or "").strip() or None
-	if account:
-		environment = frappe.db.get_value("PetroApp Account", account, "environment") or environment
-	return account, environment
-
-
-def _petroapp_trip_log_row(environment, trip_number, reference, account=None):
+def _petroapp_trip_log_row(environment, trip_number, reference):
 	from petroapp.petroapp_integration.client import call
 
 	trip_number = str(trip_number or "").strip()
@@ -3521,7 +3508,6 @@ def _petroapp_trip_log_row(environment, trip_number, reference, account=None):
 		"get_vehicles_trip_log",
 		query={"page": 1, "trip_number": trip_number},
 		record=False,
-		account=account,
 		**reference,
 	)
 	for row in _petroapp_rows(trip_log):
