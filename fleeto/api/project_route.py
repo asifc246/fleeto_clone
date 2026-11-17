@@ -304,21 +304,33 @@ def validate_project_routes(doc, method=None):
     if doc.custom_cstatus and doc.custom_cstatus != "Hold":
         doc.status = doc.custom_cstatus
 
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
+
     for row in doc.get(PROJECT_ROUTE_TABLE_FIELD) or []:
         transport_route = (row.transport_route or "").strip()
+        operation_type = (row.custom_operation_type or "").strip()
+
         if not transport_route:
             frappe.throw(_("Route is required for each Fleeto project route row."))
+
         if not frappe.db.exists(TRANSPORT_ROUTE_DOCTYPE, transport_route):
             frappe.throw(_("Transport Route {0} was not found.").format(transport_route))
-        if transport_route in seen:
+
+        route_key = (transport_route, operation_type)
+
+        if route_key in seen:
+            route_name = (
+                frappe.db.get_value(TRANSPORT_ROUTE_DOCTYPE, transport_route, "route_name")
+                or transport_route
+            )
+            op_label = f" ({operation_type})" if operation_type else ""
             frappe.throw(
-                _("Route {0} is duplicated on this project.").format(
-                    frappe.db.get_value(TRANSPORT_ROUTE_DOCTYPE, transport_route, "route_name")
-                    or transport_route
+                _("Route {0}{1} is duplicated on this project.").format(
+                    route_name, op_label
                 )
             )
-        seen.add(transport_route)
+
+        seen.add(route_key)
 
 
 # @frappe.whitelist()
