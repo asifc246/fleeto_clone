@@ -103,28 +103,30 @@ function setup_project_route_queries(frm) {
 }
 
 function validate_unique_project_transport_route(frm, cdt, cdn) {
-    const row = locals[cdt][cdn];
-    const transport_route = (row.transport_route || "").trim();
-    const operation_type = (row.custom_operation_type || "").trim();
+	const row = locals[cdt][cdn];
+	const transport_route = (row.transport_route || "").trim();
+	const operation_type = (row.custom_operation_type || "").trim();
 
-    // إذا كان المسار فارغاً، لا داعي للتحقق
-    if (!transport_route) {
-        return;
-    }
+	if (!transport_route) {
+		return;
+	}
 
-    const duplicates = (frm.doc.custom_fleeto_project_routes || []).filter(
-        (item) => 
-            (item.transport_route || "").trim() === transport_route &&
-            (item.custom_operation_type || "").trim() === operation_type &&
-            item.name !== row.name
-    );
+	const duplicates = (frm.doc.custom_fleeto_project_routes || []).filter(
+		(item) =>
+			(item.transport_route || "").trim() === transport_route &&
+			(item.custom_operation_type || "").trim() === operation_type &&
+			item.name !== row.name
+	);
 
-    if (duplicates.length) {
-        frappe.msgprint(
-            __("This route with operation type '{0}' is already configured on this project.", [operation_type || __("Empty")])
-        );
-        frappe.model.set_value(cdt, cdn, "transport_route", "");
-    }
+	if (duplicates.length) {
+		frappe.msgprint(
+			__(
+				"Route with operation type '{0}' is already on this project. Use a different operation type to add the same route again.",
+				[operation_type || __("Empty")]
+			)
+		);
+		frappe.model.set_value(cdt, cdn, "transport_route", "");
+	}
 }
 
 function calculate_project_route_row_fuel(frm, cdt, cdn) {
