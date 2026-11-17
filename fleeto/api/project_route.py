@@ -18,8 +18,15 @@ def _calculate_route_amounts(km: float, fuel_average: float, diesel_price: float
 	}
 
 
+_STRICT_OPERATION_TYPES = {"FULL CONTAINER", "EMPTY CONTAINER"}
+
+
 def _normalize_operation_type(value) -> str:
 	return (value or "").strip().upper()
+
+
+def _is_strict_operation_type(operation_type: str | None = None) -> bool:
+	return _normalize_operation_type(operation_type) in _STRICT_OPERATION_TYPES
 
 
 def _row_operation_type(row) -> str:
@@ -32,7 +39,7 @@ def _pick_route_row_by_operation_type(rows, operation_type: str | None = None):
 		return None
 
 	wanted = _normalize_operation_type(operation_type)
-	if not wanted:
+	if not wanted or not _is_strict_operation_type(wanted):
 		return rows[0]
 
 	exact = [row for row in rows if _row_operation_type(row) == wanted]
@@ -48,7 +55,7 @@ def _pick_route_row_by_operation_type(rows, operation_type: str | None = None):
 
 def _route_row_matches_operation_type(row, operation_type: str | None = None) -> bool:
 	wanted = _normalize_operation_type(operation_type)
-	if not wanted:
+	if not wanted or not _is_strict_operation_type(wanted):
 		return True
 	row_op = _row_operation_type(row)
 	return (not row_op) or row_op == wanted
@@ -281,7 +288,11 @@ def _get_project_transport_route_names(
 			conditions.append("parentfield = %(parentfield)s")
 			params["parentfield"] = PROJECT_ROUTE_TABLE_FIELD
 		wanted = _normalize_operation_type(operation_type)
-		if wanted and frappe.db.has_column("Fleet Route", "custom_operation_type"):
+		if (
+			wanted
+			and _is_strict_operation_type(wanted)
+			and frappe.db.has_column("Fleet Route", "custom_operation_type")
+		):
 			conditions.append(
 				"(IFNULL(custom_operation_type, '') = '' OR UPPER(TRIM(custom_operation_type)) = %(operation_type)s)"
 			)
@@ -575,7 +586,7 @@ def get_project_route_rates(project: str, transport_route: str, operation_type: 
 
 	row = _get_project_route_row_for_project(project, transport_route, operation_type)
 	if not row:
-		if operation_type:
+		if _is_strict_operation_type(operation_type):
 			frappe.throw(
 				_("Route {0} with operation type {1} is not configured on Project {2}.").format(
 					transport_route, operation_type, project
