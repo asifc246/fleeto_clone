@@ -18,15 +18,55 @@ def _calculate_route_amounts(km: float, fuel_average: float, diesel_price: float
 	}
 
 
-def _get_project_route_row(project_doc, transport_route: str):
-	transport_route = (transport_route or "").strip()
-	for row in project_doc.get(PROJECT_ROUTE_TABLE_FIELD) or []:
-		if (row.transport_route or "").strip() == transport_route:
-			return row
+def _normalize_operation_type(value) -> str:
+	return (value or "").strip().upper()
+
+
+def _row_operation_type(row) -> str:
+	return _normalize_operation_type(getattr(row, "custom_operation_type", None))
+
+
+def _pick_route_row_by_operation_type(rows, operation_type: str | None = None):
+	rows = list(rows or [])
+	if not rows:
+		return None
+
+	wanted = _normalize_operation_type(operation_type)
+	if not wanted:
+		return rows[0]
+
+	exact = [row for row in rows if _row_operation_type(row) == wanted]
+	if exact:
+		return exact[0]
+
+	blank = [row for row in rows if not _row_operation_type(row)]
+	if blank:
+		return blank[0]
+
 	return None
 
 
-def _get_project_route_row_for_project(project: str, transport_route: str):
+def _route_row_matches_operation_type(row, operation_type: str | None = None) -> bool:
+	wanted = _normalize_operation_type(operation_type)
+	if not wanted:
+		return True
+	row_op = _row_operation_type(row)
+	return (not row_op) or row_op == wanted
+
+
+def _get_project_route_row(project_doc, transport_route: str, operation_type: str | None = None):
+	transport_route = (transport_route or "").strip()
+	rows = [
+		row
+		for row in (project_doc.get(PROJECT_ROUTE_TABLE_FIELD) or [])
+		if (row.transport_route or "").strip() == transport_route
+	]
+	return _pick_route_row_by_operation_type(rows, operation_type)
+
+
+def _get_project_route_row_for_project(
+	project: str, transport_route: str, operation_type: str | None = None
+):
 	project = (project or "").strip()
 	transport_route = (transport_route or "").strip()
 	if not project or not transport_route:
@@ -37,7 +77,7 @@ def _get_project_route_row_for_project(project: str, transport_route: str):
 
 	if _project_has_route_table_field():
 		project_doc = frappe.get_doc("Project", project)
-		row = _get_project_route_row(project_doc, transport_route)
+		row = _get_project_route_row(project_doc, transport_route, operation_type)
 		if row:
 			return row
 
@@ -60,6 +100,8 @@ def _get_project_route_row_for_project(project: str, transport_route: str):
 			"revenue",
 			"lolo",
 		]
+		if frappe.db.has_column("Fleet Route", "custom_operation_type"):
+			fields.append("custom_operation_type")
 		available = [field for field in fields if frappe.db.has_column("Fleet Route", field)]
 		filters = {
 			"parent": project,
@@ -69,7 +111,8 @@ def _get_project_route_row_for_project(project: str, transport_route: str):
 			filters["parenttype"] = "Project"
 		if frappe.db.has_column("Fleet Route", "parentfield"):
 			filters["parentfield"] = PROJECT_ROUTE_TABLE_FIELD
-		row = frappe.db.get_value("Fleet Route", filters, available, as_dict=True)
+		rows = frappe.get_all("Fleet Route", filters=filters, fields=available)
+		row = _pick_route_row_by_operation_type(rows, operation_type)
 		return frappe._dict(row) if row else None
 
 	return None
@@ -143,8 +186,10 @@ def _get_customer_route_row_for_customer(customer: str, transport_route: str):
     return None
 
 
-def get_project_route_billing_amounts(project: str, transport_route: str) -> dict:
-	row = _get_project_route_row_for_project(project, transport_route)
+def get_project_route_billing_amounts(
+	project: str, transport_route: str, operation_type: str | None = None
+) -> dict:
+	row = _get_project_route_row_for_project(project, transport_route, operation_type)
 	if not row:
 		return {"revenue": 0, "lolo": 0}
 
@@ -202,17 +247,26 @@ def _project_has_route_table_field() -> bool:
 	return frappe.get_meta("Project").has_field(PROJECT_ROUTE_TABLE_FIELD)
 
 
-def _get_project_transport_route_names(project: str) -> list[str]:
+def _get_project_transport_route_names(
+	project: str, operation_type: str | None = None
+) -> list[str]:
 	project = (project or "").strip()
 	if not project or not frappe.db.exists("Project", project) or not _project_has_route_table_field():
 		return []
 
 	project_doc = frappe.get_doc("Project", project)
 	names: list[str] = []
+	seen: set[str] = set()
 	for row in project_doc.get(PROJECT_ROUTE_TABLE_FIELD) or []:
 		transport_route = (row.transport_route or "").strip()
-		if transport_route:
-			names.append(transport_route)
+		if not transport_route:
+			continue
+		if not _route_row_matches_operation_type(row, operation_type):
+			continue
+		if transport_route in seen:
+			continue
+		seen.add(transport_route)
+		names.append(transport_route)
 	if names:
 		return names
 
@@ -226,6 +280,12 @@ def _get_project_transport_route_names(project: str) -> list[str]:
 		if frappe.db.has_column("Fleet Route", "parentfield"):
 			conditions.append("parentfield = %(parentfield)s")
 			params["parentfield"] = PROJECT_ROUTE_TABLE_FIELD
+		wanted = _normalize_operation_type(operation_type)
+		if wanted and frappe.db.has_column("Fleet Route", "custom_operation_type"):
+			conditions.append(
+				"(IFNULL(custom_operation_type, '') = '' OR UPPER(TRIM(custom_operation_type)) = %(operation_type)s)"
+			)
+			params["operation_type"] = wanted
 		return [
 			name
 			for name in frappe.db.sql_list(
@@ -361,8 +421,10 @@ def global_transport_route_query(doctype, txt, searchfield, start, page_len, fil
         "page_len": cint(page_len),
     }
 
-    # Optional: Exclude routes already added to the parent child table
-    if parent_doc and frappe.db.has_column("Fleet Route", "parent"):
+    # Customer routes stay unique by transport_route. Project allows the same
+    # route again when custom_operation_type differs, so do not exclude there.
+    skip_existing_exclude = parenttype == "Project" or bool((filters.get("project") or "").strip())
+    if parent_doc and not skip_existing_exclude and frappe.db.has_column("Fleet Route", "parent"):
         exclude_query = {"parent": parent_doc}
         if parenttype and frappe.db.has_column("Fleet Route", "parenttype"):
             exclude_query["parenttype"] = parenttype
@@ -424,38 +486,38 @@ def global_transport_route_query(doctype, txt, searchfield, start, page_len, fil
 @frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
 def waybill_route_query(doctype, txt, searchfield, start, page_len, filters):
-    filters = filters or {}
-    project = (filters.get("project") or "").strip()
-    customer = (filters.get("customer") or "").strip()
+	filters = filters or {}
+	project = (filters.get("project") or "").strip()
+	customer = (filters.get("customer") or "").strip()
+	operation_type = (filters.get("operation_type") or "").strip()
 
-    if not project and not customer:
-        return []
+	if not project and not customer:
+		return []
 
-    # Precedence: Project first, fallback to Customer
-    if project:
-        transport_routes = _get_project_transport_route_names(project)
-    else:
-        transport_routes = _get_customer_transport_route_names(customer)
+	if project:
+		transport_routes = _get_project_transport_route_names(project, operation_type)
+	else:
+		transport_routes = _get_customer_transport_route_names(customer)
 
-    if not transport_routes:
-        return []
+	if not transport_routes:
+		return []
 
-    return frappe.db.sql(
-        """
-        SELECT name, route_name, loading, off_loading
-        FROM `tabTransport Route`
-        WHERE name IN %(transport_routes)s
-            AND (name LIKE %(txt)s OR route_name LIKE %(txt)s)
-        ORDER BY route_name
-        LIMIT %(start)s, %(page_len)s
-        """,
-        {
-            "transport_routes": tuple(transport_routes),
-            "txt": f"%{txt}%",
-            "start": cint(start),
-            "page_len": cint(page_len),
-        },
-    )
+	return frappe.db.sql(
+		"""
+		SELECT name, route_name, loading, off_loading
+		FROM `tabTransport Route`
+		WHERE name IN %(transport_routes)s
+			AND (name LIKE %(txt)s OR route_name LIKE %(txt)s)
+		ORDER BY route_name
+		LIMIT %(start)s, %(page_len)s
+		""",
+		{
+			"transport_routes": tuple(transport_routes),
+			"txt": f"%{txt}%",
+			"start": cint(start),
+			"page_len": cint(page_len),
+		},
+	)
 
 
 @frappe.whitelist()
@@ -499,9 +561,10 @@ def get_project_routes(project: str):
 
 
 @frappe.whitelist()
-def get_project_route_rates(project: str, transport_route: str):
+def get_project_route_rates(project: str, transport_route: str, operation_type: str | None = None):
 	project = (project or "").strip()
 	transport_route = (transport_route or "").strip()
+	operation_type = (operation_type or "").strip() or None
 	if not project or not transport_route:
 		frappe.throw(_("Project and Route are required."))
 
@@ -510,8 +573,14 @@ def get_project_route_rates(project: str, transport_route: str):
 	if not frappe.db.exists(TRANSPORT_ROUTE_DOCTYPE, transport_route):
 		frappe.throw(_("Transport Route {0} not found.").format(transport_route))
 
-	row = _get_project_route_row_for_project(project, transport_route)
+	row = _get_project_route_row_for_project(project, transport_route, operation_type)
 	if not row:
+		if operation_type:
+			frappe.throw(
+				_("Route {0} with operation type {1} is not configured on Project {2}.").format(
+					transport_route, operation_type, project
+				)
+			)
 		frappe.throw(_("Route {0} is not configured on Project {1}.").format(transport_route, project))
 
 	custom_calculation = False
@@ -547,84 +616,85 @@ def get_customer_route_rates(customer: str, transport_route: str):
 
 
 @frappe.whitelist()
-def get_operation_template_route_details(operation_template: str, project: str = ""):
-    operation_template = (operation_template or "").strip()
-    project = (project or "").strip()
+def get_operation_template_route_details(
+	operation_template: str, project: str = "", operation_type: str | None = None
+):
+	operation_template = (operation_template or "").strip()
+	project = (project or "").strip()
+	operation_type = (operation_type or "").strip() or None
 
-    if not operation_template:
-        return []
+	if not operation_template:
+		return []
 
-    if not frappe.db.exists("Operation Template", operation_template):
-        frappe.throw(_("Operation Template {0} was not found.").format(operation_template))
+	if not frappe.db.exists("Operation Template", operation_template):
+		frappe.throw(_("Operation Template {0} was not found.").format(operation_template))
 
-    template_doc = frappe.get_doc("Operation Template", operation_template)
-    routes_data = []
+	template_doc = frappe.get_doc("Operation Template", operation_template)
+	routes_data = []
 
-    # Check project-level custom calculation flag
-    custom_calculation = False
-    if project and frappe.get_meta("Project").has_field("custom_custom_calculation"):
-        custom_calculation = bool(cint(frappe.db.get_value("Project", project, "custom_custom_calculation")))
+	custom_calculation = False
+	if project and frappe.get_meta("Project").has_field("custom_custom_calculation"):
+		custom_calculation = bool(cint(frappe.db.get_value("Project", project, "custom_custom_calculation")))
 
-    for row in template_doc.get("routes") or []:
-        route_master = (row.route_name or "").strip()
-        if not route_master:
-            continue
+	for row in template_doc.get("routes") or []:
+		route_master = (row.route_name or "").strip()
+		if not route_master:
+			continue
 
-        route_payload = None
+		route_payload = None
 
-        # Priority 1: Fetch Project-specific rates if Project is set
-        if project:
-            proj_row = _get_project_route_row_for_project(project, route_master)
-            if proj_row:
-                route_payload = _project_route_payload(
-                    proj_row, route_master, custom_calculation=custom_calculation
-                )
+		if project:
+			proj_row = _get_project_route_row_for_project(project, route_master, operation_type)
+			if proj_row:
+				route_payload = _project_route_payload(
+					proj_row, route_master, custom_calculation=custom_calculation
+				)
 
-        # Priority 2: Fallback to Transport Route Master if not mapped in Project
-        if not route_payload and frappe.db.exists(TRANSPORT_ROUTE_DOCTYPE, route_master):
-            master_doc = frappe.get_doc(TRANSPORT_ROUTE_DOCTYPE, route_master)
-            
-            km = flt(getattr(master_doc, "km", 0.0))
-            fuel_average = flt(getattr(master_doc, "fuel_average", 0.0))
-            diesel_price = flt(getattr(master_doc, "diesel_price", 0.0))
-            amounts = _calculate_route_amounts(km, fuel_average, diesel_price)
+		if not route_payload and frappe.db.exists(TRANSPORT_ROUTE_DOCTYPE, route_master):
+			master_doc = frappe.get_doc(TRANSPORT_ROUTE_DOCTYPE, route_master)
 
-            route_payload = {
-                "transport_route": route_master,
-                "route_name": getattr(master_doc, "route_name", "") or route_master,
-                "loading": getattr(master_doc, "loading", "") or "",
-                "off_loading": getattr(master_doc, "off_loading", "") or "",
-                "route_type": getattr(master_doc, "route_type", "") or "",
-                "required_time": flt(getattr(master_doc, "required_time", 0.0)),
-                "km": km,
-                "fuel_average": fuel_average,
-                "diesel_price": diesel_price,
-                "trip_amount": flt(getattr(master_doc, "trip_amount", 0.0)),
-                "diesel_liters": amounts["diesel_liters"],
-                "diesel_amount": amounts["diesel_amount"],
-                "custom_calculation": 0,
-            }
+			km = flt(getattr(master_doc, "km", 0.0))
+			fuel_average = flt(getattr(master_doc, "fuel_average", 0.0))
+			diesel_price = flt(getattr(master_doc, "diesel_price", 0.0))
+			amounts = _calculate_route_amounts(km, fuel_average, diesel_price)
 
-        if not route_payload:
-            continue
+			route_payload = {
+				"transport_route": route_master,
+				"route_name": getattr(master_doc, "route_name", "") or route_master,
+				"loading": getattr(master_doc, "loading", "") or "",
+				"off_loading": getattr(master_doc, "off_loading", "") or "",
+				"route_type": getattr(master_doc, "route_type", "") or "",
+				"required_time": flt(getattr(master_doc, "required_time", 0.0)),
+				"km": km,
+				"fuel_average": fuel_average,
+				"diesel_price": diesel_price,
+				"trip_amount": flt(getattr(master_doc, "trip_amount", 0.0)),
+				"diesel_liters": amounts["diesel_liters"],
+				"diesel_amount": amounts["diesel_amount"],
+				"custom_calculation": 0,
+			}
 
-        # Map to Booking Route Details child table fields
-        routes_data.append({
-            "project_route": route_master,
-            "route_name": route_payload.get("route_name") or route_master,
-            "loading": row.loading or route_payload.get("loading") or "",
-            "off_loading": row.off_loading or route_payload.get("off_loading") or "",
-            "route_type": row.route_type or route_payload.get("route_type") or "",
-            "required_time": flt(route_payload.get("required_time")),
-            "km": flt(route_payload.get("km")),
-            "fuel_average": flt(route_payload.get("fuel_average")),
-            "diesel_liters": flt(route_payload.get("diesel_liters")),
-            "diesel_price": flt(route_payload.get("diesel_price")),
-            "diesel_amount": flt(route_payload.get("diesel_amount")),
-            "trip_amount": flt(route_payload.get("trip_amount")),
-            "revenue": flt(route_payload.get("revenue")),
-            "lolo": flt(route_payload.get("lolo")),
-            "custom_calculation": route_payload.get("custom_calculation", 0),
-        })
+		if not route_payload:
+			continue
 
-    return routes_data
+		routes_data.append(
+			{
+				"project_route": route_master,
+				"route_name": route_payload.get("route_name") or route_master,
+				"loading": row.loading or route_payload.get("loading") or "",
+				"off_loading": row.off_loading or route_payload.get("off_loading") or "",
+				"route_type": row.route_type or route_payload.get("route_type") or "",
+				"required_time": flt(route_payload.get("required_time")),
+				"km": flt(route_payload.get("km")),
+				"fuel_average": flt(route_payload.get("fuel_average")),
+				"diesel_liters": flt(route_payload.get("diesel_liters")),
+				"diesel_price": flt(route_payload.get("diesel_price")),
+				"diesel_amount": flt(route_payload.get("diesel_amount")),
+				"trip_amount": flt(route_payload.get("trip_amount")),
+				"revenue": flt(route_payload.get("revenue")),
+				"lolo": flt(route_payload.get("lolo")),
+				"custom_calculation": route_payload.get("custom_calculation", 0),
+			}
+		)
+
+	return routes_data

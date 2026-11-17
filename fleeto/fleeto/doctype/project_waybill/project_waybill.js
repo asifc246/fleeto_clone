@@ -564,6 +564,11 @@ frappe.ui.form.on("Project Waybill", {
 		set_fleet_queries(frm);
 	},
 
+	operation_type(frm) {
+		set_fleet_queries(frm);
+		refresh_route_rates_for_operation_type(frm);
+	},
+
 	operation_template(frm) {
 		if (!frm.doc.operation_template) {
 			frm.clear_table("route_details");
@@ -605,6 +610,7 @@ frappe.ui.form.on("Project Waybill", {
 				});
 
 				frm.refresh_field("route_details");
+				refresh_route_rates_for_operation_type(frm);
 				calculate_booking_route_totals(frm);
 			},
 		});
@@ -822,6 +828,20 @@ function reject_route_selection(frm, cdt, cdn, message) {
 	frm.flags.route_internal = false;
 }
 
+function refresh_route_rates_for_operation_type(frm) {
+	if (frm.doc.docstatus !== 0) {
+		return;
+	}
+	if (frm.doc.booking_number && (frm._booking_routes || []).length) {
+		return;
+	}
+	(frm.doc.route_details || []).forEach((row) => {
+		if (row.route_master) {
+			process_route_master_change(frm, row.doctype, row.name);
+		}
+	});
+}
+
 function process_route_master_change(frm, cdt, cdn, on_done) {
 	const done = (ok) => on_done && on_done(ok);
 	const row = locals[cdt][cdn];
@@ -872,7 +892,11 @@ function process_route_master_change(frm, cdt, cdn, on_done) {
 	if (frm.doc.project && !flags.allow_all_routes) {
 		frappe.call({
 			method: "fleeto.api.project_route.get_project_route_rates",
-			args: { project: frm.doc.project, transport_route: row.route_master },
+			args: {
+				project: frm.doc.project,
+				transport_route: row.route_master,
+				operation_type: frm.doc.operation_type || "",
+			},
 			callback(r) {
 				handle_route_rate_response(
 					frm,
@@ -3687,6 +3711,7 @@ function set_fleet_queries(frm) {
 			filters: {
 				project: frm.doc.project || "",
 				customer: frm.doc.project ? "" : frm.doc.customer || "",
+				operation_type: frm.doc.operation_type || "",
 			},
 		};
 	});
