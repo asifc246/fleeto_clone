@@ -90,7 +90,8 @@ class ProjectWaybill(Document):
 		self._set_diesel_adjustment_owners()
 		self._set_trip_money_adjustment_owners()
 		self._validate_posted_adjustment_rows_immutable()
-		self._validate_trip_money_extra_deduction_permission()
+		self._validate_single_route_adjustment_rows()
+		self._validate_extra_deduction_permission()
 		self._set_diesel_balance_fields()
 		self._set_trip_money_balance_fields()
 
@@ -105,7 +106,8 @@ class ProjectWaybill(Document):
 		self._set_diesel_adjustment_owners()
 		self._set_trip_money_adjustment_owners()
 		self._validate_posted_adjustment_rows_immutable()
-		self._validate_trip_money_extra_deduction_permission()
+		self._validate_single_route_adjustment_rows()
+		self._validate_extra_deduction_permission()
 		self._sync_diesel_adjustment_trip_expenses()
 		self._sync_trip_money_adjustment_claims()
 		# Totals must be calculated BEFORE the write so they are persisted
@@ -440,7 +442,7 @@ class ProjectWaybill(Document):
 	def _set_diesel_balance_fields(self):
 		if not self.meta.has_field("diesel_original"):
 			return
-		original = flt(flt(self.total_diesel_cost) * DIESEL_JOURNAL_FACTOR, 2)
+		original = flt(self.total_diesel_cost, 2)
 		extra = 0.0
 		deduction = 0.0
 		for row in self.get("diesel_adjustments") or []:
@@ -449,12 +451,11 @@ class ProjectWaybill(Document):
 			amount = flt(row.amount)
 			if amount <= 0:
 				continue
-			cut = flt(amount * DIESEL_JOURNAL_FACTOR, 2)
 			adjustment_type = (row.adjustment_type or "").strip()
 			if adjustment_type == "Deduction":
-				deduction += cut
+				deduction += amount
 			elif adjustment_type == "Extra":
-				extra += cut
+				extra += amount
 		self.diesel_original = original
 		self.diesel_extra = flt(extra, 2)
 		self.diesel_deduction = flt(deduction, 2)
@@ -471,21 +472,34 @@ class ProjectWaybill(Document):
 	def _validate_posted_adjustment_rows_immutable(self):
 		if self.flags.get("skip_expense_adjustment"):
 			return
-		self._assert_posted_child_rows_immutable(
+		self._assert_locked_child_rows_immutable(
 			"diesel_adjustments",
-			("adjustment_type", "amount", "remarks", "trip_expense", "journal_entry", "status"),
-			_("Posted diesel adjustments cannot be edited. Remove the row to cancel the linked expense."),
-		)
-		self._assert_posted_child_rows_immutable(
-			"trip_money_adjustments",
-			("adjustment_type", "amount", "remarks", "expense_claim", "status"),
+			(
+				"adjustment_type",
+				"amount",
+				"remarks",
+				"trip_expense",
+				"journal_entry",
+				"status",
+				"posted_by",
+			),
+			lambda prev: (prev.status or "").strip() == "Posted" or _is_deferred_route_diesel_row(prev),
 			_(
-				"Posted trip money adjustments cannot be edited. "
+				"Route Diesel and posted diesel adjustments cannot be edited. "
+				"Remove the row to cancel the linked expense."
+			),
+		)
+		self._assert_locked_child_rows_immutable(
+			"trip_money_adjustments",
+			("adjustment_type", "amount", "remarks", "expense_claim", "status", "posted_by"),
+			lambda prev: (prev.status or "").strip() == "Posted" or _is_deferred_trip_money_row(prev),
+			_(
+				"Route Trip and posted trip money adjustments cannot be edited. "
 				"Remove the row to cancel the linked expense claim."
 			),
 		)
 
-	def _assert_posted_child_rows_immutable(self, fieldname, compare_fields, message):
+	def _assert_locked_child_rows_immutable(self, fieldname, compare_fields, is_locked, message):
 		if not self.meta.has_field(fieldname):
 			return
 		previous = self.get_doc_before_save()
@@ -499,7 +513,7 @@ class ProjectWaybill(Document):
 		for row in self.get(fieldname) or []:
 			row_name = (row.name or "").strip()
 			prev = prev_by_name.get(row_name)
-			if not prev or (prev.status or "").strip() != "Posted":
+			if not prev or not is_locked(prev):
 				continue
 			for field in compare_fields:
 				if not row.meta.has_field(field):
@@ -511,38 +525,64 @@ class ProjectWaybill(Document):
 				else:
 					changed = (cstr(old) or "").strip() != (cstr(new) or "").strip()
 				if changed:
-					frappe.throw(message, title=_("Posted Adjustment Locked"))
+					frappe.throw(message, title=_("Adjustment Locked"))
 
-	def _validate_trip_money_extra_deduction_permission(self):
-		if not self.meta.has_field("trip_money_adjustments"):
-			return
+	def _validate_single_route_adjustment_rows(self):
+		if self.meta.has_field("diesel_adjustments"):
+			diesel_route_count = sum(
+				1 for row in (self.get("diesel_adjustments") or []) if _is_deferred_route_diesel_row(row)
+			)
+			if diesel_route_count > 1:
+				frappe.throw(
+					_("Only one Route Diesel row is allowed on Adjustments."),
+					title=_("Duplicate Route Diesel"),
+				)
+
+		if self.meta.has_field("trip_money_adjustments"):
+			trip_route_count = sum(
+				1 for row in (self.get("trip_money_adjustments") or []) if _is_deferred_trip_money_row(row)
+			)
+			if trip_route_count > 1:
+				frappe.throw(
+					_("Only one Route Trip row is allowed on Trip Money Adjustments."),
+					title=_("Duplicate Route Trip"),
+				)
+
+	def _validate_extra_deduction_permission(self):
 		if self.flags.get("skip_expense_adjustment") or self.flags.get("skip_trip_money_adjustment_sync"):
 			return
+		if self._extra_deduction_rows_need_permission(
+			"diesel_adjustments",
+			is_route_row=_is_deferred_route_diesel_row,
+		) or self._extra_deduction_rows_need_permission(
+			"trip_money_adjustments",
+			is_route_row=_is_deferred_trip_money_row,
+		):
+			assert_user_can_add_extra_deduction(self.project)
+
+	def _extra_deduction_rows_need_permission(self, fieldname, *, is_route_row):
+		if not self.meta.has_field(fieldname):
+			return False
 
 		previous = self.get_doc_before_save()
 		prev_by_name = {}
 		if previous:
-			for row in previous.get("trip_money_adjustments") or []:
+			for row in previous.get(fieldname) or []:
 				prev_by_name[(row.name or "").strip()] = row
 
-		needs_perm = False
-		for row in self.get("trip_money_adjustments") or []:
+		for row in self.get(fieldname) or []:
 			adjustment_type = (row.adjustment_type or "").strip()
 			if adjustment_type not in ("Extra", "Deduction"):
 				continue
-			if _is_deferred_trip_money_row(row):
+			if is_route_row(row):
 				continue
 			row_name = (row.name or "").strip()
 			prev = prev_by_name.get(row_name)
 			if not prev:
-				needs_perm = True
-				break
+				return True
 			if flt(prev.amount) != flt(row.amount) or (prev.adjustment_type or "") != adjustment_type:
-				needs_perm = True
-				break
-
-		if needs_perm:
-			assert_user_can_add_extra_deduction(self.project)
+				return True
+		return False
 
 	def _set_trip_money_balance_fields(self):
 		if not self.meta.has_field("trip_money_original"):
@@ -606,6 +646,7 @@ class ProjectWaybill(Document):
 					claim_name = ""
 				elif int(claim.docstatus or 0) == 1:
 					row.status = "Posted"
+					_set_adjustment_posted_by(row)
 					continue
 				else:
 					changed = False
@@ -1135,9 +1176,7 @@ class ProjectWaybill(Document):
 					row.lolo = 0
 				continue
 
-			amounts = get_project_route_billing_amounts(
-				self.project, transport_route, self.operation_type
-			)
+			amounts = get_project_route_billing_amounts(self.project, transport_route, self.operation_type)
 			if has_revenue:
 				row.revenue = amounts["revenue"]
 			if has_lolo:
@@ -2840,6 +2879,11 @@ def get_or_create_reverse_route(project_name, row_data):
 	}
 
 
+def _set_adjustment_posted_by(row):
+	if row and row.meta.has_field("posted_by"):
+		row.posted_by = frappe.session.user
+
+
 def _diesel_adjustment_signed_amount(row):
 	adjustment_type = (row.adjustment_type or "").strip()
 	amount = flt(row.amount)
@@ -2919,9 +2963,14 @@ def _adjustment_waybill(waybill_name, permission="write"):
 def get_diesel_adjustment_petroapp_pending(waybill_name):
 	way_bill = _adjustment_waybill(waybill_name, permission="read")
 	pending = _pending_diesel_adjustment_rows(way_bill)
+	needs_trip = project_posts_to_petroapp(way_bill.project) and not _petroapp_route_diesel_posted(way_bill)
+	count = len(pending)
+	if needs_trip and flt(way_bill.total_diesel_cost) > 0:
+		count = max(count, 1)
 	return {
-		"count": len(pending),
+		"count": count,
 		"drafts": sum(1 for item in pending if item["kind"] in ("draft", "deferred_route")),
+		"will_create_trip": cint(needs_trip),
 	}
 
 
@@ -2929,35 +2978,63 @@ def get_diesel_adjustment_petroapp_pending(waybill_name):
 def get_diesel_adjustment_petroapp_preview(waybill_name):
 	way_bill = _adjustment_waybill(waybill_name, permission="read")
 	pending = _pending_diesel_adjustment_rows(way_bill)
-	extra = flt(sum(item["signed"] for item in pending if item["signed"] > 0), 2)
-	deduction = flt(sum(-item["signed"] for item in pending if item["signed"] < 0), 2)
+	extra = flt(
+		sum(item["signed"] for item in pending if item["kind"] != "deferred_route" and item["signed"] > 0),
+		2,
+	)
+	deduction = flt(
+		sum(-item["signed"] for item in pending if item["kind"] != "deferred_route" and item["signed"] < 0),
+		2,
+	)
+	route_diesel = flt(
+		sum(item["signed"] for item in pending if item["kind"] == "deferred_route"),
+		2,
+	)
+	if route_diesel <= 0:
+		route_diesel = flt(way_bill.total_diesel_cost)
 	change = flt(extra - deduction, 2)
+	will_create_trip = project_posts_to_petroapp(way_bill.project) and not _petroapp_route_diesel_posted(
+		way_bill
+	)
 	plate = ""
 	if (way_bill.vehicle or "").strip():
 		plate = _petroapp_plate(frappe.get_doc("Vehicle", way_bill.vehicle))
 	max_amount = None
 	consumed = None
 	remaining = None
+	existing_trip_number = ""
 	settings = frappe.get_single("PetroApp Settings")
 	if settings.enabled and (way_bill.vehicle or "").strip():
 		environment = settings.environment
 		reference = {"reference_doctype": "Project Waybill", "reference_name": way_bill.name}
 		try:
-			row = _petroapp_trip_log_row(environment, way_bill.name, reference)
+			if will_create_trip:
+				snapshot = _petroapp_vehicle_trip_snapshot(environment, plate, reference)
+				existing_trip_number = (snapshot.get("trip_number") or "").strip()
+				consumed = flt(snapshot.get("current_consumption"))
+			else:
+				row = _petroapp_trip_log_row(environment, way_bill.name, reference)
+				if row:
+					max_amount = _petroapp_amount(row.get("trip_consumption"))
+					if max_amount is None:
+						max_amount = _petroapp_amount(row.get("trip_consumption_by_rial"))
+					consumed = _petroapp_amount(row.get("current_consumption_by_rial"))
+					if consumed is None:
+						consumed = _petroapp_amount(row.get("consumed"))
+					remaining = _petroapp_amount(row.get("remaining_balance"))
+					if remaining is None and max_amount is not None and consumed is not None:
+						remaining = flt(max_amount - consumed)
+					existing_trip_number = way_bill.name
 		except Exception:
 			frappe.log_error(title="PetroApp diesel adjustment preview", message=frappe.get_traceback())
-			row = None
-		if row:
-			max_amount = _petroapp_amount(row.get("trip_consumption"))
-			if max_amount is None:
-				max_amount = _petroapp_amount(row.get("trip_consumption_by_rial"))
-			consumed = _petroapp_amount(row.get("current_consumption_by_rial"))
-			if consumed is None:
-				consumed = _petroapp_amount(row.get("consumed"))
-			remaining = _petroapp_amount(row.get("remaining_balance"))
-			if remaining is None and max_amount is not None and consumed is not None:
-				remaining = flt(max_amount - consumed)
-	new_max = flt(max_amount + change, 2) if max_amount is not None else None
+	new_max = (
+		flt(route_diesel + flt(consumed) + change, 2)
+		if will_create_trip
+		else (flt(max_amount + change, 2) if max_amount is not None else None)
+	)
+	count = len(pending)
+	if will_create_trip and route_diesel > 0:
+		count = max(count, 1)
 	return {
 		"waybill": way_bill.name,
 		"vehicle": way_bill.vehicle or "",
@@ -2966,11 +3043,14 @@ def get_diesel_adjustment_petroapp_preview(waybill_name):
 		"max": max_amount,
 		"consumed": consumed,
 		"remaining": remaining,
+		"existing_trip_number": existing_trip_number,
+		"route_diesel": route_diesel,
 		"extra": extra,
 		"deduction": deduction,
 		"change": change,
 		"new_max": new_max,
-		"count": len(pending),
+		"count": count,
+		"will_create_trip": cint(will_create_trip),
 	}
 
 
@@ -2988,6 +3068,7 @@ def _mark_deferred_route_rows_posted(way_bill, route_expense_name: str | None):
 		if (row.status or "").strip() == "Posted" and (row.trip_expense or "").strip():
 			continue
 		row.status = "Posted"
+		_set_adjustment_posted_by(row)
 		if route_expense_name:
 			row.trip_expense = route_expense_name
 		if journal_entry:
@@ -3066,6 +3147,9 @@ def post_waybill_diesel_adjustments(waybill_name, to_petroapp=0):
 			title=_("Vehicle Required"),
 		)
 
+	if project_posts_to_petroapp(way_bill.project):
+		to_petroapp = 1
+
 	pending = _pending_diesel_adjustment_rows(way_bill)
 	deferred_route = [item for item in pending if item["kind"] == "deferred_route"]
 	drafts = [item for item in pending if item["kind"] == "draft"]
@@ -3076,21 +3160,50 @@ def post_waybill_diesel_adjustments(waybill_name, to_petroapp=0):
 		if not drafts and not unpaid and not deferred_route and not first_route_post:
 			frappe.throw(_("No diesel adjustment is waiting for PetroApp."))
 		if first_route_post:
-			if flt(way_bill.total_diesel_cost) <= 0 and not drafts and not deferred_route:
+			route_amount = _deferred_route_diesel_amount(way_bill)
+			if route_amount <= 0 and not drafts and not deferred_route:
 				frappe.throw(_("No route diesel or adjustment is waiting for PetroApp."))
 			_assert_adjustment_can_post_to_petroapp(way_bill, allow_first_route=True)
 			result = allocate_diesel_to_petroapp(way_bill.name)
 			way_bill.reload()
-			return {
-				"posted": [
-					row.name
-					for row in (way_bill.get("diesel_adjustments") or [])
-					if (row.status or "") == "Posted"
-				],
-				"petroapp_errors": [],
-				"message": result.get("message") or _("Route diesel posted to PetroApp."),
-				"allocated": 1,
-			}
+			remaining = _pending_diesel_adjustment_rows(way_bill)
+			route_expense = _deferred_route_expense_name(way_bill)
+			if not route_expense:
+				route_doc = _route_diesel_expense(way_bill.name)
+				route_expense = route_doc.name if route_doc else None
+			route_marked = False
+			for item in remaining:
+				if item["kind"] != "deferred_route":
+					continue
+				row = item["row"]
+				row.status = "Posted"
+				_set_adjustment_posted_by(row)
+				if route_expense and not (row.trip_expense or "").strip():
+					row.trip_expense = route_expense
+				route_marked = True
+			if route_marked:
+				way_bill.flags.skip_expense_adjustment = True
+				way_bill.flags.skip_diesel_adjustment_sync = True
+				way_bill.save(ignore_permissions=True)
+				way_bill.reload()
+				remaining = _pending_diesel_adjustment_rows(way_bill)
+			# Route Diesel is already in the new PetroApp trip max; only follow up
+			# Extra/Deduction drafts that allocate did not consume.
+			drafts = [item for item in remaining if item["kind"] == "draft"]
+			unpaid = [item for item in remaining if item["kind"] == "unpaid"]
+			deferred_route = []
+			if not drafts and not unpaid:
+				return {
+					"posted": [
+						row.name
+						for row in (way_bill.get("diesel_adjustments") or [])
+						if (row.status or "") == "Posted"
+					],
+					"petroapp_errors": [],
+					"message": result.get("message") or _("Route diesel posted to PetroApp."),
+					"allocated": 1,
+				}
+			to_petroapp = 1
 		_assert_adjustment_can_post_to_petroapp(way_bill)
 	elif not drafts and not deferred_route:
 		frappe.throw(_("Add an extra or deduction row before posting."))
@@ -3108,6 +3221,7 @@ def post_waybill_diesel_adjustments(waybill_name, to_petroapp=0):
 			create_journal=not to_petroapp,
 		)
 		row.status = "Posted"
+		_set_adjustment_posted_by(row)
 		row.trip_expense = expense.name
 		row.journal_entry = expense.journal_entry
 		if to_petroapp:
@@ -3338,37 +3452,74 @@ def _pending_trip_money_adjustment_rows(way_bill):
 
 
 @frappe.whitelist()
-def queue_deferred_trip_money(waybill_name):
+def queue_deferred_trip_money(waybill_name, expense_claim_name=None, amount=None, remarks=None):
 	way_bill = _adjustment_waybill(waybill_name)
-	trip_amount = flt(way_bill.total_trip_amount)
+	trip_amount = flt(amount) if amount is not None else flt(way_bill.total_trip_amount)
 	if trip_amount <= 0:
 		return {"queued": 0, "message": _("No trip money to defer.")}
 	if cint(way_bill.outsource_transport):
 		frappe.throw(_("Outsource waybills do not post trip money expenses."))
 
+	expense_claim_name = (expense_claim_name or "").strip() or None
+	if expense_claim_name and not frappe.db.exists("Expense Claim", expense_claim_name):
+		frappe.throw(_("Expense Claim {0} not found.").format(expense_claim_name))
+
+	claim_posted = False
+	if expense_claim_name:
+		claim_posted = int(frappe.db.get_value("Expense Claim", expense_claim_name, "docstatus") or 0) == 1
+
+	stage = get_project_trip_money_on(way_bill.project)
+	row_remarks = (remarks or "").strip() or _deferred_trip_money_remark(stage)
+
 	for row in way_bill.get("trip_money_adjustments") or []:
 		if not _is_deferred_trip_money_row(row):
 			continue
-		if (row.status or "Draft").strip() != "Posted":
+		if (row.status or "Draft").strip() == "Posted" and (row.expense_claim or "").strip():
+			continue
+		if expense_claim_name and not (row.expense_claim or "").strip():
+			row.expense_claim = expense_claim_name
+			row.amount = trip_amount
+			row.remarks = row_remarks
+			if claim_posted:
+				row.status = "Posted"
+				_set_adjustment_posted_by(row)
+			way_bill.flags.skip_expense_adjustment = True
+			way_bill.flags.skip_trip_money_adjustment_sync = True
+			way_bill.save(ignore_permissions=True)
 			return {
 				"queued": 0,
+				"linked": 1,
 				"name": row.name,
-				"message": _("Trip money is already waiting in Adjustments."),
+				"message": _("Trip money in Adjustments linked to {0}.").format(expense_claim_name),
 			}
+		return {
+			"queued": 0,
+			"name": row.name,
+			"message": _("Trip money is already waiting in Adjustments."),
+		}
 
-	stage = get_project_trip_money_on(way_bill.project)
 	row = way_bill.append("trip_money_adjustments", {})
 	row.adjustment_type = TRIP_AMOUNT_TYPE
 	row.amount = trip_amount
-	row.status = "Draft"
-	row.remarks = _deferred_trip_money_remark(stage)
+	row.status = "Posted" if claim_posted else "Draft"
+	row.remarks = row_remarks
 	row.added_by = frappe.session.user
+	if claim_posted:
+		_set_adjustment_posted_by(row)
+	if expense_claim_name:
+		row.expense_claim = expense_claim_name
 	way_bill.flags.skip_expense_adjustment = True
+	if expense_claim_name:
+		way_bill.flags.skip_trip_money_adjustment_sync = True
 	way_bill.save(ignore_permissions=True)
 	return {
 		"queued": 1,
 		"name": row.name,
-		"message": _("Trip money added to Adjustments to post later."),
+		"message": (
+			_("Trip money added to Adjustments.")
+			if claim_posted
+			else _("Trip money added to Adjustments to post later.")
+		),
 	}
 
 
@@ -3420,6 +3571,7 @@ def post_waybill_trip_money_adjustments(waybill_name):
 				submit=True,
 			)
 		row.status = "Posted"
+		_set_adjustment_posted_by(row)
 		row.expense_claim = claim.name
 		posted.append(row.name)
 
@@ -3569,6 +3721,8 @@ def undo_diesel_expense_on_petroapp(trip_expense) -> None:
 			if (row.trip_expense or "").strip() != trip_expense.name:
 				continue
 			row.status = "Draft"
+			if row.meta.has_field("posted_by"):
+				row.posted_by = None
 			row.journal_entry = None
 			row.trip_expense = None
 			changed = True
@@ -3721,13 +3875,27 @@ def _deferred_route_expense_name(way_bill) -> str | None:
 	return None
 
 
+def _draft_route_diesel_rows(way_bill):
+	rows = []
+	for row in way_bill.get("diesel_adjustments") or []:
+		if not _is_deferred_route_diesel_row(row):
+			continue
+		if (row.status or "Draft").strip() == "Posted":
+			continue
+		if flt(row.amount) <= 0:
+			continue
+		rows.append(row)
+	return rows
+
+
 def _ensure_leave_diesel_drafts(way_bill):
 	batch = []
 	route = _route_diesel_expense(way_bill.name)
-	diesel_amount = flt(way_bill.total_diesel_cost)
+	diesel_amount = _deferred_route_diesel_amount(way_bill)
 	deferred_expense_name = _deferred_route_expense_name(way_bill)
 	if deferred_expense_name and (not route or route.name == deferred_expense_name):
 		route = frappe.get_doc("Fleet Trip Expense", deferred_expense_name)
+	route_expense_name = None
 	if diesel_amount > 0:
 		if route and int(route.docstatus or 0) == 0 and not (route.journal_entry or "").strip():
 			if flt(route.amount) != diesel_amount:
@@ -3739,8 +3907,10 @@ def _ensure_leave_diesel_drafts(way_bill):
 					route.save(ignore_permissions=True)
 				finally:
 					frappe.flags.ignore_diesel_cap = False
+			route_expense_name = route.name
 			batch.append({"expense": route.name, "kind": "route"})
 		elif route and int(route.docstatus or 0) == 1:
+			route_expense_name = route.name
 			batch.append({"expense": route.name, "kind": "route", "already_posted": True})
 		elif not route:
 			draft = create_diesel_trip_expense_draft(
@@ -3748,7 +3918,16 @@ def _ensure_leave_diesel_drafts(way_bill):
 				diesel_amount,
 				remarks=_("Diesel expense on leave"),
 			)
+			route_expense_name = draft.name
 			batch.append({"expense": draft.name, "kind": "route"})
+
+	route_rows_linked = False
+	for row in _draft_route_diesel_rows(way_bill):
+		if route_expense_name and (row.trip_expense or "").strip() != route_expense_name:
+			row.trip_expense = route_expense_name
+			route_rows_linked = True
+		if row.meta.has_field("journal_amount"):
+			row.journal_amount = flt(flt(row.amount) * DIESEL_JOURNAL_FACTOR, 2)
 
 	adj = _leave_diesel_adjustment_totals(way_bill)
 	for item in adj["pending"]:
@@ -3762,6 +3941,7 @@ def _ensure_leave_diesel_drafts(way_bill):
 			create_journal=False,
 		)
 		row.status = "Posted"
+		_set_adjustment_posted_by(row)
 		row.trip_expense = expense.name
 		if not (expense.journal_entry or "").strip():
 			row.journal_entry = None
@@ -3776,7 +3956,7 @@ def _ensure_leave_diesel_drafts(way_bill):
 			}
 		)
 
-	if adj["pending"]:
+	if adj["pending"] or route_rows_linked or route_expense_name:
 		way_bill.flags.skip_expense_adjustment = True
 		way_bill.flags.skip_diesel_adjustment_sync = True
 		way_bill.save(ignore_permissions=True)
@@ -3869,12 +4049,24 @@ def get_petroapp_diesel_allocation_preview(waybill_name):
 
 
 @frappe.whitelist()
+def _deferred_route_diesel_amount(way_bill) -> float:
+	for row in way_bill.get("diesel_adjustments") or []:
+		if not _is_deferred_route_diesel_row(row):
+			continue
+		if (row.status or "Draft").strip() == "Posted":
+			continue
+		amount = flt(row.amount)
+		if amount > 0:
+			return amount
+	return flt(way_bill.total_diesel_cost)
+
+
 def allocate_diesel_to_petroapp(waybill_name):
 	from petroapp.petroapp_integration.client import call
 
 	wb, settings, plate_formatted, reference = _petroapp_allocation_context(waybill_name)
 	snapshot = _petroapp_vehicle_trip_snapshot(settings.environment, plate_formatted, reference)
-	diesel_amount = flt(wb.total_diesel_cost)
+	diesel_amount = _deferred_route_diesel_amount(wb)
 	current_consumption = flt(snapshot.get("current_consumption"))
 	batch, adj = _ensure_leave_diesel_drafts(wb)
 	wb.reload()
