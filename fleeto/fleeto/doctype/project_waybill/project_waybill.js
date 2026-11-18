@@ -1639,27 +1639,60 @@ function setup_diesel_tab_ui(frm) {
 		: null;
 	const adj_wrapper = frm.fields_dict.diesel_adjustments?.wrapper;
 	const adj_node = adj_wrapper ? (adj_wrapper.jquery ? adj_wrapper.get(0) : adj_wrapper) : null;
+	const diesel_balance_wrapper = frm.fields_dict.section_break_diesel_balance?.wrapper;
+	const diesel_balance_node = diesel_balance_wrapper
+		? diesel_balance_wrapper.jquery
+			? diesel_balance_wrapper.get(0)
+			: diesel_balance_wrapper
+		: null;
+	const trip_money_section_wrapper =
+		frm.fields_dict.section_break_trip_money_adjustments?.wrapper;
+	const trip_money_section_node = trip_money_section_wrapper
+		? trip_money_section_wrapper.jquery
+			? trip_money_section_wrapper.get(0)
+			: trip_money_section_wrapper
+		: null;
+	const trip_money_wrapper = frm.fields_dict.trip_money_adjustments?.wrapper;
+	const trip_money_node = trip_money_wrapper
+		? trip_money_wrapper.jquery
+			? trip_money_wrapper.get(0)
+			: trip_money_wrapper
+		: null;
+	const trip_money_balance_wrapper = frm.fields_dict.section_break_trip_money_balance?.wrapper;
+	const trip_money_balance_node = trip_money_balance_wrapper
+		? trip_money_balance_wrapper.jquery
+			? trip_money_balance_wrapper.get(0)
+			: trip_money_balance_wrapper
+		: null;
 
 	ensure_diesel_tab_shell(frm, tab_node);
 	const shell_node = frm._fleeto_diesel_shell?.get?.(0);
 
-	if (shell_node) {
-		tab_node.prepend(shell_node);
-	}
-	if (adj_node) {
-		if (shell_node && shell_node.nextSibling !== adj_node) {
-			shell_node.after(adj_node);
-		} else if (!shell_node) {
-			tab_node.prepend(adj_node);
-		}
-	}
+	const append_in_order = (nodes) => {
+		let anchor = null;
+		nodes.filter(Boolean).forEach((node) => {
+			if (!anchor) {
+				if (tab_node.firstChild !== node) {
+					tab_node.prepend(node);
+				}
+			} else if (anchor.nextSibling !== node) {
+				anchor.after(node);
+			}
+			anchor = node;
+		});
+		return anchor;
+	};
+
+	append_in_order([
+		shell_node,
+		adj_node,
+		diesel_balance_node,
+		trip_money_section_node,
+		trip_money_node,
+		trip_money_balance_node,
+		section_node,
+	]);
 	if (section_node) {
-		const anchor = adj_node || shell_node;
-		if (anchor && anchor.nextSibling !== section_node) {
-			anchor.after(section_node);
-		} else if (!anchor) {
-			tab_node.prepend(section_node);
-		}
 		const $head = $(section_node).find(".section-head").first();
 		if ($head.length) {
 			$head.text(__("Trip expenses"));
@@ -1835,25 +1868,40 @@ function render_trip_expenses_html(frm) {
 	}, 250);
 }
 
+function open_fleeto_doc_in_new_tab(doctype, name) {
+	if (!doctype || !name) return;
+	const url = frappe.utils.get_form_link(doctype, name);
+	window.open(url, "_blank", "noopener,noreferrer");
+}
+
 function open_fleeto_expense_route(route) {
 	if (!route) return;
 	if (route.type === "form") {
-		frappe.set_route("Form", route.doctype, route.name);
+		open_fleeto_doc_in_new_tab(route.doctype, route.name);
 		return;
 	}
 	if (route.type === "list") {
-		frappe.set_route("List", route.doctype, route.filters || {});
+		const slug = frappe.router.slug(route.doctype);
+		const filters = route.filters || {};
+		const params = new URLSearchParams();
+		Object.keys(filters).forEach((key) => {
+			const value = filters[key];
+			if (value == null || value === "") return;
+			params.set(key, value);
+		});
+		const query = params.toString();
+		window.open(
+			query ? `/app/${slug}?${query}` : `/app/${slug}`,
+			"_blank",
+			"noopener,noreferrer"
+		);
 	}
 }
 
 function bind_trip_expenses_interactions($wrap) {
 	$wrap.find(".fleeto-expense-row").on("click", function (e) {
 		if ($(e.target).closest(".fleeto-unpaid-link").length) return;
-		const doctype = $(this).data("doctype");
-		const name = $(this).data("name");
-		if (doctype && name) {
-			frappe.set_route("Form", doctype, name);
-		}
+		open_fleeto_doc_in_new_tab($(this).data("doctype"), $(this).data("name"));
 	});
 	$wrap.find(".fleeto-expense-row").on("keydown", function (e) {
 		if (e.key !== "Enter" && e.key !== " ") return;
@@ -5743,7 +5791,9 @@ function show_multi_selection_dialog(
 				const $row = d.$wrapper.find(".modal-route-row").filter(function () {
 					return String($(this).data("id")) === r_id;
 				});
-				$row.find(".route-path-cell").text(`${rt.loading || "-"} ➔ ${rt.off_loading || "-"}`);
+				$row.find(".route-path-cell").text(
+					`${rt.loading || "-"} ➔ ${rt.off_loading || "-"}`
+				);
 				$row.find(".route-diesel-cell").text(format_currency(flt(rt.diesel_amount)));
 				$row.find(".route-trip-cell").text(format_currency(flt(rt.trip_amount)));
 				$row.find(".route-activity-select").val(rt.activity || "");
