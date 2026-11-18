@@ -132,8 +132,6 @@
   "petroapp_synced_on",
   "petroapp_response_message",
   "diesel_adjustment_tab",
-  "section_break_expenses",
-  "trip_expenses_html",
   "diesel_adjustments",
   "section_break_diesel_balance",
   "diesel_original",
@@ -148,7 +146,9 @@
   "trip_money_extra",
   "column_break_trip_money_balance",
   "trip_money_deduction",
-  "trip_money_final"
+  "trip_money_final",
+  "section_break_expenses",
+  "trip_expenses_html"
  ],
  "fields": [
   {
