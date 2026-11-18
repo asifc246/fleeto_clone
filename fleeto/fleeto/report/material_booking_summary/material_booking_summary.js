@@ -19,40 +19,35 @@ function mbs_cache_set(map, key, value) {
 }
 
 /**
- * Reads the Project's custom_fleeto_project_routes and returns the row that
- * matches the project's custom_inbound_route (transport_route).
+ * Returns { LOADING_UPPER: route_details } built from the Project's
+ * "Project Inbound Route" table (custom_inbound_routes).
+ * The server already checks that each mapped route's own loading matches the
+ * mapped loading location. Empty object if the project is not a Material
+ * project or has no mapping.
  */
-async function get_project_inbound_route(project, route_name) {
-    if (!project || !route_name) return null;
-    const key = `${project}::${route_name}`;
-    const cached = mbs_cache_get(_mbs_project_cache, key, MBS_CACHE_TTL);
+async function get_project_inbound_map(project) {
+    if (!project) return {};
+    const cached = mbs_cache_get(_mbs_project_cache, project, MBS_CACHE_TTL);
     if (cached) return cached;
 
     try {
-        const proj = await frappe.db.get_doc("Project", project);
-        const row = (proj.custom_fleeto_project_routes || []).find(
-            r => (r.transport_route || "").trim() === route_name.trim()
+        const res = await frappe.xcall(
+            "fleeto.fleeto.report.material_booking_summary.material_booking_summary.get_project_inbound_routes",
+            { project: project }
         );
-        if (!row) return null;
-
-        return mbs_cache_set(_mbs_project_cache, key, {
-            route: row.transport_route,
-            route_name: row.route_name || row.transport_route,
-            loading: (row.loading || "").trim(),
-            off_loading: (row.off_loading || "").trim(),
-            km: flt(row.km),
-            fuel_average: flt(row.fuel_average),
-            diesel_liters: flt(row.diesel_liters),
-            diesel_price: flt(row.diesel_price),
-            diesel_amount: flt(row.diesel_amount),
-            trip_amount: flt(row.trip_amount),
-            required_time: flt(row.required_time),
-            route_type: row.route_type || "OneWay"
-        });
+        return mbs_cache_set(_mbs_project_cache, project, res || {});
     } catch (e) {
-        console.warn("Could not load project inbound route", e);
-        return null;
+        console.warn("Could not load project inbound routes", e);
+        return {};
     }
+}
+
+/**
+ * Finds the mapped inbound route for a route leg, matching on the leg's loading.
+ */
+function get_inbound_for_route(inbound_map, rt) {
+    const key = ((rt && rt.loading) || "").trim().toUpperCase();
+    return key ? (inbound_map[key] || null) : null;
 }
 
 function apply_inbound_to_route_obj(rt, ib) {
@@ -1223,23 +1218,22 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
     const master_flags = await get_master_flags(so_project, so_customer);
 
     // =====================================================================
-    // PROJECT INBOUND ROUTE OVERRIDE
-    // If Project.custom_fleet_operation_type == "Material" and
-    // Project.custom_inbound_route is set, use that route (and its details
-    // from custom_fleeto_project_routes) for Inbound activity.
+    // PROJECT INBOUND ROUTE OVERRIDE (per loading location)
+    // For Material projects, each pending Inbound route whose loading matches
+    // a row in Project.custom_inbound_routes is replaced by the mapped route
+    // (details are taken from custom_fleeto_project_routes on the server).
     // =====================================================================
-    const inbound_data = (master_flags.inbound_route && so_project)
-        ? await get_project_inbound_route(so_project, master_flags.inbound_route)
-        : null;
+    const inbound_map = so_project ? await get_project_inbound_map(so_project) : {};
 
     // Snapshot originals so we can restore if the user switches away from Inbound
     routes.forEach(rt => { rt._orig = Object.assign({}, rt); });
 
-    if (inbound_data && !is_outbound) {
-        const first_inbound = routes.find(
-            rt => ((rt.activity || "Inbound").trim().toLowerCase() === "inbound")
-        );
-        if (first_inbound) apply_inbound_to_route_obj(first_inbound, inbound_data);
+    if (!is_outbound) {
+        routes.forEach(rt => {
+            if ((rt.activity || "Inbound").trim().toLowerCase() !== "inbound") return;
+            const ib = get_inbound_for_route(inbound_map, rt);
+            if (ib) apply_inbound_to_route_obj(rt, ib);
+        });
     }
 
     frappe.dom.unfreeze();
@@ -2101,7 +2095,7 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
         });
     }
 
-    // When Activity changes: apply project inbound route for Inbound, restore otherwise
+    // When Activity changes: apply the mapped inbound route (by loading) for Inbound, restore otherwise
     d.$wrapper.on("change", ".route-activity-select", function() {
         const val = $(this).val() || "";
         const act = val.trim().toLowerCase();
@@ -2109,8 +2103,14 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
         const rt = routes[idx];
 
         if (rt) {
-            if (act === "inbound" && inbound_data) {
-                apply_inbound_to_route_obj(rt, inbound_data);
+            // Always look the mapping up from the ORIGINAL leg's loading, so the
+            // match still works after an inbound route was already applied.
+            const ib = (act === "inbound")
+                ? get_inbound_for_route(inbound_map, rt._inbound_applied ? rt._orig : rt)
+                : null;
+
+            if (act === "inbound" && ib) {
+                apply_inbound_to_route_obj(rt, ib);
                 refresh_route_row(idx);
             } else if (rt._inbound_applied) {
                 Object.assign(rt, rt._orig);      // restore the original route
@@ -2192,8 +2192,7 @@ function get_master_flags(project, customer) {
     const default_flags = {
         allow_all_routes: false,
         allow_all_driver_vehicle: false,
-        require_in_before_out: false,
-        inbound_route: ""
+        require_in_before_out: false
     };
 
     let doctype = "";
@@ -2213,11 +2212,7 @@ function get_master_flags(project, customer) {
 
     const fields = ["custom_allow_all_routes", "custom_allow_all_driver_and_vehicle"];
     if (doctype === "Project") {
-        fields.push(
-            "custom_require_material_in_before_out",
-            "custom_fleet_operation_type",
-            "custom_inbound_route"
-        );
+        fields.push("custom_require_material_in_before_out");
     }
 
     const promise = frappe.db.get_value(doctype, name, fields).then((r) => {
@@ -2225,9 +2220,7 @@ function get_master_flags(project, customer) {
         return {
             allow_all_routes: Boolean(cint(m.custom_allow_all_routes)),
             allow_all_driver_vehicle: Boolean(cint(m.custom_allow_all_driver_and_vehicle)),
-            require_in_before_out: Boolean(cint(m.custom_require_material_in_before_out)),
-            inbound_route: (m.custom_fleet_operation_type === "Material" && m.custom_inbound_route)
-                ? m.custom_inbound_route : ""
+            require_in_before_out: Boolean(cint(m.custom_require_material_in_before_out))
         };
     }).catch((e) => {
         console.warn("Could not load master flags", e);

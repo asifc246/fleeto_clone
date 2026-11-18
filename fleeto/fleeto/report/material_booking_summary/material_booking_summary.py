@@ -919,3 +919,62 @@ def export_template_excel(filters=None):
     frappe.response['filename'] = f"Truck_Dispatch_Template_{nowdate()}.xlsx"
     frappe.response['filecontent'] = output.getvalue()
     frappe.response['type'] = 'binary'
+
+@frappe.whitelist()
+def get_project_inbound_routes(project=None):
+    """
+    Returns {LOADING_UPPER: route_details} for a Material project.
+    Each Project Inbound Route row is resolved against custom_fleeto_project_routes,
+    and the route's loading must match the mapped loading location.
+    """
+    if not project:
+        return {}
+
+    frappe.has_permission("Project", "read", project, throw=True)
+
+    if frappe.db.get_value("Project", project, "custom_fleet_operation_type") != "Material":
+        return {}
+
+    mappings = frappe.get_all(
+        "Project Inbound Route",
+        filters={"parent": project, "parenttype": "Project", "parentfield": "custom_inbound_routes"},
+        fields=["loading_location", "transport_route"],
+        order_by="idx asc",
+    )
+    if not mappings:
+        return {}
+
+    route_rows = frappe.get_all(
+        "Fleet Route",
+        filters={"parent": project, "parenttype": "Project", "parentfield": "custom_fleeto_project_routes"},
+        fields=["transport_route", "route_name", "loading", "off_loading", "km", "fuel_average",
+                "diesel_liters", "diesel_price", "diesel_amount", "trip_amount",
+                "required_time", "route_type"],
+    )
+    route_index = {(r.transport_route or "").strip(): r for r in route_rows}
+
+    result = {}
+    for m in mappings:
+        key = (m.loading_location or "").strip().upper()
+        row = route_index.get((m.transport_route or "").strip())
+        if not key or not row:
+            continue
+        # the route's own loading must correspond to the mapped loading location
+        if (row.loading or "").strip().upper() != key:
+            continue
+
+        result[key] = {
+            "route": row.transport_route,
+            "route_name": row.route_name or row.transport_route,
+            "loading": (row.loading or "").strip(),
+            "off_loading": (row.off_loading or "").strip(),
+            "km": flt(row.km),
+            "fuel_average": flt(row.fuel_average),
+            "diesel_liters": flt(row.diesel_liters),
+            "diesel_price": flt(row.diesel_price),
+            "diesel_amount": flt(row.diesel_amount),
+            "trip_amount": flt(row.trip_amount),
+            "required_time": flt(row.required_time),
+            "route_type": row.route_type or "OneWay",
+        }
+    return result
