@@ -208,7 +208,7 @@ def advance_way_bill_status(
 			maybe_allocate_diesel_to_petroapp_on_leave(way_bill)
 		way_bill.reload()
 
-	if requested_status == "Arrive" and cint(defer_trip_money):
+	if cint(defer_trip_money):
 		from fleeto.fleeto.doctype.project_waybill.project_waybill import queue_deferred_trip_money
 
 		queue_deferred_trip_money(way_bill.name)

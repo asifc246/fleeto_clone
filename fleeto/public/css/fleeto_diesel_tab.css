@@ -351,7 +351,38 @@
 	justify-content: space-between;
 	gap: 12px;
 	padding: 12px 14px 10px;
-	border-bottom: 1px solid var(--fd-border);
+	border-bottom: 1px solid transparent;
+	cursor: pointer;
+	list-style: none;
+	transition: background 0.15s ease;
+}
+
+.fleeto-trip-expenses-card > .fleeto-trip-expenses-head::-webkit-details-marker {
+	display: none;
+}
+
+.fleeto-trip-expenses-card > .fleeto-trip-expenses-head::before {
+	content: "";
+	flex: 0 0 auto;
+	width: 0.45rem;
+	height: 0.45rem;
+	margin-top: 0.35rem;
+	border-right: 2px solid var(--fd-muted);
+	border-bottom: 2px solid var(--fd-muted);
+	transform: rotate(-45deg);
+	transition: transform 0.15s ease;
+}
+
+.fleeto-trip-expenses-card[open] > .fleeto-trip-expenses-head {
+	border-bottom-color: var(--fd-border);
+}
+
+.fleeto-trip-expenses-card[open] > .fleeto-trip-expenses-head::before {
+	transform: rotate(45deg);
+}
+
+.fleeto-trip-expenses-card > .fleeto-trip-expenses-head:hover {
+	filter: brightness(0.98);
 }
 
 .fleeto-trip-expenses-section-title {

@@ -235,6 +235,7 @@ frappe.ui.form.on("Project Waybill", {
 		set_status_indicator(frm);
 		setTimeout(() => set_status_indicator(frm), 0);
 		render_diesel_adjustment_summary(frm);
+		hide_diesel_journal_amount(frm);
 		lock_posted_diesel_adjustments(frm);
 		build_diesel_adjustment_snapshot(frm);
 		render_trip_money_adjustment_summary(frm);
@@ -277,6 +278,18 @@ frappe.ui.form.on("Project Waybill", {
 
 	diesel_adjustments_add(frm, cdt, cdn) {
 		const row = locals[cdt] && locals[cdt][cdn];
+		if (frm._fleeto_can_add_extra_deduction === false) {
+			if (row) {
+				frappe.model.clear_doc(cdt, cdn);
+			}
+			frm.refresh_field("diesel_adjustments");
+			frappe.msgprint({
+				title: __("Not Allowed"),
+				message: __("You are not allowed to add Extra or Deduction on this project."),
+				indicator: "red",
+			});
+			return;
+		}
 		if (row && !row.added_by) {
 			frappe.model.set_value(cdt, cdn, "added_by", frappe.session.user);
 		}
@@ -315,9 +328,7 @@ frappe.ui.form.on("Project Waybill", {
 			frm.refresh_field("trip_money_adjustments");
 			frappe.msgprint({
 				title: __("Not Allowed"),
-				message: __(
-					"You are not allowed to add Extra or Deduction trip money on this project."
-				),
+				message: __("You are not allowed to add Extra or Deduction on this project."),
 				indicator: "red",
 			});
 			return;
@@ -1663,6 +1674,7 @@ function setup_diesel_tab_ui(frm) {
 
 	render_petroapp_diesel_consumption(frm);
 	render_diesel_adjustment_summary(frm);
+	hide_diesel_journal_amount(frm);
 	style_diesel_adjustment_grid(frm);
 	setup_diesel_adjustment_buttons(frm);
 	render_trip_money_adjustment_summary(frm);
@@ -1857,6 +1869,10 @@ function bind_trip_expenses_interactions($wrap) {
 
 function _load_trip_expenses_html(frm, html_field) {
 	const way_bill_name = frm.doc.name;
+	const closed = {};
+	html_field.$wrapper.find("details.fleeto-trip-expenses-card[data-section]").each(function () {
+		closed[this.getAttribute("data-section")] = !this.open;
+	});
 
 	frappe.call({
 		method: "fleeto.api.trip_expense.get_trip_expenses_html",
@@ -1864,6 +1880,14 @@ function _load_trip_expenses_html(frm, html_field) {
 		callback(r) {
 			if (frm.doc.name !== way_bill_name) return;
 			html_field.$wrapper.html(r.message || "");
+			html_field.$wrapper
+				.find("details.fleeto-trip-expenses-card[data-section]")
+				.each(function () {
+					const section = this.getAttribute("data-section");
+					if (closed[section]) {
+						this.open = false;
+					}
+				});
 			bind_trip_expenses_interactions(html_field.$wrapper);
 		},
 	});
@@ -2330,7 +2354,8 @@ function load_project_expense_perm_settings(frm) {
 	if (!project) {
 		frm._fleeto_trip_money_on = "Arrive";
 		frm._fleeto_can_add_extra_deduction = true;
-		apply_trip_money_adjustment_permissions(frm);
+		frm._fleeto_posts_to_petroapp = 0;
+		apply_extra_deduction_adjustment_permissions(frm);
 		return;
 	}
 	frappe.call({
@@ -2340,18 +2365,52 @@ function load_project_expense_perm_settings(frm) {
 			const settings = r.message || {};
 			frm._fleeto_trip_money_on = settings.trip_money_on || "Arrive";
 			frm._fleeto_can_add_extra_deduction = settings.can_add_extra_deduction !== false;
-			apply_trip_money_adjustment_permissions(frm);
+			frm._fleeto_posts_to_petroapp = cint(settings.posts_to_petroapp);
+			apply_extra_deduction_adjustment_permissions(frm);
+			setup_diesel_adjustment_buttons(frm);
 		},
 	});
 }
 
-function apply_trip_money_adjustment_permissions(frm) {
-	const grid = frm.fields_dict.trip_money_adjustments?.grid;
-	if (!grid) return;
-	const allowed = frm._fleeto_can_add_extra_deduction !== false;
-	if (grid.wrapper) {
-		grid.wrapper.find(".grid-add-row, .grid-add-multiple-rows").toggle(allowed);
+function get_project_posts_to_petroapp(frm, callback) {
+	if (typeof frm._fleeto_posts_to_petroapp === "number") {
+		callback(frm._fleeto_posts_to_petroapp);
+		return;
 	}
+	const project = (frm.doc.project || "").trim();
+	if (!project) {
+		frm._fleeto_posts_to_petroapp = 0;
+		callback(0);
+		return;
+	}
+	frappe.call({
+		method: "fleeto.api.trip_expense.get_project_expense_perm_settings",
+		args: { project, way_bill_name: frm.doc.name },
+		callback(r) {
+			const settings = r.message || {};
+			frm._fleeto_trip_money_on =
+				settings.trip_money_on || frm._fleeto_trip_money_on || "Arrive";
+			if (settings.can_add_extra_deduction !== undefined) {
+				frm._fleeto_can_add_extra_deduction = settings.can_add_extra_deduction !== false;
+				apply_extra_deduction_adjustment_permissions(frm);
+			}
+			frm._fleeto_posts_to_petroapp = cint(settings.posts_to_petroapp);
+			callback(frm._fleeto_posts_to_petroapp);
+		},
+	});
+}
+
+function apply_extra_deduction_adjustment_permissions(frm) {
+	const allowed = frm._fleeto_can_add_extra_deduction !== false;
+	["diesel_adjustments", "trip_money_adjustments"].forEach((fieldname) => {
+		const grid = frm.fields_dict[fieldname]?.grid;
+		if (!grid?.wrapper) return;
+		grid.wrapper.find(".grid-add-row, .grid-add-multiple-rows").toggle(allowed);
+	});
+}
+
+function apply_trip_money_adjustment_permissions(frm) {
+	apply_extra_deduction_adjustment_permissions(frm);
 }
 
 function advance_or_prompt_trip_money(frm, next_status, options) {
@@ -2480,10 +2539,12 @@ function _setup_diesel_adjustment_buttons(frm) {
 		return;
 	}
 
-	const add_petroapp_btn = () => {
+	const add_petroapp_btn = (will_create_trip) => {
 		show_diesel_adjustment_action(frm, {
 			label: petroappLabel,
-			hint: __("Send pending extras and deductions to PetroApp first."),
+			hint: will_create_trip
+				? __("Create the PetroApp trip if missing, then post pending diesel.")
+				: __("Send pending diesel to PetroApp."),
 			petroapp: true,
 			on_click: () => prompt_post_adjustments_to_petroapp(frm),
 		});
@@ -2493,14 +2554,15 @@ function _setup_diesel_adjustment_buttons(frm) {
 			label: adjsLabel,
 			hint: __("Create journals for pending extras and deductions."),
 			petroapp: false,
-			on_click: () => post_diesel_adjustment_rows(frm, 0),
+			on_click: () => prompt_post_diesel_adjustments(frm),
 		});
 	};
 
 	const setup_for_project = (posts_to_petroapp) => {
 		if (drafts.length) {
 			if (posts_to_petroapp) {
-				add_petroapp_btn();
+				const will_create_trip = drafts.some((row) => is_deferred_route_diesel_row(row));
+				add_petroapp_btn(will_create_trip);
 			} else {
 				add_adjs_btn();
 			}
@@ -2516,7 +2578,7 @@ function _setup_diesel_adjustment_buttons(frm) {
 				if (frm.is_dirty()) return;
 				if (diesel_adjustment_drafts(frm).length) return;
 				if (!cint(r.message?.count)) return;
-				add_petroapp_btn();
+				add_petroapp_btn(cint(r.message?.will_create_trip));
 			},
 		});
 	};
@@ -2525,8 +2587,8 @@ function _setup_diesel_adjustment_buttons(frm) {
 		if (drafts.length) add_adjs_btn();
 		return;
 	}
-	frappe.db.get_value("Project", frm.doc.project, "custom_post_to_petroapp", (r) => {
-		setup_for_project(cint(r && r.custom_post_to_petroapp));
+	get_project_posts_to_petroapp(frm, (posts_to_petroapp) => {
+		setup_for_project(cint(posts_to_petroapp));
 	});
 }
 
@@ -2656,6 +2718,35 @@ function post_diesel_adjustment_rows(frm, to_petroapp) {
 	run();
 }
 
+function prompt_post_diesel_adjustments(frm) {
+	const drafts = diesel_adjustment_drafts(frm);
+	if (!drafts.length) {
+		frappe.msgprint(__("Add an extra or deduction row before posting."));
+		return;
+	}
+	const totals = diesel_adjustment_totals(frm);
+	const currency = frm.doc.currency || "SAR";
+	const open_confirm = () => {
+		frappe.confirm(
+			__(
+				"Post {0} diesel adjustment(s)?<br>Extra: <b>{1}</b><br>Deduction: <b>{2}</b><br><br>{3}",
+				[
+					drafts.length,
+					format_currency(flt(totals.extra), currency),
+					format_currency(flt(totals.deduction), currency),
+					__("Confirm create journals for these adjustments?"),
+				]
+			),
+			() => post_diesel_adjustment_rows(frm, 0)
+		);
+	};
+	if (frm.is_dirty()) {
+		frm.save().then(open_confirm);
+		return;
+	}
+	open_confirm();
+}
+
 function prompt_post_adjustments_to_petroapp(frm) {
 	const open_dialog = () => {
 		frappe.call({
@@ -2664,7 +2755,16 @@ function prompt_post_adjustments_to_petroapp(frm) {
 			freeze: true,
 			freeze_message: __("Fetching current consumption from PetroApp..."),
 			callback(r) {
-				if (r.exc || !r.message) return;
+				if (r.exc || !r.message) {
+					frappe.msgprint({
+						title: __("PetroApp Preview Failed"),
+						message: __(
+							"Could not load PetroApp diesel preview. Fix the error and try Post Adjustments to PetroApp again."
+						),
+						indicator: "red",
+					});
+					return;
+				}
 				const preview = r.message;
 				if (!cint(preview.count)) {
 					frappe.msgprint(__("No diesel adjustment is waiting for PetroApp."));
@@ -2673,13 +2773,27 @@ function prompt_post_adjustments_to_petroapp(frm) {
 				const currency = frm.doc.currency || "SAR";
 				const money = (amount) =>
 					amount == null ? __("-") : format_currency(amount, currency);
-				const trip_lines = preview.exists
-					? `<br>${__("Max")}: <b>${money(preview.max)}</b><br>${__(
-							"Consumed"
-					  )}: <b>${money(preview.consumed)}</b><br>${__("Remaining")}: <b>${money(
-							preview.remaining
-					  )}</b><br>${__("New max")}: <b>${money(preview.new_max)}</b>`
-					: "";
+				const will_create_trip = cint(preview.will_create_trip);
+				let trip_lines = "";
+				if (will_create_trip) {
+					const current_trip = preview.existing_trip_number
+						? `<br>${__("Current trip")}: <b>${frappe.utils.escape_html(
+								preview.existing_trip_number
+						  )}</b>`
+						: "";
+					trip_lines =
+						current_trip +
+						`<br>${__("Current consumption")}: <b>${money(preview.consumed)}</b>` +
+						`<br>${__("Route diesel")}: <b>${money(preview.route_diesel)}</b>` +
+						`<br>${__("New trip max")}: <b>${money(preview.new_max)}</b>` +
+						`<br><b>${__("PetroApp trip will be created.")}</b>`;
+				} else if (preview.exists) {
+					trip_lines = `<br>${__("Max")}: <b>${money(preview.max)}</b><br>${__(
+						"Consumed"
+					)}: <b>${money(preview.consumed)}</b><br>${__("Remaining")}: <b>${money(
+						preview.remaining
+					)}</b><br>${__("New max")}: <b>${money(preview.new_max)}</b>`;
+				}
 				frappe.confirm(
 					__(
 						"Vehicle <b>{0}</b> ({1})<br>Trip: <b>{2}</b>{3}<br>Extra: <b>{4}</b><br>Deduction: <b>{5}</b><br><br>{6}",
@@ -2690,9 +2804,13 @@ function prompt_post_adjustments_to_petroapp(frm) {
 							trip_lines,
 							money(preview.extra),
 							money(preview.deduction),
-							__(
-								"Confirm send to PetroApp? Journals are created only after PetroApp accepts."
-							),
+							will_create_trip
+								? __(
+										"Confirm create PetroApp trip and post diesel? Journals are created only after PetroApp accepts."
+								  )
+								: __(
+										"Confirm send to PetroApp? Journals are created only after PetroApp accepts."
+								  ),
 						]
 					),
 					() => post_diesel_adjustment_rows(frm, 1)
@@ -2727,21 +2845,20 @@ function diesel_adjustment_totals(frm) {
 			return;
 		}
 		const deferred = is_deferred_route_diesel_row(row);
-		const cut = diesel_journal_cut_amount(amount);
 		if (!deferred) {
 			if ((row.adjustment_type || "") === "Deduction") {
-				deduction += cut;
+				deduction += amount;
 			} else if ((row.adjustment_type || "") === "Extra") {
-				extra += cut;
+				extra += amount;
 			}
 		}
 		if ((row.status || "Draft") !== "Posted") {
 			unposted += 1;
 		}
 	});
-	const original = diesel_journal_cut_amount(frm.doc.total_diesel_cost);
+	const original = flt(frm.doc.total_diesel_cost);
 	return {
-		original,
+		original: flt(original, 2),
 		extra: flt(extra, 2),
 		deduction: flt(deduction, 2),
 		final: flt(original + extra - deduction, 2),
@@ -2770,7 +2887,7 @@ function style_diesel_adjustment_grid(frm) {
 		$(grid.wrapper).addClass("fleeto-diesel-adjustments-grid");
 	}
 
-	grid.update_docfield_property("adjustment_type", "options", "Extra\nDeduction");
+	update_diesel_adjustment_type_options(frm);
 	if (!grid._fleeto_diesel_formatters) {
 		grid._fleeto_diesel_formatters = true;
 		grid.update_docfield_property("status", "formatter", (value) => {
@@ -2797,13 +2914,53 @@ function style_diesel_adjustment_grid(frm) {
 	});
 }
 
+function count_route_diesel_rows(frm, exclude_name) {
+	return (frm.doc.diesel_adjustments || []).filter((row) => {
+		if (!row || (exclude_name && row.name === exclude_name)) {
+			return false;
+		}
+		return is_deferred_route_diesel_row(row);
+	}).length;
+}
+
+function update_diesel_adjustment_type_options(frm) {
+	const grid = frm.fields_dict.diesel_adjustments?.grid;
+	if (!grid?.update_docfield_property) {
+		return;
+	}
+	grid.update_docfield_property("adjustment_type", "options", "Extra\nDeduction\nRoute Diesel");
+}
+
+function is_locked_diesel_adjustment_row(frm, row) {
+	if (!row) {
+		return false;
+	}
+	if ((row.status || "") === "Posted") {
+		return true;
+	}
+	const snap = (frm._diesel_adjustment_snapshot || {})[row.name];
+	return !!(snap && is_deferred_route_diesel_row(snap));
+}
+
+function is_locked_trip_money_adjustment_row(frm, row) {
+	if (!row) {
+		return false;
+	}
+	if ((row.status || "") === "Posted") {
+		return true;
+	}
+	const snap = (frm._trip_money_adjustment_snapshot || {})[row.name];
+	return !!(snap && is_deferred_trip_money_row(snap));
+}
+
 frappe.ui.form.on("Waybill Diesel Adjustment", {
 	form_render(frm, cdt, cdn) {
+		hide_diesel_journal_amount(frm);
 		lock_posted_diesel_adjustments(frm);
 	},
 	amount(frm, cdt, cdn) {
 		const row = locals[cdt][cdn];
-		if (row && (row.status || "") === "Posted") {
+		if (is_locked_diesel_adjustment_row(frm, row)) {
 			revert_posted_adjustment_field(frm, "diesel_adjustments", row, "amount");
 			return;
 		}
@@ -2821,29 +2978,61 @@ frappe.ui.form.on("Waybill Diesel Adjustment", {
 	},
 	adjustment_type(frm, cdt, cdn) {
 		const row = locals[cdt] && locals[cdt][cdn];
-		if (row && (row.status || "") === "Posted") {
+		if (is_locked_diesel_adjustment_row(frm, row)) {
 			revert_posted_adjustment_field(frm, "diesel_adjustments", row, "adjustment_type");
 			return;
 		}
 		const type = ((row && row.adjustment_type) || "").trim();
 		if (type === "Route Diesel") {
-			frappe.model.set_value(cdt, cdn, "adjustment_type", "Extra");
-			frappe.show_alert({
-				message: __("Route Diesel is only set when Leave diesel is deferred."),
-				indicator: "orange",
-			});
+			if (count_route_diesel_rows(frm, row.name) > 0) {
+				frappe.model.set_value(cdt, cdn, "adjustment_type", "Extra");
+				frappe.show_alert({
+					message: __("Only one Route Diesel row is allowed."),
+					indicator: "orange",
+				});
+			} else {
+				if (flt(row.amount) <= 0 && flt(frm.doc.total_diesel_cost) > 0) {
+					frappe.model.set_value(cdt, cdn, "amount", flt(frm.doc.total_diesel_cost));
+				}
+				if (!(row.remarks || "").trim()) {
+					frappe.model.set_value(
+						cdt,
+						cdn,
+						"remarks",
+						__("Route diesel deferred from Leave")
+					);
+				}
+			}
 		}
+		update_diesel_adjustment_type_options(frm);
 		render_diesel_adjustment_summary(frm);
 		update_petroapp_diesel_headline(frm);
 		setup_diesel_adjustment_buttons(frm);
+		lock_posted_diesel_adjustments(frm);
 	},
 	remarks(frm, cdt, cdn) {
 		const row = locals[cdt] && locals[cdt][cdn];
-		if (row && (row.status || "") === "Posted") {
+		if (is_locked_diesel_adjustment_row(frm, row)) {
 			revert_posted_adjustment_field(frm, "diesel_adjustments", row, "remarks");
 		}
 	},
 });
+
+function hide_diesel_journal_amount(frm) {
+	const grid = frm.fields_dict.diesel_adjustments?.grid;
+	if (!grid) {
+		return;
+	}
+	if (grid.update_docfield_property) {
+		grid.update_docfield_property("journal_amount", "hidden", 1);
+		grid.update_docfield_property("journal_amount", "in_list_view", 0);
+	}
+	(grid.grid_rows || []).forEach((row) => {
+		if (row?.toggle_display) {
+			row.toggle_display("journal_amount", false);
+		}
+	});
+}
 
 function lock_posted_diesel_adjustments(frm) {
 	const grid = frm.fields_dict.diesel_adjustments?.grid;
@@ -2853,9 +3042,9 @@ function lock_posted_diesel_adjustments(frm) {
 	const editable_fields = [
 		"adjustment_type",
 		"amount",
-		"journal_amount",
 		"remarks",
 		"added_by",
+		"posted_by",
 		"status",
 		"journal_entry",
 		"trip_expense",
@@ -2869,8 +3058,7 @@ function lock_posted_diesel_adjustments(frm) {
 		if (!posted && !deferred) {
 			return;
 		}
-		const fields = posted ? editable_fields : ["adjustment_type"];
-		fields.forEach((fieldname) => {
+		editable_fields.forEach((fieldname) => {
 			row.toggle_editable(fieldname, false);
 		});
 	});
@@ -3129,12 +3317,29 @@ function post_trip_money_adjustment_rows(frm) {
 	run();
 }
 
+function count_route_trip_rows(frm, exclude_name) {
+	return (frm.doc.trip_money_adjustments || []).filter((row) => {
+		if (!row || (exclude_name && row.name === exclude_name)) {
+			return false;
+		}
+		return is_deferred_trip_money_row(row);
+	}).length;
+}
+
+function update_trip_money_adjustment_type_options(frm) {
+	const grid = frm.fields_dict.trip_money_adjustments?.grid;
+	if (!grid?.update_docfield_property) {
+		return;
+	}
+	grid.update_docfield_property("adjustment_type", "options", "Extra\nDeduction\nRoute Trip");
+}
+
 function style_trip_money_adjustment_grid(frm) {
 	const field = frm.fields_dict.trip_money_adjustments;
 	const grid = field?.grid;
 	if (!grid) return;
 	field.$wrapper.addClass("fleeto-diesel-adjustments");
-	grid.update_docfield_property("adjustment_type", "options", "Extra\nDeduction");
+	update_trip_money_adjustment_type_options(frm);
 	apply_trip_money_adjustment_permissions(frm);
 	if (!grid._fleeto_trip_money_formatters) {
 		grid._fleeto_trip_money_formatters = true;
@@ -3169,6 +3374,7 @@ function lock_posted_trip_money_adjustments(frm) {
 		"amount",
 		"remarks",
 		"added_by",
+		"posted_by",
 		"status",
 		"expense_claim",
 	];
@@ -3181,8 +3387,7 @@ function lock_posted_trip_money_adjustments(frm) {
 		if (!posted && !deferred) {
 			return;
 		}
-		const fields = posted ? editable_fields : ["adjustment_type"];
-		fields.forEach((fieldname) => {
+		editable_fields.forEach((fieldname) => {
 			row.toggle_editable(fieldname, false);
 		});
 	});
@@ -3240,7 +3445,7 @@ frappe.ui.form.on("Waybill Trip Money Adjustment", {
 	},
 	amount(frm, cdt, cdn) {
 		const row = locals[cdt] && locals[cdt][cdn];
-		if (row && (row.status || "") === "Posted") {
+		if (is_locked_trip_money_adjustment_row(frm, row)) {
 			revert_posted_adjustment_field(frm, "trip_money_adjustments", row, "amount");
 			return;
 		}
@@ -3249,24 +3454,41 @@ frappe.ui.form.on("Waybill Trip Money Adjustment", {
 	},
 	adjustment_type(frm, cdt, cdn) {
 		const row = locals[cdt] && locals[cdt][cdn];
-		if (row && (row.status || "") === "Posted") {
+		if (is_locked_trip_money_adjustment_row(frm, row)) {
 			revert_posted_adjustment_field(frm, "trip_money_adjustments", row, "adjustment_type");
 			return;
 		}
 		const type = ((row && row.adjustment_type) || "").trim();
 		if (type === "Route Trip") {
-			frappe.model.set_value(cdt, cdn, "adjustment_type", "Extra");
-			frappe.show_alert({
-				message: __("Route Trip is only set when trip money is deferred."),
-				indicator: "orange",
-			});
+			if (count_route_trip_rows(frm, row.name) > 0) {
+				frappe.model.set_value(cdt, cdn, "adjustment_type", "Extra");
+				frappe.show_alert({
+					message: __("Only one Route Trip row is allowed."),
+					indicator: "orange",
+				});
+			} else {
+				if (flt(row.amount) <= 0 && flt(frm.doc.total_trip_amount) > 0) {
+					frappe.model.set_value(cdt, cdn, "amount", flt(frm.doc.total_trip_amount));
+				}
+				if (!(row.remarks || "").trim()) {
+					const stage = get_frm_trip_money_on(frm);
+					frappe.model.set_value(
+						cdt,
+						cdn,
+						"remarks",
+						__("Trip money deferred from {0}", [stage])
+					);
+				}
+			}
 		}
+		update_trip_money_adjustment_type_options(frm);
 		render_trip_money_adjustment_summary(frm);
 		setup_trip_money_adjustment_buttons(frm);
+		lock_posted_trip_money_adjustments(frm);
 	},
 	remarks(frm, cdt, cdn) {
 		const row = locals[cdt] && locals[cdt][cdn];
-		if (row && (row.status || "") === "Posted") {
+		if (is_locked_trip_money_adjustment_row(frm, row)) {
 			revert_posted_adjustment_field(frm, "trip_money_adjustments", row, "remarks");
 		}
 	},
@@ -3278,9 +3500,12 @@ function revert_posted_adjustment_field(frm, tablefield, row, fieldname) {
 			? "_diesel_adjustment_snapshot"
 			: "_trip_money_adjustment_snapshot";
 	const snap = (frm[snap_key] || {})[row.name];
+	const locked_message = __(
+		"Route Diesel, Route Trip, and posted adjustments cannot be edited."
+	);
 	if (!snap || snap[fieldname] === undefined) {
 		frappe.show_alert({
-			message: __("Posted adjustments cannot be edited."),
+			message: locked_message,
 			indicator: "orange",
 		});
 		lock_posted_diesel_adjustments(frm);
@@ -3296,7 +3521,7 @@ function revert_posted_adjustment_field(frm, tablefield, row, fieldname) {
 	}
 	frappe.model.set_value(row.doctype, row.name, fieldname, snap[fieldname]);
 	frappe.show_alert({
-		message: __("Posted adjustments cannot be edited."),
+		message: locked_message,
 		indicator: "orange",
 	});
 	lock_posted_diesel_adjustments(frm);
@@ -3308,8 +3533,8 @@ function prompt_diesel_before_leave(frm, next_status) {
 		prompt_create_diesel_then_leave(frm, next_status);
 		return;
 	}
-	frappe.db.get_value("Project", frm.doc.project, "custom_post_to_petroapp", (r) => {
-		if (cint(r && r.custom_post_to_petroapp)) {
+	get_project_posts_to_petroapp(frm, (posts_to_petroapp) => {
+		if (cint(posts_to_petroapp)) {
 			confirm_leave_diesel_post(frm, next_status);
 			return;
 		}
@@ -3406,8 +3631,8 @@ function confirm_leave_diesel_post(frm, next_status) {
 		return;
 	}
 
-	frappe.db.get_value("Project", frm.doc.project, "custom_post_to_petroapp", (r) => {
-		if (!cint(r && r.custom_post_to_petroapp)) {
+	get_project_posts_to_petroapp(frm, (posts_to_petroapp) => {
+		if (!cint(posts_to_petroapp)) {
 			prompt_create_diesel_then_leave(frm, next_status);
 			return;
 		}
@@ -3419,6 +3644,22 @@ function confirm_leave_diesel_post(frm, next_status) {
 			freeze_message: __("Fetching current consumption from PetroApp..."),
 			callback(preview_r) {
 				if (preview_r.exc || !preview_r.message) {
+					frappe.msgprint({
+						title: __("PetroApp Preview Failed"),
+						message: __(
+							"Could not load PetroApp diesel preview for Leave. Choose Yes to leave and post route diesel later from Adjustments, or fix PetroApp and try again."
+						),
+						indicator: "orange",
+					});
+					frappe.confirm(
+						__(
+							"PetroApp preview failed. Leave now and post route diesel later from Adjustments?"
+						),
+						() =>
+							advance_or_prompt_trip_money(frm, next_status, {
+								defer_route_diesel: 1,
+							})
+					);
 					return;
 				}
 				const preview = preview_r.message;
@@ -3540,36 +3781,49 @@ function prompt_trip_money_for_stage(frm, next_status, options, stage) {
 					);
 				},
 			});
-			if (next_status) {
-				dialog.set_secondary_action_label(__("Post later"));
-				dialog.set_secondary_action(() => {
-					dialog.hide();
-					advance_way_bill_status(frm, next_status, {
-						...advance_opts,
-						defer_trip_money: 1,
-					});
-				});
-			} else {
-				dialog.set_secondary_action_label(__("Later"));
-				dialog.set_secondary_action(() => {
-					dialog.hide();
-					frappe.call({
-						method: "fleeto.fleeto.doctype.project_waybill.project_waybill.queue_deferred_trip_money",
-						args: { waybill_name: frm.doc.name },
-						freeze: true,
-						callback(res) {
-							if (res.message?.message) {
-								frappe.show_alert({
-									message: res.message.message,
-									indicator: "orange",
-								});
-							}
+			const defer_trip_money_later = () => {
+				dialog.hide();
+				queue_trip_money_adjustment_row(
+					frm,
+					{
+						amount: suggested_amount,
+						remarks: null,
+					},
+					null,
+					() => {
+						if (next_status) {
+							advance_way_bill_status(frm, next_status, advance_opts);
+						} else {
 							frm.reload_doc();
-						},
-					});
+						}
+					}
+				);
+			};
+			dialog.set_secondary_action_label(next_status ? __("Post later") : __("Later"));
+			dialog.set_secondary_action(defer_trip_money_later);
+			dialog.show();
+		},
+	});
+}
+
+function queue_trip_money_adjustment_row(frm, payload, claim_name, on_done) {
+	frappe.call({
+		method: "fleeto.fleeto.doctype.project_waybill.project_waybill.queue_deferred_trip_money",
+		args: {
+			waybill_name: frm.doc.name,
+			expense_claim_name: claim_name || null,
+			amount: payload.amount,
+			remarks: payload.remarks || null,
+		},
+		freeze: true,
+		callback(res) {
+			if (res.message?.message) {
+				frappe.show_alert({
+					message: res.message.message,
+					indicator: claim_name ? "green" : "orange",
 				});
 			}
-			dialog.show();
+			on_done && on_done(res.message || {});
 		},
 	});
 }
@@ -3585,14 +3839,16 @@ function create_trip_expense_then_advance(frm, next_status, payload) {
 		},
 		freeze: true,
 		callback(res) {
-			if (res.message?.name) {
+			const claim_name = res.message?.name || "";
+			if (claim_name) {
 				frappe.show_alert({
-					message:
-						res.message.message || __("Trip Expense {0} created.", [res.message.name]),
+					message: res.message.message || __("Trip Expense {0} created.", [claim_name]),
 					indicator: "green",
 				});
 			}
-			advance_way_bill_status(frm, next_status);
+			queue_trip_money_adjustment_row(frm, payload, claim_name, () => {
+				advance_way_bill_status(frm, next_status);
+			});
 		},
 	});
 }
@@ -3647,8 +3903,10 @@ function create_trip_expense_from_way_bill(frm, payload) {
 				message: res.message.message || __("Trip Expense posted: {0}", [tripExpenseName]),
 				indicator: "green",
 			});
-			render_trip_expenses_html(frm);
-			frappe.set_route("Form", res.message.doctype || "Fleet Trip Expense", tripExpenseName);
+			queue_trip_money_adjustment_row(frm, payload, tripExpenseName, () => {
+				render_trip_expenses_html(frm);
+				frm.reload_doc();
+			});
 		},
 	});
 }

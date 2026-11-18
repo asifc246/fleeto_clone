@@ -79,10 +79,9 @@ def enrich_trip_expense_row_for_display(row) -> dict:
 	paid_amount = flt(row.paid_amount)
 
 	if row.is_diesel:
-		row.amount = payable_amount
 		on_petroapp = (row.payment_status or "").strip() == "Paid"
 		row.payment_status = "Posted" if on_petroapp else "Not posted"
-		row.paid_amount = abs(payable_amount) if on_petroapp and not row.is_deduction else 0
+		row.paid_amount = abs(signed_amount) if on_petroapp and not row.is_deduction else 0
 		row.outstanding_amount = 0
 		return row
 
@@ -830,7 +829,7 @@ def user_can_add_extra_deduction(project: str | None) -> bool:
 		return True
 	allowed = [u for u in get_project_extra_deduction_allowed_users(project) if u]
 	if not allowed:
-		return True
+		return False
 	return frappe.session.user in allowed
 
 
@@ -838,7 +837,7 @@ def assert_user_can_add_extra_deduction(project: str | None):
 	if user_can_add_extra_deduction(project):
 		return
 	frappe.throw(
-		_("You are not allowed to add Extra or Deduction trip money on this project."),
+		_("You are not allowed to add Extra or Deduction on this project."),
 		title=_("Not Allowed"),
 	)
 
@@ -850,11 +849,15 @@ def get_project_expense_perm_settings(project: str | None = None, way_bill_name:
 	if not project_name and way_bill_name:
 		project_name = (frappe.db.get_value("Project Waybill", way_bill_name, "project") or "").strip()
 	allowed_users = get_project_extra_deduction_allowed_users(project_name)
+	posts_to_petroapp = 0
+	if project_name and frappe.get_meta("Project").has_field("custom_post_to_petroapp"):
+		posts_to_petroapp = cint(frappe.db.get_value("Project", project_name, "custom_post_to_petroapp") or 0)
 	return {
 		"project": project_name,
 		"trip_money_on": get_project_trip_money_on(project_name),
 		"allowed_users": allowed_users,
 		"can_add_extra_deduction": user_can_add_extra_deduction(project_name),
+		"posts_to_petroapp": posts_to_petroapp,
 		"session_user": frappe.session.user,
 	}
 

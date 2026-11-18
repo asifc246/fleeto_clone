@@ -1,13 +1,13 @@
 <div class="fleeto-trip-expenses">
 	{% if diesel_expenses %}
-	<section class="fleeto-trip-expenses-card" data-section="diesel" aria-labelledby="fleeto-te-diesel-title">
-		<header class="fleeto-trip-expenses-head">
+	<details class="fleeto-trip-expenses-card" data-section="diesel" open aria-labelledby="fleeto-te-diesel-title">
+		<summary class="fleeto-trip-expenses-head">
 			<div>
 				<h3 id="fleeto-te-diesel-title" class="fleeto-trip-expenses-section-title">{{ _("Diesel") }}</h3>
-				<p class="fleeto-trip-expenses-section-sub">{{ _("Journal amounts · PetroApp posting") }}</p>
+				<p class="fleeto-trip-expenses-section-sub">{{ _("PetroApp posting") }}</p>
 			</div>
 			<span class="fleeto-trip-expenses-count">{{ diesel_expenses|length }}</span>
-		</header>
+		</summary>
 		<div class="fleeto-trip-expenses-scroll">
 			<table class="fleeto-trip-expenses-table">
 				<thead>
@@ -15,7 +15,6 @@
 						<th>{{ _("Expense") }}</th>
 						<th>{{ _("Type") }}</th>
 						<th class="col-money">{{ _("Amount") }}</th>
-						<th class="col-money">{{ _("Journal") }}</th>
 						<th>{{ _("PetroApp") }}</th>
 					</tr>
 				</thead>
@@ -35,24 +34,12 @@
 							{% if row.made_by_name or row.made_by %}
 							<div class="expense-meta">{{ _("Made by {0} on {1}").format(row.made_by_name or row.made_by, frappe.utils.format_datetime(row.made_on or row.creation)) }}</div>
 							{% endif %}
-							{% if row.journal_entry %}
-							<div class="expense-meta">{{ _("JE {0}").format(row.journal_entry) }}</div>
-							{% endif %}
 							{% if row.remarks %}
 							<div class="expense-meta expense-remarks" title="{{ frappe.utils.escape_html(row.remarks) }}">{{ row.remarks }}</div>
 							{% endif %}
 						</td>
 						<td><span class="type-badge is-diesel">{{ row.expense_type }}</span></td>
 						<td class="col-money{% if row.amount < 0 %} amount-credit{% endif %}">{{ frappe.utils.fmt_money(row.amount, currency=currency) }}</td>
-						<td class="col-money">
-							{% if row.amount < 0 %}
-							<span class="cell-empty">—</span>
-							{% elif row.payment_status == "Posted" %}
-							{{ frappe.utils.fmt_money(row.amount, currency=currency) }}
-							{% else %}
-							<span class="cell-empty">—</span>
-							{% endif %}
-						</td>
 						<td>
 							{% if row.payment_status == "Posted" %}
 							<span class="fleeto-te-pill is-posted">{{ _("Posted") }}</span>
@@ -70,7 +57,6 @@
 							<div class="summary-hint">{{ _("Cancelled rows are not included.") }}</div>
 						</td>
 						<td class="col-money{% if diesel_total_amount < 0 %} amount-credit{% endif %}">{{ frappe.utils.fmt_money(diesel_total_amount, currency=currency) }}</td>
-						<td class="col-money">{{ frappe.utils.fmt_money(diesel_total_paid, currency=currency) }}</td>
 						<td>
 							{% if diesel_all_posted %}
 							<span class="fleeto-te-pill is-posted">{{ _("All posted") }}</span>
@@ -82,18 +68,18 @@
 				</tfoot>
 			</table>
 		</div>
-	</section>
+	</details>
 	{% endif %}
 
 	{% if trip_money_expenses %}
-	<section class="fleeto-trip-expenses-card" data-section="trip-money" aria-labelledby="fleeto-te-tm-title">
-		<header class="fleeto-trip-expenses-head">
+	<details class="fleeto-trip-expenses-card" data-section="trip-money" open aria-labelledby="fleeto-te-tm-title">
+		<summary class="fleeto-trip-expenses-head">
 			<div>
 				<h3 id="fleeto-te-tm-title" class="fleeto-trip-expenses-section-title">{{ _("Trip Money") }}</h3>
 				<p class="fleeto-trip-expenses-section-sub">{{ _("Expense claims · full amount") }}</p>
 			</div>
 			<span class="fleeto-trip-expenses-count">{{ trip_money_expenses|length }}</span>
-		</header>
+		</summary>
 		<div class="fleeto-trip-expenses-scroll">
 			<table class="fleeto-trip-expenses-table">
 				<thead>
@@ -196,14 +182,14 @@
 				</tfoot>
 			</table>
 		</div>
-	</section>
+	</details>
 	{% endif %}
 
 	{% if not diesel_expenses and not trip_money_expenses and not cancelled_diesel and not cancelled_trip_money %}
 	<section class="fleeto-trip-expenses-card fleeto-trip-expenses-empty-card">
 		<div class="fleeto-trip-expenses-empty">
 			<div class="fleeto-trip-expenses-empty-title">{{ _("No trip expenses yet") }}</div>
-			<div class="fleeto-trip-expenses-empty-hint">{{ _("Diesel journals and trip money claims for this waybill will show up here.") }}</div>
+			<div class="fleeto-trip-expenses-empty-hint">{{ _("Diesel and trip money claims for this waybill will show up here.") }}</div>
 		</div>
 	</section>
 	{% endif %}
