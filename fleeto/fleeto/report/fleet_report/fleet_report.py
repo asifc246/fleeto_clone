@@ -180,6 +180,7 @@ def get_columns(filters=None):
 	return [
 		{"label": _("Select"), "fieldname": "_select", "fieldtype": "Data", "width": 45, "sortable": False},
 		{"label": _("Date"), "fieldname": "posting_date", "fieldtype": "Date", "width": 110},
+		{"label": _("Time"), "fieldname": "posting_time", "fieldtype": "Time", "width": 110},
 		{
 			"label": _("Waybill Number"),
 			"fieldname": "waybill_number",
@@ -759,6 +760,7 @@ def get_data(filters, needed_fields=None):
 		SELECT
 			'' AS _select,
 			pw.posting_date AS posting_date,
+			pw.posting_time AS posting_time,
 			pw.name AS waybill_number,
 			pw.project AS project_name_raw,
 			COALESCE(proj.project_type, proj_by_name.project_type, '') AS project_type_raw,

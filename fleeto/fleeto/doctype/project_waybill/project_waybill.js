@@ -59,6 +59,10 @@ function auto_save_waybill(frm) {
 
 frappe.ui.form.on("Project Waybill", {
 	onload(frm) {
+		// A fresh document load always starts without a finished route/material selection
+		frm.flags = frm.flags || {};
+		frm.flags.modal_selection_completed = false;
+
 		// ONLY auto-populate defaults and sync scope on BRAND NEW docs.
 		// Running these on existing docs fires async DB calls that overwrite values post-save.
 		if (frm.is_new()) {
@@ -338,7 +342,10 @@ frappe.ui.form.on("Project Waybill", {
 	},
 
 	validate(frm) {
+		// The route / container / material selection dialog is only for the FIRST save.
+		// Once the waybill exists (or the selection was already completed), never ask again.
 		if (
+			!frm.is_new() ||
 			frm.doc.docstatus > 0 ||
 			frm.is_submitting ||
 			frm.flags.route_validation_done ||
@@ -393,13 +400,24 @@ frappe.ui.form.on("Project Waybill", {
 		});
 	},
 
+	// Row events of child tables fire on the PARENT doctype handler
+	material_details_add(frm) {
+		update_activity_options(frm);
+	},
+
+	material_details_remove(frm) {
+		update_activity_options(frm);
+	},
+
 	route_details_add(frm) {
+		update_activity_options(frm);
 		if (frm.doc.docstatus === 0) {
 			calculate_trip_totals_silent(frm, true);
 		}
 	},
 
 	route_details_remove(frm) {
+		update_activity_options(frm);
 		if (frm.doc.docstatus === 0) {
 			calculate_trip_totals_silent(frm, true);
 		}
@@ -638,6 +656,11 @@ frappe.ui.form.on("Route Details", {
 		const row = locals[cdt][cdn];
 		const snap = (frm._route_snapshot || {})[row.name];
 
+		// A manual route pick replaces any inbound-mapped route, so forget the stored original
+		if (frm._inbound_orig && !frm.flags.route_internal) {
+			delete frm._inbound_orig[row.name];
+		}
+
 		// No confirmation for: internal resets, new rows, rows with no saved route, unchanged value
 		if (
 			frm.flags.route_internal ||
@@ -698,13 +721,11 @@ frappe.ui.form.on("Route Details", {
 		if (!row) return;
 
 		update_row_tooltip(frm, cdn, row.activity);
-	},
-	route_details_remove: function (frm) {
-		// Recalculate options if rows are deleted
-		update_activity_options(frm);
-	},
-	route_details_add: function (frm) {
-		update_activity_options(frm);
+
+		// Inbound -> apply the Project's mapped inbound route for this leg's loading;
+		// any other activity -> restore the original leg (material bookings only).
+		// On an already-saved row this asks for confirmation and auto-saves.
+		apply_inbound_mapping_on_activity_change(frm, cdt, cdn);
 	},
 	route_type: function (frm, cdt, cdn) {
 		const row = locals[cdt][cdn];
@@ -793,14 +814,238 @@ frappe.ui.form.on("Waybill Container", {
 	},
 });
 
-frappe.ui.form.on("Waybill Material Details", {
-	material_details_add: function (frm) {
-		update_activity_options(frm);
-	},
-	material_details_remove: function (frm) {
-		update_activity_options(frm);
-	},
-});
+// ---------------- Project inbound route mapping (per loading location) ----------------
+const INBOUND_ROUTES_METHOD =
+	"fleeto.fleeto.report.material_booking_summary.material_booking_summary.get_project_inbound_routes";
+const _inbound_map_cache = new Map();
+
+// Returns { LOADING_UPPER: route_details } from Project > Inbound Routes table.
+// Pass force = true to bypass the 60s cache.
+async function get_project_inbound_map(project, force) {
+	if (!project) return {};
+	const hit = _inbound_map_cache.get(project);
+	if (!force && hit && Date.now() - hit.ts < 60 * 1000) return hit.value;
+
+	try {
+		const res = await frappe.xcall(INBOUND_ROUTES_METHOD, { project: project });
+		// Normalise keys so lookups never depend on the server's casing / spacing
+		const value = {};
+		Object.keys(res || {}).forEach((k) => {
+			value[String(k).trim().toUpperCase()] = res[k];
+		});
+		_inbound_map_cache.set(project, { ts: Date.now(), value });
+		return value;
+	} catch (e) {
+		// Do not cache failures, so the next toggle retries
+		console.warn("Could not load project inbound routes", e);
+		return {};
+	}
+}
+
+function get_inbound_for_route(inbound_map, rt) {
+	const key = String((rt && rt.loading) || "")
+		.trim()
+		.toUpperCase();
+	return key ? (inbound_map || {})[key] || null : null;
+}
+
+// The server may name the route field differently; accept the usual candidates
+function get_inbound_route_name(ib) {
+	return ib.route || ib.project_route || ib.route_master || ib.transport_route || "";
+}
+
+function apply_inbound_to_route_obj(rt, ib) {
+	const route = get_inbound_route_name(ib);
+	rt.project_route = route;
+	rt.route_master = route;
+	rt.route_name = ib.route_name;
+	rt.loading = ib.loading;
+	rt.off_loading = ib.off_loading;
+	rt.km = ib.km;
+	rt.fuel_average = ib.fuel_average;
+	rt.diesel_liters = ib.diesel_liters;
+	rt.diesel_price = ib.diesel_price;
+	rt.diesel_amount = ib.diesel_amount;
+	rt.trip_amount = ib.trip_amount;
+	rt.required_time = ib.required_time;
+	rt.route_type = ib.route_type;
+	rt.activity = "Inbound";
+	rt._inbound_applied = true;
+}
+
+// Fields copied onto / restored from a Route Details form row when the inbound mapping is applied
+const INBOUND_ROW_FIELDS = [
+	"route_master",
+	"route_name",
+	"loading",
+	"off_loading",
+	"route_type",
+	"required_time",
+	"km",
+	"fuel_average",
+	"diesel_liters",
+	"diesel_price",
+	"diesel_amount",
+	"trip_amount",
+];
+
+// Writes the mapped inbound route onto a Route Details form row.
+// The original leg is remembered (per row) so it can be restored when activity is changed away from Inbound.
+function apply_inbound_to_form_row(frm, row, ib) {
+	frm._inbound_orig = frm._inbound_orig || {};
+	if (!frm._inbound_orig[row.name]) {
+		const orig = {};
+		INBOUND_ROW_FIELDS.forEach((f) => (orig[f] = row[f]));
+		frm._inbound_orig[row.name] = orig;
+	}
+
+	row.route_master = get_inbound_route_name(ib);
+	row.route_name = ib.route_name;
+	row.activity = "Inbound";
+	row.loading = ib.loading;
+	row.off_loading = ib.off_loading;
+	row.route_type = ib.route_type;
+	row.required_time = flt(ib.required_time);
+	row.km = flt(ib.km);
+	row.fuel_average = flt(ib.fuel_average);
+	row.diesel_liters = flt(ib.diesel_liters);
+	row.diesel_price = flt(ib.diesel_price);
+	row.diesel_amount = flt(ib.diesel_amount);
+	row.trip_amount = flt(ib.trip_amount);
+}
+
+// Route Details > activity changed on the form grid (material bookings, draft or saved):
+//   Inbound        -> replace the leg with the Project's mapped inbound route for its loading
+//   anything else  -> restore the original leg (or the booking route with that activity)
+// New rows are changed silently. Rows already saved ask for confirmation, then the waybill is saved.
+async function apply_inbound_mapping_on_activity_change(frm, cdt, cdn) {
+	if (frm.doc.docstatus === 2 || !frm.doc.project) return;
+	if (!(frm.doc.material_details || []).length) return;
+	if (frm._activity_confirm_open || frm.flags.route_internal) return;
+
+	const row = locals[cdt] && locals[cdt][cdn];
+	if (!row) return;
+
+	frm._inbound_orig = frm._inbound_orig || {};
+	const act = (row.activity || "").trim().toLowerCase();
+	const orig = frm._inbound_orig[row.name];
+
+	// _route_snapshot only holds rows that already exist in the database
+	const snap = (frm._route_snapshot || {})[row.name];
+	const is_saved = !!snap;
+	const snap_act = ((snap && snap.activity) || "").trim().toLowerCase();
+
+	let plan = null; // what to apply once confirmed
+
+	if (act === "inbound") {
+		// Saved leg is already on its Inbound route: nothing to change
+		if (is_saved && snap_act === "inbound" && !orig) return;
+
+		const inbound_map = await get_project_inbound_map(frm.doc.project);
+
+		// The user may have changed the activity again while the map was loading
+		if ((row.activity || "").trim().toLowerCase() !== "inbound") return;
+
+		// Always look up by the ORIGINAL leg's loading, so re-selecting Inbound is stable
+		const ib = get_inbound_for_route(inbound_map, orig || row);
+		if (!ib) return; // no mapping for this loading: keep the current route
+
+		plan = () => apply_inbound_to_form_row(frm, row, ib);
+	} else if (orig) {
+		// Inbound was applied earlier in this session: restore the original leg
+		plan = () => {
+			INBOUND_ROW_FIELDS.forEach((f) => (row[f] = orig[f]));
+			delete frm._inbound_orig[row.name];
+		};
+	} else if (is_saved && snap_act === "inbound") {
+		// Saved with the inbound route and reloaded since, so the original leg is gone:
+		// take the booking's route that carries the newly chosen activity
+		const used = new Set(
+			(frm.doc.route_details || [])
+				.filter((r) => r.name !== row.name)
+				.map((r) => (r.route_master || "").trim())
+		);
+		const matches = (frm._booking_routes || []).filter(
+			(r) => (r.activity || "").trim().toLowerCase() === act
+		);
+		const src = matches.find((m) => !used.has((m.project_route || "").trim())) || matches[0];
+
+		if (!src) {
+			frappe.show_alert(
+				{
+					message: __(
+						"No booking route found for activity <b>{0}</b>. Please pick the route manually.",
+						[frappe.utils.escape_html(row.activity || "-")]
+					),
+					indicator: "orange",
+				},
+				6
+			);
+			return;
+		}
+		plan = () => {
+			row.route_master = src.project_route || "";
+			apply_booking_route_to_row(row, src);
+		};
+	}
+
+	if (!plan) return;
+
+	const finish = (save_after) => {
+		plan();
+		frm.refresh_field("route_details");
+		update_row_tooltip(frm, row.name, row.activity);
+		calculate_trip_totals_silent(frm, true);
+		if (save_after) auto_save_waybill(frm);
+	};
+
+	// Unsaved row: apply straight away
+	if (!is_saved) {
+		finish(false);
+		return;
+	}
+
+	// Saved row: confirm, then apply + auto-save
+	frm._activity_confirm_open = true;
+	frappe.confirm(
+		__(
+			"Change activity from <b>{0}</b> to <b>{1}</b>?<br><br>The route and its rates will be replaced and the Waybill will be saved.",
+			[
+				frappe.utils.escape_html(snap.activity || "-"),
+				frappe.utils.escape_html(row.activity || "-"),
+			]
+		),
+		() => {
+			frm._activity_confirm_open = false;
+			finish(true);
+		},
+		() => {
+			frm._activity_confirm_open = false;
+			row.activity = snap.activity || "";
+			frm.refresh_field("route_details");
+			update_row_tooltip(frm, row.name, row.activity);
+		}
+	);
+}
+
+// Used when the selection dialog is disabled ("skipped"): apply the mapping directly to the form rows
+async function apply_inbound_override_to_form(frm) {
+	if (!frm.doc.project || !(frm.doc.material_details || []).length) return;
+
+	const inbound_map = await get_project_inbound_map(frm.doc.project);
+	let changed = false;
+
+	(frm.doc.route_details || []).forEach((row) => {
+		if ((row.activity || "Inbound").trim().toLowerCase() !== "inbound") return;
+		const ib = get_inbound_for_route(inbound_map, row);
+		if (!ib) return;
+
+		apply_inbound_to_form_row(frm, row, ib);
+		changed = true;
+	});
+
+	if (changed) frm.refresh_field("route_details");
+}
 
 // ---------------- Route change helpers (confirm + auto-save) ----------------
 function build_route_snapshot(frm) {
@@ -965,36 +1210,70 @@ function handle_route_rate_response(frm, cdt, cdn, row, rates, scope_label, on_d
 	on_done && on_done(true);
 }
 
-function update_activity_options(frm) {
-	let rows = frm.doc.route_details || [];
-	let material_rows = frm.doc.material_details || [];
-	let has_materials = material_rows.length > 0;
-
-	let allowed_options;
-
-	if (has_materials) {
-		// Condition: When custom_material_details is not empty
-		allowed_options = ["", "Inbound", "Outbound", "Direct"];
-	} else {
-		// Fallback to your existing logic when material table is empty
-		let first_selected = rows.find((r) => r.activity);
-		if (first_selected) {
-			let is_damage = first_selected.activity.trim().startsWith("Damage");
-			allowed_options = is_damage ? DAMAGE_ACTIVITIES : STANDARD_ACTIVITIES;
-		} else {
-			allowed_options = ALL_ACTIVITIES;
-		}
+// Allowed list for a given row (the row being edited never decides the family)
+function get_allowed_activities(frm, current_row_name) {
+	if ((frm.doc.material_details || []).length) {
+		// Material bookings: only Inbound / Outbound / Direct
+		return ["", "Inbound", "Outbound", "Direct"];
 	}
-
-	// Set options on the child table field definition
-	frm.set_df_property(
-		"route_details",
-		"options",
-		allowed_options.join("\n"),
-		frm.doc.name,
-		"activity"
+	const other = (frm.doc.route_details || []).find(
+		(r) => r.name !== current_row_name && (r.activity || "").trim()
 	);
-	frm.refresh_field("route_details");
+	if (!other) return ALL_ACTIVITIES;
+	return other.activity.trim().startsWith("Damage") ? DAMAGE_ACTIVITIES : STANDARD_ACTIVITIES;
+}
+
+function update_activity_options(frm) {
+	const grid = frm.fields_dict.route_details && frm.fields_dict.route_details.grid;
+	if (!grid) return;
+
+	// Default list for new rows / the grid-level docfield
+	const opts = get_allowed_activities(frm, null).join("\n");
+	grid.update_docfield_property("activity", "options", opts);
+
+	// Always (re)bind the real filter on the <select> itself
+	setup_activity_dropdown_filter(frm);
+}
+
+// Rebuild the options of the activity <select> just before it opens
+function setup_activity_dropdown_filter(frm) {
+	const $wrap = frm.fields_dict.route_details && frm.fields_dict.route_details.$wrapper;
+	if (!$wrap) return;
+
+	$wrap
+		.off("focusin.act_opts mousedown.act_opts", 'select[data-fieldname="activity"]')
+		.on(
+			"focusin.act_opts mousedown.act_opts",
+			'select[data-fieldname="activity"]',
+			function () {
+				const $sel = $(this);
+				const docname = $sel.closest("[data-name]").attr("data-name");
+				const allowed = get_allowed_activities(frm, docname);
+				const current = $sel.val() || "";
+
+				const existing = $sel
+					.find("option")
+					.map((i, o) => o.value)
+					.get()
+					.join("\n");
+				if (existing === allowed.join("\n")) return;
+
+				// Keep a legacy value visible so it is not silently blanked
+				const list =
+					current && !allowed.includes(current) ? allowed.concat(current) : allowed;
+				const descriptions = frm._activity_descriptions || {};
+
+				$sel.empty();
+				list.forEach((act) => {
+					const $o = $("<option>")
+						.val(act)
+						.text(act ? __(act) : "");
+					if (act && descriptions[act]) $o.attr("title", descriptions[act]);
+					$sel.append($o);
+				});
+				$sel.val(current);
+			}
+		);
 }
 
 function apply_booking_rates_to_row(frm, cdt, cdn, rates) {
@@ -3557,132 +3836,6 @@ function clear_invalid_project_routes(frm) {
 	});
 }
 
-// function set_fleet_queries(frm) {
-// 	frm.set_query("route_master", "route_details", () => {
-// 		// Booking linked -> only routes from Sales Order > custom_route_details
-// 		const booking_routes = frm._booking_routes || [];
-// 		if (frm.doc.booking_number && booking_routes.length) {
-// 			const names = [...new Set(booking_routes.map((r) => r.project_route).filter(Boolean))];
-// 			return { filters: { name: ["in", names] } };
-// 		}
-
-// 		const { allow_all_routes } = check_master_flags(frm);
-
-// 		if (allow_all_routes) {
-// 			return {};
-// 		}
-
-// 		if (!frm.doc.project && !frm.doc.customer) {
-// 			return {
-// 				filters: {
-// 					name: ["in", []],
-// 				},
-// 			};
-// 		}
-
-// 		return {
-// 			query: "fleeto.api.project_route.waybill_route_query",
-// 			filters: {
-// 				project: frm.doc.project || "",
-// 				customer: frm.doc.project ? "" : frm.doc.customer || "",
-// 			},
-// 		};
-// 	});
-// 	if (frm.doc.docstatus === 1) return;
-
-// 	// 2. Vehicle Query
-// 	frm.set_query("vehicle", () => {
-// 		if (cint(frm.doc.outsource_transport)) {
-// 			return {
-// 				query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
-// 				filters: {
-// 					outsource_transport: 1,
-// 				},
-// 			};
-// 		}
-
-// 		const { allow_all_driver_vehicle } = check_master_flags(frm);
-
-// 		// If allow-all is enabled, filter strictly by status availability
-// 		if (allow_all_driver_vehicle) {
-// 			return {
-// 				filters: {
-// 					custom_allocation_status: ["in", ["Available", ""]],
-// 				},
-// 			};
-// 		}
-
-// 		return {
-// 			query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
-// 			filters: {
-// 				project: frm.doc.project || "",
-// 				customer: frm.doc.project ? "" : frm.doc.customer || "",
-// 				company: frm.doc.company || "",
-// 				current_vehicle: frm.doc.vehicle || "",
-// 			},
-// 		};
-// 	});
-
-// 	// 3. Driver Query
-// 	frm.set_query("driver", () => {
-// 		if (cint(frm.doc.outsource_transport)) {
-// 			return {
-// 				filters: {
-// 					custom_driver_type: "Hired Employee",
-// 				},
-// 			};
-// 		}
-
-// 		const { allow_all_driver_vehicle } = check_master_flags(frm);
-
-// 		// If allow-all is enabled, filter strictly by status availability
-// 		if (allow_all_driver_vehicle) {
-// 			return {
-// 				filters: {
-// 					custom_allocation_status: ["in", ["Available", ""]],
-// 				},
-// 			};
-// 		}
-
-// 		return {
-// 			query: "fleeto.api.truck_driver_assign.driver_query_for_way_bill",
-// 			filters: {
-// 				project: frm.doc.project || "",
-// 				customer: frm.doc.project ? "" : frm.doc.customer || "",
-// 				company: frm.doc.company || "",
-// 				current_driver: frm.doc.driver || "",
-// 			},
-// 		};
-// 	});
-
-// 	// 4. Operation Template Query
-// 	frm.set_query("operation_template", () => {
-// 		if (!frm.doc.project) {
-// 			return { filters: { name: ["in", []] } };
-// 		}
-// 		return {
-// 			query: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_project_operation_templates",
-// 			filters: { project: frm.doc.project },
-// 		};
-// 	});
-
-// 	// 5. Transporter Query
-// 	if (cint(frm.doc.outsource_transport)) {
-// 		frm.set_query("transporter", () => ({
-// 			filters: {
-// 				is_transporter: 1,
-// 			},
-// 		}));
-// 	} else {
-// 		frm.set_query("transporter", () => ({
-// 			filters: {
-// 				is_transporter: 1,
-// 				supplier_group: "Subcontractors & Transport",
-// 			},
-// 		}));
-// 	}
-// }
-
 function set_fleet_queries(frm) {
 	frm.set_query("route_master", "route_details", () => {
 		// Booking linked -> only routes from Sales Order > custom_route_details
@@ -3854,53 +4007,6 @@ function check_master_flags(frm) {
 
 	return { allow_all_routes, allow_all_driver_vehicle };
 }
-
-// function apply_fleet_sync_result(frm, data, source_field) {
-// 	if (data.belongs_to_scope === false) {
-// 		frm._fleeto_syncing_fleet = true;
-// 		if (source_field === "driver" || data.rejected_driver) {
-// 			frm.set_value("driver", "");
-// 		}
-// 		if (source_field === "vehicle" || data.rejected_vehicle) {
-// 			frm.set_value("vehicle", "");
-// 		}
-// 		frm._fleeto_syncing_fleet = false;
-// 		set_fleet_queries(frm);
-// 		frappe.msgprint({
-// 			title: __("Not Assigned"),
-// 			message:
-// 				data.scope_message ||
-// 				__("The selected driver or vehicle is not assigned to this project and customer."),
-// 			indicator: "orange",
-// 		});
-// 		return;
-// 	}
-
-// 	const { allow_all_driver_vehicle } = check_master_flags(frm);
-
-// 	frm._fleeto_syncing_fleet = true;
-
-// 	if (source_field === "vehicle") {
-// 		// Populate if driver is returned (either scoped assignment or general active assignment)
-// 		if (data.driver) {
-// 			frm.set_value("driver", data.driver);
-// 		} else if (!allow_all_driver_vehicle) {
-// 			frm.set_value("driver", "");
-// 		}
-// 	} else if (source_field === "driver") {
-// 		// Populate if vehicle is returned
-// 		if (data.vehicle) {
-// 			frm.set_value("vehicle", data.vehicle);
-// 		} else if (!allow_all_driver_vehicle) {
-// 			frm.set_value("vehicle", "");
-// 		}
-// 	}
-
-// 	frm._fleeto_syncing_fleet = false;
-
-// 	set_fleet_queries(frm);
-// 	show_dispatch_availability_warning(data);
-// }
 
 function apply_fleet_sync_result(frm, data, source_field) {
 	if (data.belongs_to_scope === false) {
@@ -4111,8 +4217,8 @@ function setup_sales_order_search(frm) {
 						shipment_type: so.custom_shipment_type,
 						trailer_type: so.custom_trailer_type,
 						truck_qty: so.custom_truck_qty,
-						delivery_number: so.delivery_number,
-						shipment_number: so.shipment_number,
+						delivery_number: so.custom_delivery_number,
+						shipment_number: so.custom_shipment_number,
 					});
 
 					if (frm.fields_dict["booking_number"]) {
@@ -4189,6 +4295,9 @@ function setup_sales_order_search(frm) {
 					frm._fleeto_syncing_fleet = false;
 				}
 
+				// Rows were added with add_child (no add events), so refresh the activity dropdown options now
+				update_activity_options(frm);
+
 				if (pending_routes.length === 0) {
 					frappe.msgprint({
 						title: __("All Routes Completed"),
@@ -4209,7 +4318,8 @@ function setup_sales_order_search(frm) {
 				);
 
 				if (outcome === "skipped") {
-					// Dialog disabled: all pending rows are already on the form, so just recalc totals
+					// Dialog disabled: apply the project's inbound route mapping directly, then recalc totals
+					await apply_inbound_override_to_form(frm);
 					calculate_trip_totals_silent(frm, true);
 					frappe.show_alert({
 						message: __(
@@ -4690,6 +4800,23 @@ function show_multi_selection_dialog(
 				let c_key = item ? get_container_key(item) : "__NO_CONTAINER__";
 				return container_pairs.has(`${get_route_key(r)}||${c_key}`);
 			}
+		}
+
+		// Per-loading inbound route override (material mode only)
+		const inbound_map = is_material_mode ? frm._inbound_map || {} : {};
+		if (is_material_mode) {
+			const any_in_done_pre = materials.some(
+				(m) => (material_stages.get(get_material_key(m)) || {}).in
+			);
+			const default_act_pre = any_in_done_pre ? "Outbound" : "Inbound";
+
+			routes.forEach((rt) => {
+				rt._orig = Object.assign({}, rt); // snapshot so we can restore on activity change
+				const act = (rt.activity || default_act_pre).trim().toLowerCase();
+				if (act !== "inbound") return;
+				const ib = get_inbound_for_route(inbound_map, rt);
+				if (ib) apply_inbound_to_route_obj(rt, ib);
+			});
 		}
 
 		// -------------------------------------------------------------
@@ -5352,6 +5479,30 @@ function show_multi_selection_dialog(
 		}
 
 		if (is_material_mode) {
+			const route_ctrls = {};
+
+			const refresh_route_row = (r_id, rt) => {
+				const $row = d.$wrapper.find(".modal-route-row").filter(function () {
+					return String($(this).data("id")) === r_id;
+				});
+				$row.find(".route-path-cell").text(`${rt.loading || "-"} ➔ ${rt.off_loading || "-"}`);
+				$row.find(".route-diesel-cell").text(format_currency(flt(rt.diesel_amount)));
+				$row.find(".route-trip-cell").text(format_currency(flt(rt.trip_amount)));
+				$row.find(".route-activity-select").val(rt.activity || "");
+
+				// Update the Project Route link control without firing its change handler
+				// (that handler would re-fetch the Transport Route master and overwrite the mapped values)
+				const ctrl = route_ctrls[r_id];
+				if (ctrl) {
+					const val = rt.route_master || rt.project_route || "";
+					ctrl._silent = true;
+					ctrl.set_input(val);
+					if (ctrl.$input) ctrl.$input.val(val);
+					ctrl.last_value = val;
+					ctrl._silent = false;
+				}
+			};
+
 			// Search for Material, Customer, Unique Name, Vehicle, Driver
 			d.$wrapper.on("input", "#secondary_search_box", function () {
 				let q = ($(this).val() || "").toLowerCase().trim();
@@ -5392,9 +5543,61 @@ function show_multi_selection_dialog(
 				});
 			};
 
-			// When Route Activity dropdown changes -> immediately trigger Material In/Out sync
-			d.$wrapper.on("change", ".route-activity-select", function () {
-				sync_materials_with_route_activity($(this).val());
+			// When Route Activity changes: apply the mapped inbound route for Inbound,
+			// restore the original route otherwise, then sync Material In/Out
+			d.$wrapper.on("change", ".route-activity-select", async function () {
+				const val = $(this).val() || "";
+				const act = val.trim().toLowerCase();
+				const r_id = String($(this).data("id"));
+				const rt = routes.find((r, idx) => String(r.name || idx) === r_id);
+
+				if (rt) {
+					if (!rt._orig) rt._orig = Object.assign({}, rt);
+
+					if (act === "inbound") {
+						// Always look up by the ORIGINAL leg's loading
+						let ib = get_inbound_for_route(inbound_map, rt._orig);
+						if (!ib) {
+							// map may be empty/stale: reload bypassing the cache
+							const fresh = await get_project_inbound_map(frm.doc.project, true);
+							ib = get_inbound_for_route(fresh, rt._orig);
+							if (!ib) {
+								console.log(
+									"Inbound map:",
+									fresh,
+									"looked for:",
+									rt._orig.loading
+								);
+							}
+						}
+
+						if (ib) {
+							apply_inbound_to_route_obj(rt, ib);
+						} else {
+							rt.activity = val;
+							frappe.show_alert(
+								{
+									message: __(
+										"No inbound route is mapped for loading <b>{0}</b> in this Project.",
+										[frappe.utils.escape_html(rt._orig.loading || "-")]
+									),
+									indicator: "orange",
+								},
+								5
+							);
+						}
+						refresh_route_row(r_id, rt);
+					} else {
+						if (rt._inbound_applied) {
+							Object.assign(rt, rt._orig); // restore the original route
+							rt._inbound_applied = false;
+						}
+						rt.activity = val;
+						refresh_route_row(r_id, rt);
+					}
+				}
+
+				sync_materials_with_route_activity(val);
 			});
 
 			// When a material row is checked, inherit the current activity's check rule
@@ -5471,14 +5674,28 @@ function show_multi_selection_dialog(
 					render_input: true,
 				});
 
+				// Initial value must not fire the change handler (it would overwrite mapped values)
+				route_ctrl._silent = true;
 				route_ctrl.set_value(initial_val);
+				route_ctrl._silent = false;
+				route_ctrls[r_id] = route_ctrl;
 				if (route_ctrl.$input)
 					route_ctrl.$input.css({ height: "28px", "font-size": "12px" });
 
 				route_ctrl.change = function () {
+					if (this._silent) return;
 					const chosen_route = (this.get_value() || "").trim();
-					const $row = $cell.closest(".modal-route-row");
 					let matched_r = routes.find((r, idx) => String(r.name || idx) === r_id);
+
+					// Nothing really changed (blur / programmatic set): don't overwrite mapped values
+					if (
+						matched_r &&
+						chosen_route === (matched_r.route_master || matched_r.project_route || "")
+					) {
+						return;
+					}
+
+					const $row = $cell.closest(".modal-route-row");
 
 					if (matched_r) {
 						matched_r.project_route = chosen_route;
@@ -5764,6 +5981,8 @@ function apply_records_to_form(
 		frm.refresh_field(field);
 	});
 
+	update_activity_options(frm);
+
 	// Flag selection completed so saving does not re-open the modal!
 	frm.flags.modal_selection_completed = true;
 	frm.dirty();
@@ -5915,6 +6134,7 @@ async function handle_route_and_container_filtering(
 	}
 
 	frm._row_limits = await get_waybill_row_limits();
+	frm._inbound_map = mode === "material" ? await get_project_inbound_map(frm.doc.project) : {};
 	frm._filter_dialog_active = true;
 
 	return show_multi_selection_dialog(
@@ -6086,6 +6306,7 @@ async function generate_material_rows(frm) {
 	}
 
 	frm.refresh_field("material_details");
+	update_activity_options(frm);
 }
 
 function setup_unlock_button(frm) {
@@ -6308,69 +6529,6 @@ function fetch_transporter_from_vehicle(frm) {
 // Server priority: 1) Fleet Outsource Transport Import, 2) previous outsourced waybill
 // (the more recent one wins; on the same date the import wins).
 // `on_done` runs once the lookup is finished, whether or not anything was found.
-// function sync_outsource_fleet_reference(frm, source_field, on_done) {
-// 	const done = () => {
-// 		if (typeof on_done === "function") on_done();
-// 	};
-
-// 	if (frm.doc.docstatus === 1) {
-// 		done();
-// 		return;
-// 	}
-
-// 	frappe.call({
-// 		method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_previous_outsource_fleet_by_reference",
-// 		args: {
-// 			vehicle: source_field === "vehicle" ? frm.doc.vehicle : null,
-// 			driver: source_field === "driver" ? frm.doc.driver : null,
-// 			current_waybill: frm.doc.name || "",
-// 		},
-// 		callback: function (r) {
-// 			const data = (r && r.message) || {};
-// 			if (!data.vehicle && !data.driver && !data.transporter) {
-// 				done();
-// 				return;
-// 			}
-
-// 			const updates = {};
-// 			if (source_field === "vehicle" && data.driver && !frm.doc.driver) {
-// 				updates.driver = data.driver;
-// 			}
-// 			if (source_field === "driver" && data.vehicle && !frm.doc.vehicle) {
-// 				updates.vehicle = data.vehicle;
-// 			}
-// 			if (data.transporter && !frm.doc.transporter) {
-// 				updates.transporter = data.transporter;
-// 			}
-
-// 			if (!Object.keys(updates).length) {
-// 				done();
-// 				return;
-// 			}
-
-// 			frm._fleeto_syncing_fleet = true;
-// 			frm.set_value(updates).then(() => {
-// 				frm._fleeto_syncing_fleet = false;
-// 				set_fleet_queries(frm);
-// 				frappe.show_alert(
-// 					{
-// 						message: __("Fleet details taken from {0} {1}", [
-// 							__(data.source || ""),
-// 							data.source_name || "",
-// 						]),
-// 						indicator: "blue",
-// 					},
-// 					5
-// 				);
-// 				done();
-// 			});
-// 		},
-// 		error: function () {
-// 			done();
-// 		},
-// 	});
-// }
-
 function sync_outsource_fleet_reference(frm, source_field, on_done) {
 	const done = () => {
 		if (typeof on_done === "function") on_done();
