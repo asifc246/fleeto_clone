@@ -443,7 +443,7 @@ async function render_project_pricing_ui(frm) {
 		off_loading: r.off_loading || "",
 	}));
 
-	const op_options = ["Full Container", "Empty Container","Liquid","Polymers","Plant_Live Loading"]
+	const op_options = ["Full Container", "Empty Container","Liquid","Polymers","Plant_Live Loading","General Cargo"]
 		.map((o) => `<option value="${o}">${o}</option>`)
 		.join("");
 	const act_options = [
@@ -635,7 +635,7 @@ async function render_project_pricing_ui(frm) {
 				})
 				.join("");
 
-			let op_opts = ["Full Container", "Empty Container","Liquid","Polymers","Plant_Live Loading"]
+			let op_opts = ["Full Container", "Empty Container","Liquid","Polymers","Plant_Live Loading","General Cargo"]
 				.map((o) => {
 					let sel = curr_op === o ? "selected" : "";
 					return '<option value="' + o + '" ' + sel + ">" + o + "</option>";

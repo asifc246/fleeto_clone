@@ -578,7 +578,7 @@
    "fieldname": "operation_type",
    "fieldtype": "Select",
    "label": "Operation Type",
-   "options": "FULL CONTAINER\nEMPTY CONTAINER\nLIQUID\nPOLYMERS\nPLANT_LIVE LOADING"
+   "options": "FULL CONTAINER\nEMPTY CONTAINER\nLIQUID\nPOLYMERS\nPLANT_LIVE LOADING\nGENERAL CARGO"
   },
   {
    "allow_on_submit": 1,
@@ -1098,7 +1098,7 @@
    "link_fieldname": "project_waybill"
   }
  ],
- "modified": "2026-11-16 15:12:31.662290",
+ "modified": "2026-11-19 13:18:12.986397",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",
