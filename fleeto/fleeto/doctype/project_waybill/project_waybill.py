@@ -22,7 +22,9 @@ from frappe.utils import (
 from fleeto.api.project_route import get_project_route_billing_amounts
 from fleeto.api.project_waybill import (
 	apply_way_bill_status_timestamps,
+	is_monthly_chargeable_waybill,
 	is_terminal_way_bill_status,
+	validate_monthly_chargeable_vehicle_open,
 	validate_way_bill_status_transition,
 )
 from fleeto.api.trip_expense import (
@@ -81,6 +83,7 @@ class ProjectWaybill(Document):
 			self.truck_driver_assign = None
 		self._validate_truck_driver_assign()
 		validate_way_bill_status_transition(self)
+		validate_monthly_chargeable_vehicle_open(self)
 		apply_way_bill_status_timestamps(self)
 		self.sync_containers_to_sales_order()
 		self.calculate_weight_and_truck_qty()
@@ -116,6 +119,7 @@ class ProjectWaybill(Document):
 		self._set_diesel_balance_fields()
 		self._set_trip_money_balance_fields()
 		validate_way_bill_status_transition(self)
+		validate_monthly_chargeable_vehicle_open(self)
 		apply_way_bill_status_timestamps(self)
 		self.sync_containers_to_sales_order()
 
@@ -240,8 +244,7 @@ class ProjectWaybill(Document):
 			self._validate_truck_driver_assign()  # covers a manual assignment change
 			return
 
-		# Only check what actually changed; this waybill is excluded from the open-trip check
-		if not is_terminal_way_bill_status(self.status):
+		if not is_terminal_way_bill_status(self.status) and not is_monthly_chargeable_waybill(self):
 			assert_allocation_available(
 				self.vehicle if (vehicle_changed or outsource_changed) else None,
 				self.driver if (driver_changed or outsource_changed) else None,
@@ -348,7 +351,7 @@ class ProjectWaybill(Document):
 		if cint(self.outsource_transport):
 			self.truck_driver_assign = None
 			self.db_set("truck_driver_assign", None, update_modified=False)
-		else:
+		elif not is_monthly_chargeable_waybill(self):
 			assert_allocation_available(self.vehicle, self.driver, exclude_way_bill=self.name)
 
 		assignment_name = find_active_assignment_for_way_bill(self)

@@ -41,6 +41,8 @@ const PWB_STATUS_COLORS = {
 	Leave: "blue",
 	Arrive: "purple",
 	Delivered: "green",
+	Open: "blue",
+	Closed: "green",
 	Canceled: "red",
 	Damaged: "red",
 	Invoiced: "green",
@@ -113,8 +115,11 @@ frappe.ui.form.on("Project Waybill", {
 	},
 
 	refresh(frm) {
-		if (frm.doc.docstatus === 0 && (frm.doc.status || "").trim() !== "Create") {
-			silent_set_value(frm, "status", "Create");
+		if (frm.doc.docstatus === 0) {
+			const default_status = get_default_way_bill_status(frm);
+			if ((frm.doc.status || "").trim() !== default_status) {
+				silent_set_value(frm, "status", default_status);
+			}
 		}
 
 		// Only recalculate totals quietly if doc is editable
@@ -462,6 +467,7 @@ frappe.ui.form.on("Project Waybill", {
 	//   Non-chargeable -> Non-chargeable, Chargeable -> Uninvoiced
 	waybill_type(frm) {
 		apply_invoicing_status_from_waybill_type(frm);
+		apply_project_field_visibility(frm);
 	},
 
 	driver(frm) {
@@ -2091,25 +2097,54 @@ function setup_trip_expense_actions(frm) {
 }
 
 const WAY_BILL_STATUS_ORDER = ["Create", "Loading", "Leave", "Arrive", "Delivered"];
-const WAY_BILL_TERMINAL_STATUSES = new Set(["Delivered", "Canceled", "Completed", "Cancel"]);
+const MONTHLY_WAY_BILL_STATUS_ORDER = ["Open", "Closed"];
+const WAY_BILL_TERMINAL_STATUSES = new Set([
+	"Delivered",
+	"Closed",
+	"Canceled",
+	"Completed",
+	"Cancel",
+]);
 const WAY_BILL_STATUS_BUTTON_GROUP = __("Status");
 
-function get_next_way_bill_status(current_status) {
-	let current = (current_status || "Create").trim();
+function is_monthly_chargeable_waybill(frm, transport_system) {
+	return (
+		(transport_system || frm._fleeto_transportation_system || "").trim() === "Monthly Basic" &&
+		(frm.doc.waybill_type || "").trim() === "Chargeable"
+	);
+}
+
+function get_way_bill_status_order(frm) {
+	return is_monthly_chargeable_waybill(frm)
+		? MONTHLY_WAY_BILL_STATUS_ORDER
+		: WAY_BILL_STATUS_ORDER;
+}
+
+function get_default_way_bill_status(frm) {
+	return is_monthly_chargeable_waybill(frm) ? "Open" : "Create";
+}
+
+function get_next_way_bill_status(current_status, frm) {
+	const order = frm ? get_way_bill_status_order(frm) : WAY_BILL_STATUS_ORDER;
+	let current = (current_status || get_default_way_bill_status(frm)).trim();
 	if (current === "Cancel") current = "Canceled";
 	if (WAY_BILL_TERMINAL_STATUSES.has(current)) return null;
 
-	const current_index = WAY_BILL_STATUS_ORDER.indexOf(current);
-	if (current_index < 0 || current_index + 1 >= WAY_BILL_STATUS_ORDER.length) return null;
+	const current_index = order.indexOf(current);
+	if (current_index < 0 || current_index + 1 >= order.length) return null;
 
-	return WAY_BILL_STATUS_ORDER[current_index + 1];
+	return order[current_index + 1];
 }
 
 function clear_way_bill_status_buttons(frm) {
-	WAY_BILL_STATUS_ORDER.slice(1).forEach((status) => {
+	const statuses = new Set([
+		...WAY_BILL_STATUS_ORDER.slice(1),
+		...MONTHLY_WAY_BILL_STATUS_ORDER.slice(1),
+		"Canceled",
+	]);
+	statuses.forEach((status) => {
 		frm.remove_custom_button(__(status), WAY_BILL_STATUS_BUTTON_GROUP);
 	});
-	frm.remove_custom_button(__("Canceled"), WAY_BILL_STATUS_BUTTON_GROUP);
 }
 
 function setup_way_bill_status_ui(frm) {
@@ -2118,13 +2153,14 @@ function setup_way_bill_status_ui(frm) {
 	clear_way_bill_status_buttons(frm);
 
 	if (frm.is_new() || frm.doc.docstatus !== 1) {
-		if ((frm.doc.status || "").trim() !== "Create" && frm.doc.docstatus === 0) {
-			silent_set_value(frm, "status", "Create");
+		const default_status = get_default_way_bill_status(frm);
+		if ((frm.doc.status || "").trim() !== default_status && frm.doc.docstatus === 0) {
+			silent_set_value(frm, "status", default_status);
 		}
 		return;
 	}
 
-	const next_status = get_next_way_bill_status(frm.doc.status);
+	const next_status = get_next_way_bill_status(frm.doc.status, frm);
 	if (next_status) {
 		frm.add_custom_button(
 			__(next_status),
@@ -2256,7 +2292,7 @@ function prompt_advance_way_bill_status(frm, next_status, skip_confirm = false) 
 		return;
 	}
 
-	const current_status = (frm.doc.status || "Create").trim();
+	const current_status = (frm.doc.status || get_default_way_bill_status(frm)).trim();
 	frappe.confirm(
 		__("Change Project Waybill status from {0} to {1}?", [current_status, next_status]),
 		() => {
@@ -2271,7 +2307,7 @@ function trigger_way_bill_status_shortcut(frm, skip_confirm) {
 	if (frm.is_dirty && frm.is_dirty()) return;
 	if (window.cur_dialog) return;
 
-	const next_status = get_next_way_bill_status(frm.doc.status);
+	const next_status = get_next_way_bill_status(frm.doc.status, frm);
 	if (!next_status) return;
 
 	prompt_advance_way_bill_status(frm, next_status, skip_confirm);
@@ -2374,7 +2410,7 @@ function show_missing_pod_issue(frm) {
 }
 
 function handle_status_expense_prompts(frm, next_status) {
-	if (cint(frm.doc.outsource_transport)) {
+	if (is_monthly_chargeable_waybill(frm) || cint(frm.doc.outsource_transport)) {
 		advance_way_bill_status(frm, next_status);
 		return;
 	}
@@ -4186,6 +4222,17 @@ function set_fleet_queries(frm) {
 			};
 		}
 
+		if (is_monthly_chargeable_waybill(frm)) {
+			return {
+				query: "fleeto.api.truck_driver_assign.vehicle_query_for_way_bill",
+				filters: {
+					project: frm.doc.project || "",
+					current_vehicle: frm.doc.vehicle || "",
+					monthly_chargeable: 1,
+				},
+			};
+		}
+
 		const { allow_all_driver_vehicle } = check_master_flags(frm);
 
 		// If allow-all is enabled, filter strictly by status availability
@@ -4363,7 +4410,7 @@ function apply_fleet_sync_result(frm, data, source_field) {
 	frm._fleeto_syncing_fleet = false;
 
 	set_fleet_queries(frm);
-	show_dispatch_availability_warning(data);
+	show_dispatch_availability_warning(data, frm);
 }
 
 function set_vehicle_from_driver(frm) {
@@ -4398,8 +4445,9 @@ function set_vehicle_from_driver(frm) {
 	});
 }
 
-function show_dispatch_availability_warning(data) {
+function show_dispatch_availability_warning(data, frm) {
 	if (!data || data.available_for_dispatch !== false) return;
+	if (frm && is_monthly_chargeable_waybill(frm)) return;
 
 	frappe.msgprint({
 		title: __("Not Available for Dispatch"),
@@ -6490,20 +6538,114 @@ function update_container_qty(frm) {
 	silent_set_value(frm, "container_qty", count);
 }
 
+const MONTHLY_CHARGEABLE_HIDE_SECTIONS = [
+	"section_break_tezx",
+	"goods_details_section",
+	"section_break_klpk",
+	"section_break_branch_deliveries",
+	"section_break_zjiu",
+	"section_break_route",
+	"section_break_kpis",
+];
+
+const MONTHLY_CHARGEABLE_SHOW_FIELDS = [
+	"transportion_system_section",
+	"start",
+	"end",
+	"monthly_items",
+	"section_break_fleet",
+];
+
+function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
+	if (transport_system !== undefined && transport_system !== null) {
+		frm._fleeto_transportation_system = (transport_system || "").trim();
+	}
+
+	const apply = (system) => {
+		const is_monthly = is_monthly_chargeable_waybill(frm, system);
+		const project_hidden = frm._fleeto_project_hidden_waybill_fields || {};
+		MONTHLY_CHARGEABLE_SHOW_FIELDS.forEach((fieldname) => {
+			if (!frm.fields_dict[fieldname]) return;
+			if (fieldname === "section_break_fleet") {
+				if (is_monthly && !project_hidden[fieldname]) {
+					frm.set_df_property(fieldname, "hidden", 0);
+				}
+				return;
+			}
+			if (is_monthly) {
+				frm.set_df_property(fieldname, "hidden", project_hidden[fieldname] ? 1 : 0);
+			} else {
+				const meta_hidden = cint(
+					frappe.meta.get_docfield("Project Waybill", fieldname)?.hidden
+				);
+				frm.set_df_property(
+					fieldname,
+					"hidden",
+					project_hidden[fieldname] ? 1 : meta_hidden
+				);
+			}
+		});
+		MONTHLY_CHARGEABLE_HIDE_SECTIONS.forEach((fieldname) => {
+			if (!frm.fields_dict[fieldname]) return;
+			if (is_monthly) {
+				frm.set_df_property(fieldname, "hidden", 1);
+				return;
+			}
+			const meta_hidden = cint(
+				frappe.meta.get_docfield("Project Waybill", fieldname)?.hidden
+			);
+			frm.set_df_property(fieldname, "hidden", project_hidden[fieldname] ? 1 : meta_hidden);
+		});
+		if (typeof set_fleet_queries === "function") {
+			set_fleet_queries(frm);
+		}
+	};
+
+	if (
+		frm._fleeto_transportation_system !== undefined &&
+		frm._fleeto_transportation_system !== null
+	) {
+		apply(frm._fleeto_transportation_system);
+		return;
+	}
+	if (!(frm.doc.project || "").trim()) {
+		frm._fleeto_transportation_system = "";
+		apply("");
+		return;
+	}
+	frappe.db.get_value("Project", frm.doc.project, "custom_transportation_system", (r) => {
+		frm._fleeto_transportation_system = (r && r.custom_transportation_system) || "";
+		apply(frm._fleeto_transportation_system);
+	});
+}
+
 function apply_project_field_visibility(frm) {
 	reset_all_fields_visibility(frm);
 
-	if (!frm.doc.project) return;
+	if (!frm.doc.project) {
+		frm._fleeto_transportation_system = "";
+		frm._fleeto_project_hidden_waybill_fields = {};
+		apply_monthly_chargeable_waybill_layout(frm, "");
+		return;
+	}
 
 	frappe.db.get_doc("Project", frm.doc.project).then((project_doc) => {
+		frm._fleeto_transportation_system = (
+			project_doc.custom_transportation_system || ""
+		).trim();
+
 		// 1. Handle Hidden Fields
 		const rows = project_doc.custom_hidden_waybill_fields || [];
+		const project_hidden = {};
 		rows.forEach((row) => {
 			const target_field = row.field;
+			if (!target_field) return;
+			project_hidden[target_field] = true;
 			if (frm.fields_dict[target_field]) {
 				frm.set_df_property(target_field, "hidden", 1);
 			}
 		});
+		frm._fleeto_project_hidden_waybill_fields = project_hidden;
 
 		// 2. Handle Mandatory Waybill Fields
 		const mandatory_fields = parse_multiselect_fields(
@@ -6514,6 +6656,14 @@ function apply_project_field_visibility(frm) {
 				frm.set_df_property(fieldname, "reqd", 1);
 			}
 		});
+
+		// 3. Monthly Basic + Chargeable layout
+		apply_monthly_chargeable_waybill_layout(frm, frm._fleeto_transportation_system);
+		setup_way_bill_status_ui(frm);
+		const default_status = get_default_way_bill_status(frm);
+		if (frm.doc.docstatus === 0 && (frm.doc.status || "").trim() !== default_status) {
+			silent_set_value(frm, "status", default_status);
+		}
 	});
 }
 

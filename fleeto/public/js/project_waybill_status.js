@@ -6,6 +6,8 @@ const WAY_BILL_STATUS_COLORS = {
 	Loading: "yellow",
 	Arrive: "purple",
 	Delivered: "green",
+	Open: "blue",
+	Closed: "green",
 	Canceled: "red",
 	Cancel: "red",
 };
@@ -13,6 +15,12 @@ const WAY_BILL_STATUS_COLORS = {
 fleeto.way_bill.get_default_status = function (doc) {
 	if (doc.docstatus === 2) {
 		return "Canceled";
+	}
+	if (
+		(doc.waybill_type || "").trim() === "Chargeable" &&
+		(doc._fleeto_transportation_system || "").trim() === "Monthly Basic"
+	) {
+		return "Open";
 	}
 	return "Create";
 };

@@ -107,6 +107,7 @@ def sync_trip_allocation(
 
 # 	sync_live_project_for_way_bill(way_bill, pending_way_bill=pending_way_bill)
 
+
 def sync_trip_allocation_for_way_bill(way_bill, previous=None):
 	pending_way_bill = None
 	if getattr(way_bill, "name", None):
@@ -135,6 +136,7 @@ def sync_trip_allocation_for_way_bill(way_bill, previous=None):
 
 	sync_live_project_for_way_bill(way_bill, pending_way_bill=pending_way_bill)
 
+
 def _restore_fleet_live_project(vehicle: str | None = None, driver: str | None = None):
 	"""A vehicle/driver was taken off a waybill: put its live project back to its
 	active assignment's project (or clear it), unless it is on another open trip."""
@@ -158,6 +160,7 @@ def _restore_fleet_live_project(vehicle: str | None = None, driver: str | None =
 				frappe.db.get_value("Fleet Truck Driver Assign", assignment, "project")
 			)
 		frappe.db.set_value("Driver", driver, "custom_live_project", project)
+
 
 def sync_all_trip_allocations():
 	vehicles = frappe.get_all("Vehicle", pluck="name")
@@ -618,7 +621,9 @@ def sync_live_project_for_way_bill(way_bill, pending_way_bill: tuple[str, str] |
 	if not live_project:
 		return
 
-	vehicle = None if cint(getattr(way_bill, "outsource_transport", 0)) else getattr(way_bill, "vehicle", None)
+	vehicle = (
+		None if cint(getattr(way_bill, "outsource_transport", 0)) else getattr(way_bill, "vehicle", None)
+	)
 	_set_live_project_on_fleet(
 		vehicle=vehicle,
 		driver=getattr(way_bill, "driver", None),
@@ -1737,6 +1742,11 @@ def vehicle_query_for_way_bill(doctype, txt, searchfield, start, page_len, filte
 	company = (filters.get("company") or "").strip()
 	current_vehicle = (filters.get("current_vehicle") or "").strip()
 
+	if cint(filters.get("monthly_chargeable")):
+		return _vehicle_query_for_monthly_chargeable(
+			txt, start, page_len, project=project, company=company, current_vehicle=current_vehicle
+		)
+
 	scoped = _way_bill_has_fleet_scope(project, customer)
 
 	assigned_vehicles = _get_project_assigned_vehicle_names(project, customer, company)
@@ -1774,6 +1784,38 @@ def vehicle_query_for_way_bill(doctype, txt, searchfield, start, page_len, filte
 		LIMIT %(start)s, %(page_len)s
 		""",
 		params,
+	)
+
+
+def _vehicle_query_for_monthly_chargeable(
+	txt, start, page_len, *, project: str, company: str = "", current_vehicle: str = ""
+):
+	from fleeto.api.project_waybill import get_project_custom_assigned_truck_vehicles
+
+	project = (project or "").strip()
+	current_vehicle = (current_vehicle or "").strip()
+	if not project:
+		return []
+
+	names = _unique_names([*get_project_custom_assigned_truck_vehicles(project), current_vehicle])
+	if not names:
+		return []
+
+	return frappe.db.sql(
+		"""
+		SELECT name, license_plate
+		FROM `tabVehicle`
+		WHERE name IN %(names)s
+			AND (name LIKE %(txt)s OR license_plate LIKE %(txt)s)
+		ORDER BY name
+		LIMIT %(start)s, %(page_len)s
+		""",
+		{
+			"names": tuple(names),
+			"txt": f"%{txt}%",
+			"start": start,
+			"page_len": page_len,
+		},
 	)
 
 

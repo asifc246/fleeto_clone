@@ -3,8 +3,9 @@ from frappe import _
 from frappe.utils import cint, now_datetime
 
 WAY_BILL_STATUS_ORDER = ("Create", "Loading", "Leave", "Arrive", "Delivered")
+MONTHLY_WAY_BILL_STATUS_ORDER = ("Open", "Closed")
 WAY_BILL_CANCELED_STATUS = "Canceled"
-WAY_BILL_TERMINAL_STATUSES = frozenset({"Delivered", WAY_BILL_CANCELED_STATUS, "Completed"})
+WAY_BILL_TERMINAL_STATUSES = frozenset({"Delivered", "Closed", WAY_BILL_CANCELED_STATUS, "Completed"})
 LEGACY_CANCELED_STATUS = "Cancel"
 WAY_BILL_STATUS_TIMESTAMP_FIELDS = {
 	"Loading": "loading_arrival_time",
@@ -14,8 +15,137 @@ WAY_BILL_STATUS_TIMESTAMP_FIELDS = {
 }
 
 
-def _normalize_way_bill_status(status: str | None) -> str:
-	normalized = (status or "").strip() or "Create"
+def is_monthly_chargeable_waybill(way_bill) -> bool:
+	waybill_type = (getattr(way_bill, "waybill_type", None) or "").strip()
+	if waybill_type != "Chargeable":
+		return False
+	project = (getattr(way_bill, "project", None) or "").strip()
+	if not project:
+		return False
+	if not frappe.get_meta("Project").has_field("custom_transportation_system"):
+		return False
+	transport = frappe.db.get_value("Project", project, "custom_transportation_system")
+	return (transport or "").strip() == "Monthly Basic"
+
+
+def get_way_bill_status_order(way_bill=None) -> tuple[str, ...]:
+	if way_bill is not None and is_monthly_chargeable_waybill(way_bill):
+		return MONTHLY_WAY_BILL_STATUS_ORDER
+	return WAY_BILL_STATUS_ORDER
+
+
+def get_default_way_bill_status(way_bill=None) -> str:
+	if way_bill is not None and is_monthly_chargeable_waybill(way_bill):
+		return "Open"
+	return "Create"
+
+
+MONTHLY_OPEN_BLOCKED_STATUSES = frozenset(
+	{"Closed", WAY_BILL_CANCELED_STATUS, LEGACY_CANCELED_STATUS, "Delivered", "Completed"}
+)
+
+
+def get_project_custom_assigned_truck_vehicles(project: str) -> list[str]:
+	project = (project or "").strip()
+	if not project:
+		return []
+	if not frappe.get_meta("Project").has_field("custom_assigned_trucks"):
+		return []
+	return [
+		(vehicle or "").strip()
+		for vehicle in frappe.get_all(
+			"Assigned Truck",
+			filters={
+				"parent": project,
+				"parenttype": "Project",
+				"parentfield": "custom_assigned_trucks",
+			},
+			pluck="vehicle",
+			distinct=True,
+		)
+		if (vehicle or "").strip()
+	]
+
+
+def validate_monthly_chargeable_vehicle_open(way_bill) -> None:
+	"""One vehicle may have only one open Monthly Chargeable waybill at a time."""
+	if int(getattr(way_bill, "docstatus", 0) or 0) == 2:
+		return
+	if not is_monthly_chargeable_waybill(way_bill):
+		return
+
+	status = _normalize_way_bill_status(getattr(way_bill, "status", None), way_bill)
+	if status in MONTHLY_OPEN_BLOCKED_STATUSES:
+		return
+
+	vehicle = (getattr(way_bill, "vehicle", None) or "").strip()
+	if not vehicle:
+		frappe.throw(
+			_("Vehicle is required for Monthly Chargeable waybills."),
+			title=_("Vehicle Required"),
+		)
+
+	project = (getattr(way_bill, "project", None) or "").strip()
+	assigned = set(get_project_custom_assigned_truck_vehicles(project))
+	if vehicle not in assigned:
+		frappe.throw(
+			_("Vehicle {0} is not on Assigned Trucks for project {1}.").format(
+				frappe.bold(vehicle), frappe.bold(project)
+			),
+			title=_("Vehicle Not Assigned"),
+		)
+
+	exclude = (getattr(way_bill, "name", None) or "").strip()
+	params = {"vehicle": vehicle, "exclude": exclude or ""}
+	existing = frappe.db.sql(
+		"""
+		SELECT pwb.name, pwb.project, pwb.status
+		FROM `tabProject Waybill` pwb
+		INNER JOIN `tabProject` p ON p.name = pwb.project
+		WHERE pwb.vehicle = %(vehicle)s
+			AND pwb.docstatus < 2
+			AND pwb.waybill_type = 'Chargeable'
+			AND IFNULL(p.custom_transportation_system, '') = 'Monthly Basic'
+			AND IFNULL(pwb.status, '') NOT IN ('Closed', 'Canceled', 'Cancel', 'Delivered', 'Completed')
+			AND (%(exclude)s = '' OR pwb.name != %(exclude)s)
+		ORDER BY pwb.creation DESC
+		LIMIT 1
+		""",
+		params,
+		as_dict=True,
+	)
+	if not existing:
+		return
+
+	row = existing[0]
+	other_name = row.name
+	other_project = (row.project or "").strip()
+	if other_project and project and other_project == project:
+		frappe.throw(
+			_(
+				"Close Monthly Chargeable waybill {0} for vehicle {1} on this project before creating another."
+			).format(
+				frappe.bold(other_name),
+				frappe.bold(vehicle),
+			),
+			title=_("Previous Waybill Still Open"),
+		)
+
+	frappe.throw(
+		_(
+			"Vehicle {0} already has open Monthly Chargeable waybill {1} on project {2}. "
+			"Close it before using this vehicle on another project."
+		).format(
+			frappe.bold(vehicle),
+			frappe.bold(other_name),
+			frappe.bold(other_project or _("Unknown")),
+		),
+		title=_("Vehicle Already Open"),
+	)
+
+
+def _normalize_way_bill_status(status: str | None, way_bill=None) -> str:
+	normalized = (status or "").strip() or get_default_way_bill_status(way_bill)
 	if normalized == LEGACY_CANCELED_STATUS:
 		return WAY_BILL_CANCELED_STATUS
 	return normalized
@@ -29,28 +159,30 @@ def get_terminal_way_bill_status_filter_values() -> list[str]:
 	return sorted(WAY_BILL_TERMINAL_STATUSES | {LEGACY_CANCELED_STATUS})
 
 
-def _status_index(status: str) -> int | None:
+def _status_index(status: str, way_bill=None) -> int | None:
+	order = get_way_bill_status_order(way_bill)
 	try:
-		return WAY_BILL_STATUS_ORDER.index(status)
+		return order.index(status)
 	except ValueError:
 		return None
 
 
-def get_next_way_bill_status(current_status: str | None) -> str | None:
-	current = _normalize_way_bill_status(current_status)
+def get_next_way_bill_status(current_status: str | None, way_bill=None) -> str | None:
+	current = _normalize_way_bill_status(current_status, way_bill)
 	if current in WAY_BILL_TERMINAL_STATUSES:
 		return None
 
-	status_index = _status_index(current)
-	if status_index is None or status_index + 1 >= len(WAY_BILL_STATUS_ORDER):
+	order = get_way_bill_status_order(way_bill)
+	status_index = _status_index(current, way_bill)
+	if status_index is None or status_index + 1 >= len(order):
 		return None
 
-	return WAY_BILL_STATUS_ORDER[status_index + 1]
+	return order[status_index + 1]
 
 
-def get_allowed_way_bill_statuses(current_status: str | None) -> list[str]:
-	current = _normalize_way_bill_status(current_status)
-	next_status = get_next_way_bill_status(current)
+def get_allowed_way_bill_statuses(current_status: str | None, way_bill=None) -> list[str]:
+	current = _normalize_way_bill_status(current_status, way_bill)
+	next_status = get_next_way_bill_status(current, way_bill)
 	if next_status:
 		return [current, next_status]
 	return [current]
@@ -58,9 +190,10 @@ def get_allowed_way_bill_statuses(current_status: str | None) -> list[str]:
 
 def validate_way_bill_status_transition(way_bill) -> None:
 	docstatus = int(getattr(way_bill, "docstatus", 0) or 0)
+	monthly = is_monthly_chargeable_waybill(way_bill)
 
 	if docstatus == 0:
-		way_bill.status = "Create"
+		way_bill.status = get_default_way_bill_status(way_bill)
 		return
 
 	if docstatus == 2:
@@ -70,16 +203,24 @@ def validate_way_bill_status_transition(way_bill) -> None:
 	if way_bill.is_new():
 		return
 
+	# Submitted monthly chargeable waybills start at Open.
+	if monthly and _normalize_way_bill_status(way_bill.status, way_bill) in ("Create", "Loading", ""):
+		way_bill.status = "Open"
+
 	previous = way_bill.get_doc_before_save()
 	if not previous:
 		return
 
-	previous_status = _normalize_way_bill_status(previous.status)
-	new_status = _normalize_way_bill_status(way_bill.status)
+	previous_status = _normalize_way_bill_status(previous.status, way_bill)
+	new_status = _normalize_way_bill_status(way_bill.status, way_bill)
 	if previous_status == new_status:
 		return
 
-	next_status = get_next_way_bill_status(previous_status)
+	# Allow first save after enabling monthly chargeable to jump Create -> Open.
+	if monthly and previous_status == "Create" and new_status == "Open":
+		return
+
+	next_status = get_next_way_bill_status(previous_status, way_bill)
 	if new_status != next_status:
 		if previous_status in WAY_BILL_TERMINAL_STATUSES:
 			message = _("Status cannot be changed after Project Waybill is {0}.").format(previous_status)
@@ -159,8 +300,8 @@ def advance_way_bill_status(
 	if int(way_bill.docstatus or 0) != 1:
 		frappe.throw(_("Project Waybill must be submitted before status can be advanced."))
 
-	current_status = _normalize_way_bill_status(way_bill.status)
-	expected_next = get_next_way_bill_status(current_status)
+	current_status = _normalize_way_bill_status(way_bill.status, way_bill)
+	expected_next = get_next_way_bill_status(current_status, way_bill)
 
 	if not expected_next:
 		frappe.throw(_("Project Waybill status cannot be advanced from {0}.").format(current_status))
@@ -168,7 +309,7 @@ def advance_way_bill_status(
 	if new_status is None or not (new_status or "").strip():
 		requested_status = expected_next
 	else:
-		requested_status = _normalize_way_bill_status(new_status)
+		requested_status = _normalize_way_bill_status(new_status, way_bill)
 
 	if requested_status != expected_next:
 		frappe.throw(_("Next status must be {0}.").format(expected_next))
@@ -223,7 +364,7 @@ def advance_way_bill_status(
 
 	return {
 		"status": way_bill.status,
-		"next_status": get_next_way_bill_status(way_bill.status),
+		"next_status": get_next_way_bill_status(way_bill.status, way_bill),
 		"created_eirs": created_eirs,
 	}
 

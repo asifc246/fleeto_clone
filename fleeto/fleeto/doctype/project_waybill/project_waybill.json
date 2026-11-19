@@ -2,7 +2,7 @@
  "actions": [],
  "allow_rename": 1,
  "autoname": "PWB-.YYYY.-.#####",
- "creation": "2026-06-12 19:30:33.335317",
+ "creation": "2026-11-17 12:04:13.038137",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -37,10 +37,9 @@
   "operation_template",
   "shipment_number",
   "transportion_system_section",
-  "end",
   "start",
-  "vechie",
-  "table_nrgx",
+  "end",
+  "monthly_items",
   "section_break_fleet",
   "driver",
   "driver_name",
@@ -197,7 +196,7 @@
    "in_standard_filter": 1,
    "label": "Status",
    "no_copy": 1,
-   "options": "Create\nLoading\nLeave\nArrive\nDelivered\nCanceled\nDamaged\nInvoiced",
+   "options": "Create\nLoading\nLeave\nArrive\nDelivered\nOpen\nClosed\nCanceled\nDamaged\nInvoiced",
    "read_only": 1
   },
   {
@@ -1072,21 +1071,17 @@
    "label": "Start"
   },
   {
-   "fieldname": "table_nrgx",
-   "fieldtype": "Table",
-   "options": "Sales Invoice Item"
-  },
-  {
-   "fieldname": "vechie",
-   "fieldtype": "Link",
-   "label": "Vechie",
-   "options": "Vehicle"
-  },
-  {
    "fieldname": "transportion_system_section",
    "fieldtype": "Section Break",
    "hidden": 1,
    "label": "Transportion System"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "monthly_items",
+   "fieldtype": "Table",
+   "label": "Monthly Items",
+   "options": "Waybill Monthly Item"
   }
  ],
  "grid_page_length": 50,
@@ -1098,7 +1093,7 @@
    "link_fieldname": "project_waybill"
   }
  ],
- "modified": "2026-11-16 15:12:31.662290",
+ "modified": "2026-11-17 12:09:23.160848",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",

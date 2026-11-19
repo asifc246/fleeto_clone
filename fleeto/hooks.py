@@ -69,7 +69,10 @@ doc_events = {
 		"on_cancel": "fleeto.api.driver_payment.on_payment_entry_cancel",
 	},
 	"Project": {
-		"validate": "fleeto.api.project_route.validate_project_routes",
+		"validate": [
+			"fleeto.api.project_route.validate_project_routes",
+			"fleeto.api.monthly_chargeable.validate_project_monthly_chargeable",
+		],
 	},
 	"Sales Order": {
 		"validate": "fleeto.api.project_booking.validate_sales_order_routes",
