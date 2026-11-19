@@ -35,6 +35,8 @@ const ALL_ACTIVITIES = [
     "Live Loading"
 ];
 
+const MATERIAL_ACTIVITIES = ["", "Inbound", "Outbound", "Direct"];
+
 frappe.ui.form.on("Sales Order", {
     onload(frm){
         set_fleet_queries(frm);
@@ -332,6 +334,8 @@ if (frm.doc.docstatus === 1) {
 
     custom_booking_project(frm) {
         apply_project_field_visibility(frm);
+        frm._fleet_op_project = null;          // invalidate cache
+        update_activity_options(frm);
         if (frm.doc.custom_booking_project) {
             frappe.db.get_value('Project', frm.doc.custom_booking_project, 'customer')
                 .then(r => {
@@ -351,6 +355,8 @@ if (frm.doc.docstatus === 1) {
     },
 
     project(frm) {
+        frm._fleet_op_project = null;
+        update_activity_options(frm);
         if (frm.doc.custom_operation_template && !frm.doc.custom_booking_project) {
             frm.trigger("custom_operation_template");
         }
@@ -372,11 +378,20 @@ if (frm.doc.docstatus === 1) {
     custom_route_details_add(frm) {
         calculate_booking_route_totals(frm);
         render_activity_details(frm);
+        update_activity_options(frm);
     },
 
     custom_route_details_remove(frm) {
         calculate_booking_route_totals(frm);
         render_activity_details(frm);
+        update_activity_options(frm);
+    },
+
+    custom_material_details_add(frm) { 
+        update_activity_options(frm); 
+    },
+    custom_material_details_remove(frm) { 
+        update_activity_options(frm); 
     },
 
     customer: function(frm) {
@@ -625,30 +640,86 @@ frappe.ui.form.on("Booking Material Details",{
     }
 })
 
-function update_activity_options(frm) {
-    let rows = frm.doc.custom_route_details || [];
-    let material_rows = frm.doc.custom_material_details || [];
-    let has_materials = material_rows.length > 0;
+// function update_activity_options(frm) {
+//     let rows = frm.doc.custom_route_details || [];
+//     let material_rows = frm.doc.custom_material_details || [];
+//     let has_materials = material_rows.length > 0;
+
+//     let allowed_options;
+
+//     if (has_materials) {
+//         // Condition: When custom_material_details is not empty
+//         allowed_options = ["", "Inbound", "Outbound","Direct"];
+//     } else {
+//         // Fallback to your existing logic when material table is empty
+//         let first_selected = rows.find(r => r.activity);
+//         if (first_selected) {
+//             let is_damage = first_selected.activity.trim().startsWith("Damage");
+//             allowed_options = is_damage ? DAMAGE_ACTIVITIES : STANDARD_ACTIVITIES;
+//         } else {
+//             allowed_options = ALL_ACTIVITIES;
+//         }
+//     }
+
+//     // Set options on the child table field definition
+//     frm.set_df_property("custom_route_details", "options", allowed_options.join("\n"), frm.doc.name, "activity");
+//     frm.refresh_field("custom_route_details");
+// }
+
+// Reads Project.custom_fleet_operation_type (cached per project)
+function get_fleet_operation_type(frm) {
+    const project = frm.doc.custom_booking_project || frm.doc.project;
+    if (!project) {
+        frm._fleet_op_project = "";
+        frm._fleet_op_type = "";
+        return Promise.resolve("");
+    }
+    if (frm._fleet_op_project === project && frm._fleet_op_type !== undefined) {
+        return Promise.resolve(frm._fleet_op_type);
+    }
+    return frappe.db
+        .get_value("Project", project, "custom_fleet_operation_type")
+        .then(r => {
+            frm._fleet_op_project = project;
+            frm._fleet_op_type = (r.message && r.message.custom_fleet_operation_type) || "";
+            return frm._fleet_op_type;
+        });
+}
+
+async function update_activity_options(frm) {
+    const grid = frm.fields_dict.custom_route_details?.grid;
+    if (!grid) return;
+
+    const fleet_type = await get_fleet_operation_type(frm);
+    const rows = frm.doc.custom_route_details || [];
 
     let allowed_options;
-
-    if (has_materials) {
-        // Condition: When custom_material_details is not empty
-        allowed_options = ["", "Inbound", "Outbound","Direct"];
+    if (fleet_type === "Material") {
+        allowed_options = MATERIAL_ACTIVITIES;
     } else {
-        // Fallback to your existing logic when material table is empty
-        let first_selected = rows.find(r => r.activity);
+        const first_selected = rows.find(r => r.activity);
         if (first_selected) {
-            let is_damage = first_selected.activity.trim().startsWith("Damage");
+            const is_damage = first_selected.activity.trim().startsWith("Damage");
             allowed_options = is_damage ? DAMAGE_ACTIVITIES : STANDARD_ACTIVITIES;
         } else {
             allowed_options = ALL_ACTIVITIES;
         }
     }
 
-    // Set options on the child table field definition
-    frm.set_df_property("custom_route_details", "options", allowed_options.join("\n"), frm.doc.name, "activity");
-    frm.refresh_field("custom_route_details");
+    const opts = allowed_options.join("\n");
+    const df = grid.get_docfield("activity");
+    if (df && df.options === opts) return; // nothing changed, avoid re-render/focus loss
+
+    grid.update_docfield_property("activity", "options", opts);
+    grid.refresh();
+}
+
+// Blank out an activity that isn't valid for the current project type
+function sanitize_activity(frm, activity) {
+    if (frm._fleet_op_type === "Material") {
+        return MATERIAL_ACTIVITIES.includes(activity) ? activity : "";
+    }
+    return activity || "";
 }
 
 function check_master_flags(frm) {
