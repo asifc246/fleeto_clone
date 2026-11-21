@@ -13,11 +13,18 @@ def execute(filters=None):
     group_by = filters.get("group_by", "None")
 
     if group_by == "Creator":
-        data = group_data_by_key(raw_data, group_key="created_by_full_name", default_label=_("Unknown Creator"))
+        data = group_data_by_key(
+            raw_data,
+            group_key="created_by_full_name",
+            default_label=_("Unknown Creator"),
+        )
     elif group_by == "Vehicle":
-        data = group_data_by_key(raw_data, group_key="vehicle", default_label=_("Unassigned Vehicle"))
+        data = group_data_by_key(
+            raw_data,
+            group_key="vehicle",
+            default_label=_("Unassigned Vehicle"),
+        )
     else:
-        # Flat view
         data = []
         for row in raw_data:
             flat_row = dict(row)
@@ -30,62 +37,6 @@ def execute(filters=None):
     report_summary = get_report_summary(raw_data)
 
     return columns, data, None, None, report_summary
-
-
-def group_data_by_key(raw_data, group_key, default_label):
-    if not raw_data:
-        return []
-
-    from collections import OrderedDict
-
-    grouped = OrderedDict()
-    for row in raw_data:
-        key_val = row.get(group_key) or default_label
-        grouped.setdefault(key_val, []).append(row)
-
-    final_data = []
-
-    for group_title, items in grouped.items():
-        subtotal_original = sum(flt(item.get("diesel_original")) for item in items)
-        subtotal_extra = sum(flt(item.get("diesel_extra")) for item in items)
-        subtotal_deduction = sum(flt(item.get("diesel_deduction")) for item in items)
-        subtotal_final = sum(flt(item.get("diesel_final")) for item in items)
-        subtotal_paid = sum(flt(item.get("paid_amount")) for item in items)
-        subtotal_outstanding = sum(flt(item.get("outstanding_amount")) for item in items)
-        currency = items[0].get("currency") if items else ""
-
-        # Parent subtotal row
-        header_row = {
-            "name": f"{group_title}_header",
-            "way_bill": f"<b>{group_title} ({len(items)})</b>",
-            "diesel_original": subtotal_original,
-            "diesel_extra": subtotal_extra,
-            "diesel_deduction": subtotal_deduction,
-            "diesel_final": subtotal_final,
-            "paid_amount": subtotal_paid,
-            "outstanding_amount": subtotal_outstanding,
-            "currency": currency,
-            "indent": 0,
-            "has_value": True,
-        }
-
-        # Keep the group label clear in its own column as well
-        if group_key == "vehicle":
-            header_row["vehicle"] = f"<b>{group_title}</b>"
-        elif group_key == "created_by_full_name":
-            header_row["created_by_full_name"] = f"<b>{group_title}</b>"
-
-        final_data.append(header_row)
-
-        # Child transactions
-        for item in items:
-            child_row = dict(item)
-            child_row["indent"] = 1
-            final_data.append(child_row)
-
-    # Append bottom Grand Total row
-    final_data.append(get_total_row(raw_data))
-    return final_data
 
 
 def get_columns():
@@ -181,7 +132,6 @@ def get_columns():
 
 
 def get_conditions(filters):
-    # docstatus < 2 excludes cancelled Fleet Trip Expenses
     conditions = ["fte.docstatus < 2", "fte.expense_type = 'Diesel'"]
     values = {}
 
@@ -228,62 +178,12 @@ def get_conditions(filters):
 def get_raw_data(filters):
     conditions, values = get_conditions(filters)
 
-    return frappe.db.sql(
-        f"""
-        SELECT
-            fte.way_bill,
-            fte.way_bill AS name,
-            MAX(fte.posting_date) AS posting_date,
-            MAX(fte.vehicle) AS vehicle,
-            COALESCE(MAX(d.full_name), MAX(fte.driver)) AS driver_full_name,
-            COALESCE(MAX(pw.diesel_original), 0.0) AS diesel_original,
-            COALESCE(MAX(pw.diesel_extra), 0.0) AS diesel_extra,
-            COALESCE(MAX(pw.diesel_deduction), 0.0) AS diesel_deduction,
-            COALESCE(MAX(pw.diesel_final), 0.0) AS diesel_final,
-            SUM(fte.amount) AS amount,
-            SUM(fte.paid_amount) AS paid_amount,
-            CASE 
-                WHEN COALESCE(MAX(pw.diesel_final), 0.0) > SUM(fte.paid_amount) 
-                THEN (COALESCE(MAX(pw.diesel_final), 0.0) - SUM(fte.paid_amount))
-                ELSE 0.0
-            END AS outstanding_amount,
-            CASE 
-                WHEN SUM(fte.paid_amount) <= 0 THEN 'Unpaid'
-                WHEN SUM(fte.paid_amount) >= COALESCE(MAX(pw.diesel_final), 0.0) AND COALESCE(MAX(pw.diesel_final), 0.0) > 0 THEN 'Paid'
-                ELSE 'Partially Paid'
-            END AS payment_status,
-            COALESCE(MAX(u_create.full_name), MAX(fte.owner)) AS created_by_full_name,
-            MAX(fte.currency) AS currency,
-            MAX(fte.project) AS project
-        FROM
-            `tabFleet Trip Expense` fte
-        INNER JOIN
-            `tabProject Waybill` pw ON TRIM(fte.way_bill) = TRIM(pw.name) AND pw.docstatus < 2
-        LEFT JOIN
-            `tabDriver` d ON fte.driver = d.name
-        LEFT JOIN
-            `tabUser` u_create ON fte.owner = u_create.name
-        {conditions}
-        GROUP BY
-            fte.way_bill
-        ORDER BY
-            posting_date DESC, fte.way_bill DESC
-    """,
-        values,
-        as_dict=1,
-    )
-
-
-def get_raw_data(filters):
-    conditions, values = get_conditions(filters)
-
     pw_columns = frappe.db.get_table_columns("Project Waybill")
     status_condition = ""
     if "status" in pw_columns:
         status_condition = "AND (pw.status != 'Cancelled' OR pw.status IS NULL)"
 
-    return frappe.db.sql(
-        f"""
+    query = f"""
         SELECT
             fte.way_bill,
             fte.way_bill AS name,
@@ -296,24 +196,56 @@ def get_raw_data(filters):
             COALESCE(MAX(pw.diesel_final), 0.0) AS diesel_final,
             SUM(fte.amount) AS amount,
 
-            -- Paid amount capped at diesel_final (shows 16.77 instead of 23.29)
             CASE 
-                WHEN COALESCE(MAX(pw.diesel_final), 0.0) > 0 AND SUM(fte.paid_amount) > MAX(pw.diesel_final) 
+                WHEN COUNT(CASE WHEN fte.payment_status = 'Paid' THEN 1 END) = COUNT(fte.name) 
+                     AND COUNT(fte.name) > 0 
+                     AND COALESCE(MAX(pw.diesel_final), 0.0) > 0
                     THEN MAX(pw.diesel_final)
+
+                WHEN (SUM(fte.paid_amount) * 1.15) >= (COALESCE(MAX(pw.diesel_final), 0.0) - 0.05) 
+                     AND COALESCE(MAX(pw.diesel_final), 0.0) > 0
+                    THEN MAX(pw.diesel_final)
+
+                WHEN SUM(fte.paid_amount) >= COALESCE(MAX(pw.diesel_final), 0.0) 
+                     AND COALESCE(MAX(pw.diesel_final), 0.0) > 0
+                    THEN MAX(pw.diesel_final)
+
                 ELSE SUM(fte.paid_amount)
             END AS paid_amount,
 
-            -- Outstanding amount
             CASE 
-                WHEN COALESCE(MAX(pw.diesel_final), 0.0) > SUM(fte.paid_amount) 
+                WHEN COUNT(CASE WHEN fte.payment_status = 'Paid' THEN 1 END) = COUNT(fte.name) 
+                     AND COUNT(fte.name) > 0 
+                    THEN 0.0
+
+                WHEN (SUM(fte.paid_amount) * 1.15) >= (COALESCE(MAX(pw.diesel_final), 0.0) - 0.05) 
+                    THEN 0.0
+
+                WHEN SUM(fte.paid_amount) >= COALESCE(MAX(pw.diesel_final), 0.0) 
+                    THEN 0.0
+
+                WHEN COALESCE(MAX(pw.diesel_final), 0.0) > SUM(fte.paid_amount)
                     THEN (COALESCE(MAX(pw.diesel_final), 0.0) - SUM(fte.paid_amount))
+
                 ELSE 0.0
             END AS outstanding_amount,
 
-            -- Payment Status
             CASE 
-                WHEN SUM(fte.paid_amount) <= 0 THEN 'Unpaid'
-                WHEN SUM(fte.paid_amount) >= COALESCE(MAX(pw.diesel_final), 0.0) AND COALESCE(MAX(pw.diesel_final), 0.0) > 0 THEN 'Paid'
+                WHEN COUNT(CASE WHEN fte.payment_status = 'Paid' THEN 1 END) = COUNT(fte.name) 
+                     AND COUNT(fte.name) > 0 
+                    THEN 'Paid'
+
+                WHEN (SUM(fte.paid_amount) * 1.15) >= (COALESCE(MAX(pw.diesel_final), 0.0) - 0.05) 
+                     AND COALESCE(MAX(pw.diesel_final), 0.0) > 0
+                    THEN 'Paid'
+
+                WHEN SUM(fte.paid_amount) >= COALESCE(MAX(pw.diesel_final), 0.0) 
+                     AND COALESCE(MAX(pw.diesel_final), 0.0) > 0
+                    THEN 'Paid'
+
+                WHEN SUM(fte.paid_amount) <= 0 
+                    THEN 'Unpaid'
+
                 ELSE 'Partially Paid'
             END AS payment_status,
 
@@ -337,10 +269,63 @@ def get_raw_data(filters):
             fte.way_bill
         ORDER BY
             posting_date DESC, fte.way_bill DESC
-    """,
-        values,
-        as_dict=1,
-    )
+    """
+
+    return frappe.db.sql(query, values, as_dict=1)
+
+
+def group_data_by_key(raw_data, group_key, default_label):
+    if not raw_data:
+        return []
+
+    from collections import OrderedDict
+
+    grouped = OrderedDict()
+    for row in raw_data:
+        key_val = row.get(group_key) or default_label
+        grouped.setdefault(key_val, []).append(row)
+
+    final_data = []
+
+    for group_title, items in grouped.items():
+        subtotal_original = sum(flt(item.get("diesel_original")) for item in items)
+        subtotal_extra = sum(flt(item.get("diesel_extra")) for item in items)
+        subtotal_deduction = sum(flt(item.get("diesel_deduction")) for item in items)
+        subtotal_final = sum(flt(item.get("diesel_final")) for item in items)
+        subtotal_paid = sum(flt(item.get("paid_amount")) for item in items)
+        subtotal_outstanding = sum(flt(item.get("outstanding_amount")) for item in items)
+        currency = items[0].get("currency") if items else ""
+
+        header_row = {
+            "name": f"{group_title}_header",
+            "way_bill": f"<b>{group_title} ({len(items)})</b>",
+            "diesel_original": subtotal_original,
+            "diesel_extra": subtotal_extra,
+            "diesel_deduction": subtotal_deduction,
+            "diesel_final": subtotal_final,
+            "paid_amount": subtotal_paid,
+            "outstanding_amount": subtotal_outstanding,
+            "currency": currency,
+            "indent": 0,
+            "has_value": True,
+        }
+
+        if group_key == "vehicle":
+            header_row["vehicle"] = f"<b>{group_title}</b>"
+        elif group_key == "created_by_full_name":
+            header_row["created_by_full_name"] = f"<b>{group_title}</b>"
+
+        final_data.append(header_row)
+
+        for item in items:
+            child_row = dict(item)
+            child_row["indent"] = 1
+            final_data.append(child_row)
+
+    final_data.append(get_total_row(raw_data))
+    return final_data
+
+
 def get_total_row(raw_data):
     total_original = sum(flt(row.get("diesel_original")) for row in raw_data)
     total_extra = sum(flt(row.get("diesel_extra")) for row in raw_data)
