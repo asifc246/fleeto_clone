@@ -1,14 +1,17 @@
 frappe.ui.form.on("Project Waybill", {
 	refresh(frm) {
-		if (!frm.is_new()) {
-			frm.add_custom_button(
-				__("EIR"),
-				() => {
-					frm.events.create_eir_from_waybill(frm);
-				},
-				__("Create")
-			);
-		}
+		frm.remove_custom_button(__("EIR"), __("Create"));
+		frm.remove_custom_button(__("EIR"));
+		if (frm.is_new()) return;
+		if ((frm.doc.waybill_type || "").trim() === "Chargeable") return;
+
+		frm.add_custom_button(
+			__("EIR"),
+			() => {
+				frm.events.create_eir_from_waybill(frm);
+			},
+			__("Create"),
+		);
 	},
 
 	create_eir_from_waybill(frm) {
@@ -22,7 +25,7 @@ frappe.ui.form.on("Project Waybill", {
 			frm.events.prompt_eir_remarks_then_route(
 				frm,
 				row.container_number,
-				row.container_type
+				row.container_type,
 			);
 			return;
 		}
@@ -48,17 +51,17 @@ frappe.ui.form.on("Project Waybill", {
 			],
 			(values) => {
 				const selected_row = frm.doc.containers.find(
-					(row) => row.container_number === values.container_number
+					(row) => row.container_number === values.container_number,
 				);
 				frm.events.route_to_eir(
 					frm,
 					selected_row.container_number,
 					selected_row.container_type,
-					values.eir_remarks
+					values.eir_remarks,
 				);
 			},
 			__("Create EIR"),
-			__("Create")
+			__("Create"),
 		);
 	},
 
@@ -75,7 +78,7 @@ frappe.ui.form.on("Project Waybill", {
 				frm.events.route_to_eir(frm, container_number, container_type, values.eir_remarks);
 			},
 			__("EIR Remarks"),
-			__("Continue")
+			__("Continue"),
 		);
 	},
 

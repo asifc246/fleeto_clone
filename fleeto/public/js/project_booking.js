@@ -229,6 +229,8 @@ if (frm.doc.docstatus === 1) {
 
         choice_dialog.show();
     }, __('Create'));
+
+    setup_container_chargeable_booking_buttons(frm);
 }
 
         setup_cro_search_autocomplete(frm)
@@ -3227,4 +3229,406 @@ function setPostSubmitFieldPermission(frm, fieldname, allowedRole) {
 		frm.set_df_property(fieldname, "read_only", canEdit ? 0 : 1);
 		frm.refresh_field(fieldname);
 	}
+}
+
+function setup_container_chargeable_booking_buttons(frm) {
+    frm.page.remove_inner_button(__("Chargeable Waybill"), __("Create"));
+    frm.page.remove_inner_button(__("Bulk Chargeable Waybills"), __("Create"));
+
+    const project = (frm.doc.custom_booking_project || frm.doc.project || "").trim();
+    if (!project) return;
+
+    frappe.db.get_value("Project", project, "custom_transportation_system", (r) => {
+        const system = (r && r.custom_transportation_system) || "";
+        if ((system || "").trim() !== "Container Movement") return;
+
+        frm.add_custom_button(
+            __("Chargeable Waybill"),
+            () => open_container_chargeable_create_dialog(frm),
+            __("Create"),
+        );
+    });
+}
+
+function pwb_chargeable_method_styles() {
+    return `
+        <style>
+            .pwb-method-grid {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 14px;
+                margin: 5px 0 10px 0;
+            }
+            .pwb-method-card {
+                border: 2px solid var(--border-color, #e2e8f0);
+                border-radius: 8px;
+                padding: 16px 14px;
+                cursor: pointer;
+                transition: all 0.2s ease-in-out;
+                background: var(--card-bg, #ffffff);
+                position: relative;
+                display: flex;
+                flex-direction: column;
+                justify-content: space-between;
+            }
+            .pwb-method-card:hover {
+                border-color: var(--primary, #171717);
+                transform: translateY(-2px);
+                box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+            }
+            .pwb-method-card.active {
+                border-color: var(--primary, #171717);
+                background: var(--control-bg, #f8fafc);
+            }
+            .pwb-method-card .card-badge {
+                position: absolute;
+                top: 12px;
+                right: 12px;
+                width: 18px;
+                height: 18px;
+                border-radius: 50%;
+                border: 2px solid var(--border-color, #cbd5e1);
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 10px;
+                color: transparent;
+            }
+            .pwb-method-card.active .card-badge {
+                border-color: var(--primary, #171717);
+                background: var(--primary, #171717);
+                color: #ffffff;
+            }
+            .pwb-card-title {
+                font-size: 14px;
+                font-weight: 600;
+                color: var(--text-color, #1e293b);
+                margin-bottom: 6px;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+            }
+            .pwb-card-desc {
+                font-size: 12px;
+                color: var(--text-muted, #64748b);
+                line-height: 1.45;
+                margin-bottom: 12px;
+            }
+            .pwb-tag {
+                display: inline-block;
+                font-size: 11px;
+                font-weight: 500;
+                padding: 2px 8px;
+                border-radius: 4px;
+                width: fit-content;
+            }
+            .pwb-tag-primary {
+                background: #eff6ff;
+                color: #1d4ed8;
+            }
+            .pwb-tag-secondary {
+                background: #f1f5f9;
+                color: #475569;
+            }
+            .pwb-container-grid {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 10px;
+                max-height: 320px;
+                overflow: auto;
+                margin-top: 8px;
+            }
+            .pwb-container-card {
+                border: 1.5px solid #e2e8f0;
+                border-radius: 8px;
+                padding: 12px;
+                cursor: pointer;
+                background: #fff;
+                transition: all 0.15s ease;
+            }
+            .pwb-container-card:hover {
+                border-color: #94a3b8;
+            }
+            .pwb-container-card.active {
+                border-color: #171717;
+                background: #f8fafc;
+            }
+            .pwb-container-card .cc-title {
+                font-weight: 700;
+                font-size: 13px;
+                color: #0f172a;
+            }
+            .pwb-container-card .cc-meta {
+                font-size: 11px;
+                color: #64748b;
+                margin-top: 4px;
+            }
+        </style>`;
+}
+
+function open_container_chargeable_create_dialog(frm) {
+    frappe.call({
+        method: "fleeto.api.monthly_chargeable.get_container_chargeable_create_context",
+        args: { sales_order: frm.doc.name },
+        freeze: true,
+        callback(r) {
+            const ctx = r.message || {};
+            const containers = ctx.containers || [];
+            const rated_types = ctx.rated_types || [];
+            if (!containers.length) {
+                frappe.msgprint(__("Add containers on this booking first."));
+                return;
+            }
+            if (!(ctx.container_item || "").trim()) {
+                frappe.msgprint(
+                    __(
+                        "Set Contract Item on the Project Contract tab before creating chargeables.",
+                    ),
+                );
+                return;
+            }
+            if (!(ctx.rates || []).length) {
+                frappe.msgprint(
+                    __(
+                        "No contract rates found. Add Container Movement rates on the Project Contract tab.",
+                    ),
+                );
+                return;
+            }
+
+            const priced_label = rated_types.length ? rated_types.join(", ") : __("None");
+            const ready_count = containers.filter((c) => c.has_rate).length;
+
+            const choice_dialog = new frappe.ui.Dialog({
+                title: __("Generate Chargeable Waybill"),
+                fields: [
+                    {
+                        fieldtype: "HTML",
+                        fieldname: "method_selector_html",
+                        options: `
+                            ${pwb_chargeable_method_styles()}
+                            <div class="mb-2 p-2 rounded" style="background:#f8fafc; border:1px solid #e2e8f0;">
+                                <div class="d-flex justify-content-between gap-3 flex-wrap">
+                                    <div>
+                                        <div class="text-muted text-uppercase" style="font-size:10px; font-weight:700;">${__(
+                                            "Routes (from booking)",
+                                        )}</div>
+                                        <div style="font-weight:700;">${frappe.utils.escape_html(
+                                            (ctx.booking_routes || ctx.routes || []).join(", ") ||
+                                                __("Auto from contract"),
+                                        )}</div>
+                                    </div>
+                                    <div>
+                                        <div class="text-muted text-uppercase" style="font-size:10px; font-weight:700;">${__(
+                                            "Contract priced types",
+                                        )}</div>
+                                        <div style="font-weight:700;">${frappe.utils.escape_html(priced_label)}</div>
+                                    </div>
+                                    <div>
+                                        <div class="text-muted text-uppercase" style="font-size:10px; font-weight:700;">${__(
+                                            "Ready",
+                                        )}</div>
+                                        <div style="font-weight:700;">${ready_count}/${containers.length}</div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="pwb-method-grid">
+                                <div class="pwb-method-card active" data-mode="selective">
+                                    <div class="card-badge"><i class="fa fa-check"></i></div>
+                                    <div>
+                                        <div class="pwb-card-title">
+                                            <i class="fa fa-sliders text-primary"></i>
+                                            ${__("Selective Process")}
+                                        </div>
+                                        <div class="pwb-card-desc">
+                                            ${__("Choose specific containers to create chargeable waybills.")}
+                                        </div>
+                                    </div>
+                                    <span class="pwb-tag pwb-tag-primary">${__("Recommended")}</span>
+                                </div>
+                                <div class="pwb-method-card" data-mode="all">
+                                    <div class="card-badge"><i class="fa fa-check"></i></div>
+                                    <div>
+                                        <div class="pwb-card-title">
+                                            <i class="fa fa-bolt text-warning"></i>
+                                            ${__("Create All")}
+                                        </div>
+                                        <div class="pwb-card-desc">
+                                            ${__("Create chargeable waybills for every container with a matching contract rate.")}
+                                        </div>
+                                    </div>
+                                    <span class="pwb-tag pwb-tag-secondary">${__("Bulk")}</span>
+                                </div>
+                            </div>
+                        `,
+                    },
+                ],
+                primary_action_label: __("Continue"),
+                primary_action() {
+                    const mode =
+                        choice_dialog.$wrapper.find(".pwb-method-card.active").data("mode") ||
+                        "selective";
+                    choice_dialog.hide();
+                    if (mode === "all") {
+                        const ready = containers
+                            .filter((c) => c.has_rate)
+                            .map((c) => c.container_number);
+                        if (!ready.length) {
+                            frappe.msgprint(
+                                __(
+                                    "No containers match contract rates. Price the container type on the Project Contract tab (e.g. 40HC), then try again.",
+                                ),
+                            );
+                            return;
+                        }
+                        run_container_chargeable_create(frm, ready, 0);
+                        return;
+                    }
+                    open_container_chargeable_select_dialog(frm, containers, rated_types);
+                },
+            });
+
+            choice_dialog.$wrapper.on("click", ".pwb-method-card", function () {
+                choice_dialog.$wrapper.find(".pwb-method-card").removeClass("active");
+                $(this).addClass("active");
+            });
+            choice_dialog.show();
+        },
+    });
+}
+
+function open_container_chargeable_select_dialog(frm, containers, rated_types) {
+    const cards = containers
+        .map((c) => {
+            const ready = !!c.has_rate;
+            const rate_txt = ready
+                ? __("Rate {0}", [flt(c.matched_rate)])
+                : __("No rate for {0}", [c.container_type || "-"]);
+            return `
+            <div class="pwb-container-card ${ready ? "" : "is-norate"}" data-container="${frappe.utils.escape_html(
+                c.container_number,
+            )}" data-has-rate="${ready ? 1 : 0}">
+                <div class="cc-title">${frappe.utils.escape_html(c.container_number)}</div>
+                <div class="cc-meta">${__("Type")}: ${frappe.utils.escape_html(c.container_type || "-")}</div>
+                <div class="cc-meta ${ready ? "text-success" : "text-danger"}">${frappe.utils.escape_html(
+                    rate_txt,
+                )}</div>
+            </div>`;
+        })
+        .join("");
+
+    const dialog = new frappe.ui.Dialog({
+        title: __("Select Containers"),
+        size: "large",
+        fields: [
+            {
+                fieldtype: "HTML",
+                fieldname: "container_picker_html",
+                options: `
+                    ${pwb_chargeable_method_styles()}
+                    <style>
+                        .pwb-container-card.is-norate { opacity: 0.55; border-style: dashed; }
+                        .pwb-container-card.is-norate.active { border-color: #b91c1c; background: #fef2f2; }
+                    </style>
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <div class="text-muted small">${__(
+                            "Click containers to select. One chargeable waybill is created per container. Contract priced: {0}",
+                            [(rated_types || []).join(", ") || "-"],
+                        )}</div>
+                        <div>
+                            <button type="button" class="btn btn-xs btn-default cc-select-ready">${__("Select Ready")}</button>
+                            <button type="button" class="btn btn-xs btn-default cc-select-all">${__("Select All")}</button>
+                            <button type="button" class="btn btn-xs btn-default cc-clear">${__("Clear")}</button>
+                        </div>
+                    </div>
+                    <div class="pwb-container-grid">${cards}</div>
+                    <div class="mt-3">
+                        <label class="checkbox">
+                            <input type="checkbox" class="cc-submit" />
+                            ${__("Submit after create")}
+                        </label>
+                    </div>
+                `,
+            },
+        ],
+        primary_action_label: __("Create"),
+        primary_action() {
+            const selected = [];
+            dialog.$wrapper.find(".pwb-container-card.active").each(function () {
+                const value = ($(this).attr("data-container") || "").trim();
+                if (value) selected.push(value);
+            });
+            if (!selected.length) {
+                frappe.msgprint(__("Select at least one container."));
+                return;
+            }
+            const do_submit = dialog.$wrapper.find(".cc-submit").is(":checked") ? 1 : 0;
+            dialog.hide();
+            run_container_chargeable_create(frm, selected, do_submit);
+        },
+    });
+
+    dialog.$wrapper.on("click", ".pwb-container-card", function () {
+        $(this).toggleClass("active");
+    });
+    dialog.$wrapper.on("click", ".cc-select-ready", function () {
+        dialog.$wrapper.find(".pwb-container-card").removeClass("active");
+        dialog.$wrapper.find('.pwb-container-card[data-has-rate="1"]').addClass("active");
+    });
+    dialog.$wrapper.on("click", ".cc-select-all", function () {
+        dialog.$wrapper.find(".pwb-container-card").addClass("active");
+    });
+    dialog.$wrapper.on("click", ".cc-clear", function () {
+        dialog.$wrapper.find(".pwb-container-card").removeClass("active");
+    });
+    dialog.show();
+    dialog.$wrapper.find('.pwb-container-card[data-has-rate="1"]').addClass("active");
+}
+
+function run_container_chargeable_create(frm, containers, submit) {
+    frappe.call({
+        method: "fleeto.api.monthly_chargeable.create_container_chargeable_waybills",
+        args: {
+            sales_order: frm.doc.name,
+            containers,
+            submit: cint(submit),
+        },
+        freeze: true,
+        freeze_message: __("Creating chargeable waybills..."),
+        callback(res) {
+            const out = res.message || {};
+            const created = out.created || [];
+            const skipped = out.skipped || [];
+            let message = __("Created {0} chargeable waybill(s).", [created.length]);
+            if (skipped.length) {
+                message +=
+                    "<br>" +
+                    __("Skipped {0}: {1}", [
+                        skipped.length,
+                        skipped
+                            .map(
+                                (s) =>
+                                    `${frappe.utils.escape_html(s.container || "")} (${frappe.utils.escape_html(
+                                        s.reason || "",
+                                    )})`,
+                            )
+                            .join(", "),
+                    ]);
+            }
+            frappe.msgprint({
+                title: __("Container Chargeable"),
+                indicator: created.length ? "green" : "orange",
+                message,
+            });
+            if (created.length === 1) {
+                frappe.set_route("Form", "Project Waybill", created[0]);
+            } else if (created.length > 1) {
+                frappe.route_options = {
+                    booking_number: frm.doc.name,
+                    waybill_type: "Chargeable",
+                };
+                frappe.set_route("List", "Project Waybill");
+            }
+        },
+    });
 }

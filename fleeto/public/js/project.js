@@ -3,6 +3,7 @@ frappe.ui.form.on("Project", {
 		setup_project_route_queries(frm);
 		set_inbound_loading_options(frm);
 		set_inbound_route_filter(frm);
+		set_inbound_routes_table_filter(frm);
 	},
 
 	refresh(frm) {
@@ -28,7 +29,7 @@ frappe.ui.form.on("Project", {
 			() => {
 				frappe.set_route("List", "Fleet Truck Driver Assign", { project: frm.doc.name });
 			},
-			__("View")
+			__("View"),
 		);
 
 		if (frm.doc.docstatus === 1) {
@@ -40,7 +41,7 @@ frappe.ui.form.on("Project", {
 						frm,
 					});
 				},
-				__("Create")
+				__("Create"),
 			);
 		}
 
@@ -50,6 +51,7 @@ frappe.ui.form.on("Project", {
 		setup_field_copy_buttons(frm);
 		set_inbound_loading_options(frm);
 		set_inbound_route_filter(frm);
+		set_inbound_routes_table_filter(frm);
 		set_status_indicator(frm);
 		setup_monthly_chargeable_contract_ui(frm);
 		setup_monthly_chargeable_item_queries(frm);
@@ -60,7 +62,7 @@ frappe.ui.form.on("Project", {
 			frm.add_custom_button(
 				__("Set Project Status"),
 				() => open_status_dialog(frm),
-				__("Actions")
+				__("Actions"),
 			);
 			set_status_indicator(frm);
 		};
@@ -75,8 +77,11 @@ frappe.ui.form.on("Project", {
 		if (frm.project_trip_rules) {
 			frm.set_value("custom_trip_pricing_rules", JSON.stringify(frm.project_trip_rules));
 		}
-		if (is_monthly_contract_transport(frm)) {
+		const system = (frm.doc.custom_transportation_system || "").trim();
+		if (system === "Monthly Basic") {
 			persist_monthly_chargeable_sets(frm);
+		} else if (system === "Container Movement") {
+			persist_container_chargeable_rates(frm);
 		}
 	},
 	custom_fleeto_project_routes_remove(frm) {
@@ -100,7 +105,7 @@ frappe.ui.form.on("Project Monthly Chargeable Item", {
 		const assigned = new Set(
 			(frm.doc.custom_assigned_trucks || [])
 				.map((r) => (r.vehicle || "").trim())
-				.filter(Boolean)
+				.filter(Boolean),
 		);
 		if (!assigned.has(vehicle)) {
 			frappe.model.set_value(cdt, cdn, "vehicle", "");
@@ -151,7 +156,7 @@ frappe.ui.form.on("Project Inbound Route", {
 		const row = locals[cdt][cdn];
 		if (row.transport_route && !row.loading_location) {
 			const src = (frm.doc.custom_fleeto_project_routes || []).find(
-				(r) => r.transport_route === row.transport_route
+				(r) => r.transport_route === row.transport_route,
 			);
 			if (src && src.loading) {
 				frappe.model.set_value(cdt, cdn, "loading_location", (src.loading || "").trim());
@@ -182,15 +187,15 @@ function validate_unique_project_transport_route(frm, cdt, cdn) {
 		(item) =>
 			(item.transport_route || "").trim() === transport_route &&
 			(item.custom_operation_type || "").trim() === operation_type &&
-			item.name !== row.name
+			item.name !== row.name,
 	);
 
 	if (duplicates.length) {
 		frappe.msgprint(
 			__(
 				"Route with operation type '{0}' is already on this project. Use a different operation type to add the same route again.",
-				[operation_type || __("Empty")]
-			)
+				[operation_type || __("Empty")],
+			),
 		);
 		frappe.model.set_value(cdt, cdn, "transport_route", "");
 	}
@@ -236,7 +241,7 @@ frappe.ui.form.on("Operations Table", {
 						}</b> contains routes that are not configured in Project Routes:<br><br>
 						<b>Missing Route(s):</b><br>
 						<ul>${missing_routes.map((r) => `<li><b>${frappe.utils.escape_html(r)}</b></li>`).join("")}</ul>
-						Please add these routes under Project Routes first.`
+						Please add these routes under Project Routes first.`,
 					),
 				});
 			}
@@ -292,12 +297,12 @@ function render_operations_route_details(frm) {
 							</td>
 							<td style="padding: 4px 8px; color: var(--text-color);">
 								<span style="color: #198754; font-size: 9px; vertical-align: middle;">●</span> ${frappe.utils.escape_html(
-									route.loading || "-"
+									route.loading || "-",
 								)}
 							</td>
 							<td style="padding: 4px 8px; color: var(--text-color);">
 								<span style="color: #dc3545; font-size: 9px; vertical-align: middle;">●</span> ${frappe.utils.escape_html(
-									route.off_loading || "-"
+									route.off_loading || "-",
 								)}
 							</td>
 							<td style="padding: 4px 8px;">
@@ -322,7 +327,7 @@ function render_operations_route_details(frm) {
 				<div style="border: 1px solid var(--border-color); border-radius: 5px; background: var(--card-bg); overflow: hidden;">
 					<div style="padding: 4px 8px; background: var(--bg-light-gray); border-bottom: 1px solid var(--border-color); display: flex; align-items: center; justify-content: space-between;">
 						<span style="font-weight: 600; font-size: 11px; color: var(--text-color);">📋 ${frappe.utils.escape_html(
-							doc.title || doc.name
+							doc.title || doc.name,
 						)}</span>
 						<span style="font-size: 10px; padding: 1px 5px; border-radius: 3px; background: var(--bg-gray); color: var(--text-muted);">
 							${(doc.routes || []).length} stage${(doc.routes || []).length === 1 ? "" : "s"}
@@ -449,7 +454,7 @@ function generate_round_trip_name(legs, frm) {
 		let load1 = clean_token(legs[0].loading);
 		let load2 = clean_token(legs[1].loading);
 		let last_offload = clean_token(
-			legs[legs.length - 1].off_loading || legs[legs.length - 1].offloading
+			legs[legs.length - 1].off_loading || legs[legs.length - 1].offloading,
 		);
 
 		if (load1) locations.push(load1);
@@ -575,13 +580,13 @@ async function render_project_pricing_ui(frm) {
 					);
 				})
 				.join(
-					'<span class="mx-2 font-weight-bold" style="color:#64748b; font-size:14px;">&rarr;</span>'
+					'<span class="mx-2 font-weight-bold" style="color:#64748b; font-size:14px;">&rarr;</span>',
 				);
 
 			return `
 				<div class="trip-card draggable-rt-card mb-3 p-3 rounded" draggable="true" data-rule="${r_idx}" data-search-text="${frappe.utils.escape_html(
-				searchable_text
-			)}" style="background:#ffffff; border:1px solid #cbd5e1; box-shadow:0 2px 4px rgba(0,0,0,0.08); transition:transform 0.15s ease;">
+					searchable_text,
+				)}" style="background:#ffffff; border:1px solid #cbd5e1; box-shadow:0 2px 4px rgba(0,0,0,0.08); transition:transform 0.15s ease;">
 					<div class="d-flex justify-content-between align-items-center mb-2 pb-2" style="border-bottom:1px solid #e2e8f0;">
 						<div class="d-flex align-items-center" style="gap:8px;">
 							<span class="rt-drag-handle" title="Drag to reorder priority" style="cursor:grab; color:#94a3b8; padding:3px 6px; font-size:14px;">
@@ -654,26 +659,26 @@ async function render_project_pricing_ui(frm) {
 						<div class="col-sm-5">
 							<label class="font-weight-bold mb-1" style="font-size:11px; color:#334155;">Item / Service Name</label>
 							<input type="text" class="form-control form-control-sm rt-name-input font-weight-bold" data-rule="${r_idx}" value="${frappe.utils.escape_html(
-				rule.trip_name || ""
-			)}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8;" />
+								rule.trip_name || "",
+							)}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8;" />
 						</div>
 						<div class="col-sm-2">
 							<label class="font-weight-bold mb-1" style="font-size:11px; color:#334155;">Priority</label>
 							<input type="number" min="1" class="form-control form-control-sm rt-priority-input text-center font-weight-bold" data-rule="${r_idx}" value="${
-				rule.priority !== undefined ? rule.priority : r_idx + 1
-			}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8;" />
+								rule.priority !== undefined ? rule.priority : r_idx + 1
+							}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8;" />
 						</div>
 						<div class="col-sm-3">
 							<label class="font-weight-bold mb-1" style="font-size:11px; color:#334155;">Rate (SAR)</label>
 							<input type="number" step="0.01" class="form-control form-control-sm rt-rate-input text-right font-weight-bold" data-rule="${r_idx}" value="${
-				rule.rate || 0
-			}" style="background:#ffffff; color:#15803d; border:1px solid #94a3b8; font-size:13px;" />
+								rule.rate || 0
+							}" style="background:#ffffff; color:#15803d; border:1px solid #94a3b8; font-size:13px;" />
 						</div>
 						<div class="col-sm-2">
 							<label class="font-weight-bold mb-1" style="font-size:11px; color:#334155;">UOM</label>
 							<input type="text" class="form-control form-control-sm rt-uom-input text-center font-weight-bold" data-rule="${r_idx}" value="${frappe.utils.escape_html(
-				rule.uom || "TRIP"
-			)}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8;" />
+								rule.uom || "TRIP",
+							)}" style="background:#ffffff; color:#0f172a; border:1px solid #94a3b8;" />
 						</div>
 					</div>
 				</div>
@@ -865,8 +870,8 @@ async function render_project_pricing_ui(frm) {
 							<i class="fa fa-refresh mr-1"></i> Round Trips <span class="badge ml-1" style="background:${
 								is_rt ? "#007fff" : "rgba(255,255,255,0.3)"
 							}; color:#ffffff;">${
-		(frm.project_trip_rules.round_trips || []).length
-	}</span>
+								(frm.project_trip_rules.round_trips || []).length
+							}</span>
 						</button>
 						<button type="button" class="btn btn-xs btn-toggle-tab" data-tab="per_legs"
 							style="padding:6px 14px; font-weight:700; border-radius:6px; transition:all 0.15s ease; ${
@@ -877,8 +882,8 @@ async function render_project_pricing_ui(frm) {
 							<i class="fa fa-arrows-h mr-1"></i> Per Leg Rates <span class="badge ml-1" style="background:${
 								!is_rt ? "#007fff" : "rgba(255,255,255,0.3)"
 							}; color:#ffffff;">${
-		(frm.project_trip_rules.per_legs || []).length
-	}</span>
+								(frm.project_trip_rules.per_legs || []).length
+							}</span>
 						</button>
 					</div>
 				</div>
@@ -893,7 +898,7 @@ async function render_project_pricing_ui(frm) {
 								<span class="input-group-text" style="background:#ffffff; color:#64748b; border:1px solid #cbd5e1;"><i class="fa fa-search"></i></span>
 							</div>
 							<input type="text" id="pricing-rt-filter-box" class="form-control form-control-sm" placeholder="Search round trips across routes, names, priority, rates..." value="${frappe.utils.escape_html(
-								frm._pricing_rt_search
+								frm._pricing_rt_search,
 							)}" style="background:#ffffff; color:#0f172a; border:1px solid #cbd5e1;" />
 							<div class="input-group-append">
 								<button class="btn btn-sm btn-light btn-clear-rt-search" type="button" style="display:${
@@ -931,7 +936,7 @@ async function render_project_pricing_ui(frm) {
 								<span class="input-group-text" style="background:#ffffff; color:#64748b; border:1px solid #cbd5e1;"><i class="fa fa-search"></i></span>
 							</div>
 							<input type="text" id="pricing-pl-filter-box" class="form-control form-control-sm" placeholder="Search per-leg rules across routes, names, priority, rates..." value="${frappe.utils.escape_html(
-								frm._pricing_pl_search
+								frm._pricing_pl_search,
 							)}" style="background:#ffffff; color:#0f172a; border:1px solid #cbd5e1;" />
 							<div class="input-group-append">
 								<button class="btn btn-sm btn-light btn-clear-pl-search" type="button" style="display:${
@@ -1074,7 +1079,7 @@ async function render_project_pricing_ui(frm) {
 					message: __("All Round Trip rules deleted."),
 					indicator: "orange",
 				});
-			}
+			},
 		);
 	});
 
@@ -1096,7 +1101,7 @@ async function render_project_pricing_ui(frm) {
 					message: __("All Per Leg rules deleted."),
 					indicator: "orange",
 				});
-			}
+			},
 		);
 	});
 
@@ -1148,7 +1153,7 @@ async function render_project_pricing_ui(frm) {
 				r.label.toLowerCase().includes(q) ||
 				r.id.toLowerCase().includes(q) ||
 				(r.loading && r.loading.toLowerCase().includes(q)) ||
-				(r.off_loading && r.off_loading.toLowerCase().includes(q))
+				(r.off_loading && r.off_loading.toLowerCase().includes(q)),
 		);
 
 		if (!filtered.length) {
@@ -1168,12 +1173,12 @@ async function render_project_pricing_ui(frm) {
 				${
 					r.id !== r.label
 						? `<div class="text-secondary" style="font-size:10px;">${frappe.utils.escape_html(
-								r.id
-						  )}</div>`
+								r.id,
+							)}</div>`
 						: ""
 				}
 			</div>
-		`
+		`,
 			)
 			.join("");
 
@@ -1186,7 +1191,7 @@ async function render_project_pricing_ui(frm) {
 				},
 				function () {
 					$(this).css("background", "#ffffff");
-				}
+				},
 			)
 			.on("click", function () {
 				onClick($(this));
@@ -1199,7 +1204,7 @@ async function render_project_pricing_ui(frm) {
 		.on("click.routeDropdown", (e) => {
 			if (
 				!$(e.target).closest(
-					".rt-route-search-input, .rt-route-results-dropdown, .pl-route-search-input, .pl-route-results-dropdown"
+					".rt-route-search-input, .rt-route-results-dropdown, .pl-route-search-input, .pl-route-results-dropdown",
 				).length
 			) {
 				field.$wrapper
@@ -1250,11 +1255,11 @@ async function render_project_pricing_ui(frm) {
 	field.$wrapper.find(".btn-sort-priority").on("click", function () {
 		if (frm._active_pricing_tab === "round_trips") {
 			(frm.project_trip_rules.round_trips || []).sort(
-				(a, b) => (cint(a.priority) || 999) - (cint(b.priority) || 999)
+				(a, b) => (cint(a.priority) || 999) - (cint(b.priority) || 999),
 			);
 		} else {
 			(frm.project_trip_rules.per_legs || []).sort(
-				(a, b) => (cint(a.priority) || 999) - (cint(b.priority) || 999)
+				(a, b) => (cint(a.priority) || 999) - (cint(b.priority) || 999),
 			);
 		}
 		sync_project_trip_rules_to_doc(frm);
@@ -1301,7 +1306,7 @@ async function render_project_pricing_ui(frm) {
 		const next_prio =
 			(frm.project_trip_rules.round_trips || []).reduce(
 				(max, r) => Math.max(max, cint(r.priority) || 0),
-				0
+				0,
 			) + 1;
 
 		frm.project_trip_rules.round_trips.push({
@@ -1364,7 +1369,7 @@ async function render_project_pricing_ui(frm) {
 		const next_prio =
 			(frm.project_trip_rules.per_legs || []).reduce(
 				(max, r) => Math.max(max, cint(r.priority) || 0),
-				0
+				0,
 			) + 1;
 
 		let new_leg = {
@@ -1637,8 +1642,8 @@ function open_pricing_excel_import_dialog(frm, active_tab, routes, route_list) {
 						row["Rate (SAR)"] !== undefined && row["Rate (SAR)"] !== ""
 							? row["Rate (SAR)"]
 							: row["Rate"] !== undefined && row["Rate"] !== ""
-							? row["Rate"]
-							: "";
+								? row["Rate"]
+								: "";
 
 					let route_leg_raw = (row["Route Leg"] || row["Route"] || row["leg"] || "")
 						.toString()
@@ -1678,7 +1683,7 @@ function open_pricing_excel_import_dialog(frm, active_tab, routes, route_list) {
 							(r.loading &&
 								r.off_loading &&
 								`${r.loading}/${r.off_loading}`.toLowerCase() ===
-									route_leg_raw.toLowerCase())
+									route_leg_raw.toLowerCase()),
 					);
 
 					let loading = "";
@@ -1747,19 +1752,19 @@ function open_pricing_excel_import_dialog(frm, active_tab, routes, route_list) {
 							(r.loading &&
 								r.off_loading &&
 								`${r.loading}/${r.off_loading}`.toLowerCase() ===
-									raw_route.toLowerCase())
+									raw_route.toLowerCase()),
 					);
 
 					let loading = matched
 						? matched.loading
 						: raw_route.includes("/")
-						? raw_route.split("/")[0].trim()
-						: (row["Loading"] || "").trim();
+							? raw_route.split("/")[0].trim()
+							: (row["Loading"] || "").trim();
 					let offloading = matched
 						? matched.off_loading
 						: raw_route.includes("/")
-						? raw_route.split("/")[1].trim()
-						: (row["Off Loading"] || "").trim();
+							? raw_route.split("/")[1].trim()
+							: (row["Off Loading"] || "").trim();
 
 					let raw_ctype = (row["Container Type"] || row["container_type"] || "ALL")
 						.toString()
@@ -1771,7 +1776,7 @@ function open_pricing_excel_import_dialog(frm, active_tab, routes, route_list) {
 
 					let existing_max_priority = (frm.project_trip_rules.per_legs || []).reduce(
 						(m, r) => Math.max(m, cint(r.priority) || 0),
-						0
+						0,
 					);
 					let raw_prio =
 						row["Priority"] ||
@@ -1912,8 +1917,8 @@ function open_pricing_excel_import_dialog(frm, active_tab, routes, route_list) {
 								.map(
 									(h) =>
 										`<th style="padding:4px;">${frappe.utils.escape_html(
-											h
-										)}</th>`
+											h,
+										)}</th>`,
 								)
 								.join("")}</tr>
 						</thead>
@@ -1925,11 +1930,11 @@ function open_pricing_excel_import_dialog(frm, active_tab, routes, route_list) {
 									.map(
 										(h) =>
 											`<td style="padding:4px;">${frappe.utils.escape_html(
-												r[h] !== undefined ? String(r[h]) : ""
-											)}</td>`
+												r[h] !== undefined ? String(r[h]) : "",
+											)}</td>`,
 									)
 									.join("")}</tr>
-							`
+							`,
 								)
 								.join("")}
 						</tbody>
@@ -2020,7 +2025,7 @@ function download_pricing_template(category, format, route_list) {
 			let line = headers
 				.map(
 					(h) =>
-						`"${(row[h] !== undefined ? row[h] : "").toString().replace(/"/g, '""')}"`
+						`"${(row[h] !== undefined ? row[h] : "").toString().replace(/"/g, '""')}"`,
 				)
 				.join(",");
 			csv_lines.push(line);
@@ -2065,7 +2070,7 @@ function read_pricing_file(file, callback) {
 						process_sheet();
 					} else {
 						callback(
-							new Error(__("SheetJS library not available. Please upload as CSV."))
+							new Error(__("SheetJS library not available. Please upload as CSV.")),
 						);
 					}
 				});
@@ -2324,7 +2329,7 @@ function open_status_dialog(frm) {
 							})
 							.then(update_custom_status)
 							.then(done);
-					}
+					},
 				);
 			}
 		},
@@ -2350,7 +2355,7 @@ function get_routes_for_loading(frm, loading) {
 		...new Set(
 			(frm.doc.custom_fleeto_project_routes || [])
 				.filter((r) => (r.loading || "").trim().toUpperCase() === key && r.transport_route)
-				.map((r) => r.transport_route)
+				.map((r) => r.transport_route),
 		),
 	];
 }
@@ -2364,7 +2369,7 @@ function set_inbound_loading_options(frm) {
 	frm.refresh_field("custom_inbound_routes");
 }
 
-function set_inbound_route_filter(frm) {
+function set_inbound_routes_table_filter(frm) {
 	frm.set_query("transport_route", "custom_inbound_routes", function (doc, cdt, cdn) {
 		const row = locals[cdt][cdn];
 		const allowed = get_routes_for_loading(frm, row.loading_location);
@@ -2381,7 +2386,7 @@ function validate_inbound_routes(frm) {
 				__("Row #{0}: Loading Location {1} is already mapped.", [
 					row.idx,
 					row.loading_location,
-				])
+				]),
 			);
 		}
 		seen.add(key);
@@ -2392,15 +2397,21 @@ function validate_inbound_routes(frm) {
 					row.idx,
 					row.transport_route,
 					row.loading_location,
-				])
+				]),
 			);
 		}
 	}
 }
 
+const CM_CONTAINER_TYPES = ["20DC", "40DC", "20HC", "40HC"];
+
 function is_monthly_contract_transport(frm) {
 	const system = (frm.doc.custom_transportation_system || "").trim();
 	return system === "Monthly Basic" || system === "Container Movement";
+}
+
+function is_container_movement_transport(frm) {
+	return (frm.doc.custom_transportation_system || "").trim() === "Container Movement";
 }
 
 function get_project_assigned_vehicle_names(frm) {
@@ -2409,26 +2420,167 @@ function get_project_assigned_vehicle_names(frm) {
 		.filter(Boolean);
 }
 
+function get_project_transport_route_names(frm) {
+	return [
+		...new Set(
+			(frm.doc.custom_fleeto_project_routes || [])
+				.map((r) => (r.transport_route || "").trim())
+				.filter(Boolean),
+		),
+	];
+}
+
+function normalize_container_default_rates(raw) {
+	const out = {};
+	CM_CONTAINER_TYPES.forEach((type) => {
+		out[type] = 0;
+	});
+	if (!raw) return out;
+	if (typeof raw === "number" || typeof raw === "string") {
+		const shared = flt(raw);
+		CM_CONTAINER_TYPES.forEach((type) => {
+			out[type] = shared;
+		});
+		return out;
+	}
+	CM_CONTAINER_TYPES.forEach((type) => {
+		out[type] = flt(raw[type]);
+	});
+	return out;
+}
+
+function read_chargeable_json_payload(frm) {
+	const empty = {
+		sets: [],
+		container_rates: [],
+		container_sets: [],
+		container_item: "",
+		container_default_rates: normalize_container_default_rates(null),
+	};
+	let raw = frm.doc.custom_monthly_chargeable_sets;
+	try {
+		if (!raw) return empty;
+		const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+		if (Array.isArray(parsed)) {
+			return { ...empty, sets: parsed };
+		}
+		const defaults =
+			parsed && parsed.container_default_rates
+				? parsed.container_default_rates
+				: parsed && parsed.container_default_rate
+					? parsed.container_default_rate
+					: null;
+		return {
+			sets: Array.isArray(parsed?.sets) ? parsed.sets : [],
+			container_rates: Array.isArray(parsed?.container_rates) ? parsed.container_rates : [],
+			container_sets: Array.isArray(parsed?.container_sets) ? parsed.container_sets : [],
+			container_item: ((parsed && parsed.container_item) || "").trim(),
+			container_default_rates: normalize_container_default_rates(defaults),
+		};
+	} catch (e) {
+		return empty;
+	}
+}
+
+function write_chargeable_json_payload(frm, payload) {
+	const json = JSON.stringify({
+		sets: payload.sets || [],
+		container_item: (payload.container_item || "").trim(),
+		container_default_rates: normalize_container_default_rates(
+			payload.container_default_rates,
+		),
+		container_sets: [],
+		container_rates: payload.container_rates || [],
+	});
+	if (frm.fields_dict.custom_monthly_chargeable_sets) {
+		frm.doc.custom_monthly_chargeable_sets = json;
+		frm.dirty();
+	} else {
+		frappe.show_alert({
+			message: __(
+				"Monthly Chargeable Sets field is missing. Run bench migrate so Contract sets can be saved.",
+			),
+			indicator: "red",
+		});
+	}
+}
+
 function init_monthly_chargeable_sets(frm) {
 	if (frm._monthly_sets_doc !== frm.doc.name) {
 		frm._monthly_chargeable_sets = null;
 		frm._monthly_sets_doc = frm.doc.name;
 	}
 	if (frm._monthly_chargeable_sets) return;
-	let raw = frm.doc.custom_monthly_chargeable_sets;
-	let sets = [];
-	try {
-		if (raw) {
-			const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
-			sets = Array.isArray(parsed) ? parsed : parsed.sets || [];
-		}
-	} catch (e) {
-		sets = [];
-	}
+	let sets = read_chargeable_json_payload(frm).sets || [];
 	if (!sets.length) {
 		sets = build_monthly_sets_from_item_rows(frm);
 	}
 	frm._monthly_chargeable_sets = sets.map((entry, idx) => normalize_monthly_set(entry, idx));
+}
+
+function normalize_container_rate_row(entry) {
+	return {
+		route: ((entry && (entry.route || entry.transport_route)) || "").trim(),
+		container_type: ((entry && entry.container_type) || "").trim(),
+		rate: flt(entry && (entry.rate || entry.price)),
+	};
+}
+
+function container_rate_key(route, container_type) {
+	return `${(route || "").trim()}::${(container_type || "").trim()}`;
+}
+
+function build_container_rates_from_legacy(frm, payload) {
+	const rows = [];
+	const seen = new Set();
+	const push = (route, container_type, rate) => {
+		route = (route || "").trim();
+		container_type = (container_type || "").trim();
+		if (!route || !container_type) return;
+		const key = container_rate_key(route, container_type);
+		if (seen.has(key)) return;
+		seen.add(key);
+		rows.push({ route, container_type, rate: flt(rate) });
+	};
+
+	(payload.container_rates || []).forEach((row) => {
+		push(row.route || row.transport_route, row.container_type, row.rate || row.price);
+	});
+	(payload.container_sets || []).forEach((entry) => {
+		const type = (entry.container_type || "").trim();
+		const rate = flt(entry.rate || entry.price);
+		(entry.routes || []).forEach((route) => push(route, type, rate));
+	});
+	if (!rows.length) {
+		(frm.doc.custom_monthly_chargeable_items || []).forEach((row) => {
+			push(row.transport_route, row.container_type, row.rate);
+		});
+	}
+	return rows;
+}
+
+function init_container_chargeable_rates(frm) {
+	if (frm._container_rates_doc !== frm.doc.name) {
+		frm._container_chargeable_rates = null;
+		frm._container_contract_item = null;
+		frm._container_default_rates = null;
+		frm._container_rates_doc = frm.doc.name;
+	}
+	if (frm._container_chargeable_rates) return;
+	const payload = read_chargeable_json_payload(frm);
+	let rates = payload.container_rates || [];
+	if (!rates.length) {
+		rates = build_container_rates_from_legacy(frm, payload);
+	}
+	frm._container_chargeable_rates = rates.map((entry) => normalize_container_rate_row(entry));
+	frm._container_contract_item =
+		(payload.container_item || "").trim() ||
+		((frm.doc.custom_monthly_chargeable_items || []).find((r) => (r.item || "").trim()) || {})
+			.item ||
+		"";
+	frm._container_default_rates = normalize_container_default_rates(
+		payload.container_default_rates,
+	);
 }
 
 function normalize_monthly_set(entry, idx) {
@@ -2475,20 +2627,331 @@ function build_monthly_sets_from_item_rows(frm) {
 
 function persist_monthly_chargeable_sets(frm) {
 	init_monthly_chargeable_sets(frm);
-	const payload = { sets: frm._monthly_chargeable_sets || [] };
-	const json = JSON.stringify(payload);
-	if (frm.fields_dict.custom_monthly_chargeable_sets) {
-		frm.doc.custom_monthly_chargeable_sets = json;
-		frm.dirty();
-	} else {
-		frappe.show_alert({
-			message: __(
-				"Monthly Chargeable Sets field is missing. Run bench migrate so Contract sets can be saved."
-			),
-			indicator: "red",
-		});
-	}
+	const existing = read_chargeable_json_payload(frm);
+	write_chargeable_json_payload(frm, {
+		sets: frm._monthly_chargeable_sets || [],
+		container_item: existing.container_item || "",
+		container_default_rates: existing.container_default_rates || {},
+		container_rates: existing.container_rates || [],
+	});
 	sync_monthly_chargeable_item_rows(frm);
+}
+
+function persist_container_chargeable_rates(frm) {
+	init_container_chargeable_rates(frm);
+	const existing = read_chargeable_json_payload(frm);
+	write_chargeable_json_payload(frm, {
+		sets: existing.sets || [],
+		container_item: frm._container_contract_item || "",
+		container_default_rates: frm._container_default_rates || {},
+		container_rates: frm._container_chargeable_rates || [],
+	});
+	sync_container_chargeable_item_rows(frm);
+}
+
+function get_container_default_rate(frm, container_type) {
+	init_container_chargeable_rates(frm);
+	const defaults = frm._container_default_rates || {};
+	return flt(defaults[(container_type || "").trim()]);
+}
+
+function default_rates_summary(frm) {
+	init_container_chargeable_rates(frm);
+	const defaults = frm._container_default_rates || {};
+	return CM_CONTAINER_TYPES.map((type) => `${type}: ${flt(defaults[type]) || 0}`).join(" · ");
+}
+
+function open_container_default_prices_editor(frm) {
+	init_container_chargeable_rates(frm);
+	const defaults = normalize_container_default_rates(frm._container_default_rates);
+	const fields = CM_CONTAINER_TYPES.map((type) => ({
+		fieldname: type,
+		label: type,
+		fieldtype: "Currency",
+		default: flt(defaults[type]),
+		non_negative: 1,
+	}));
+	const dialog = new frappe.ui.Dialog({
+		title: __("Default Prices by Container Type"),
+		fields: [
+			{
+				fieldtype: "HTML",
+				options: `<div class="text-muted small mb-2">${__(
+					"These prices are applied automatically when you add a route type.",
+				)}</div>`,
+			},
+			...fields,
+		],
+		primary_action_label: __("Save Defaults"),
+		primary_action(values) {
+			const next = {};
+			CM_CONTAINER_TYPES.forEach((type) => {
+				next[type] = flt(values[type]);
+			});
+			frm._container_default_rates = next;
+			persist_container_chargeable_rates(frm);
+			dialog.hide();
+			render_container_chargeable_ui(frm);
+			frappe.show_alert({
+				message: __("Default prices updated."),
+				indicator: "green",
+			});
+		},
+	});
+	dialog.show();
+}
+
+function open_create_container_chargeable_from_project(frm) {
+	if ((frm.doc.custom_transportation_system || "").trim() !== "Container Movement") {
+		frappe.msgprint(
+			__("Container Chargeable create is only for Container Movement projects."),
+		);
+		return;
+	}
+	if (frm.is_new() || !frm.doc.name) {
+		frappe.msgprint(__("Save the Project first."));
+		return;
+	}
+	init_container_chargeable_rates(frm);
+	const complete_rates = (frm._container_chargeable_rates || []).filter(
+		(row) =>
+			(row.route || "").trim() && (row.container_type || "").trim() && flt(row.rate) > 0,
+	);
+	if (!complete_rates.length || !(frm._container_contract_item || "").trim()) {
+		frappe.msgprint(
+			__("Add Contract Item and at least one complete route rate (type + price) first."),
+		);
+		return;
+	}
+
+	frappe.call({
+		method: "fleeto.api.monthly_chargeable.list_container_chargeable_bookings",
+		args: { project: frm.doc.name },
+		freeze: true,
+		callback(r) {
+			const bookings = r.message || [];
+			if (!bookings.length) {
+				frappe.msgprint(
+					__("No submitted Project Bookings with containers found for this project."),
+				);
+				return;
+			}
+
+			const booking_options = bookings
+				.map(
+					(b) =>
+						`${b.name} — ${b.customer || ""} (${b.container_count} ${__(
+							"containers",
+						)})`,
+				)
+				.join("\n");
+			const booking_by_label = {};
+			bookings.forEach((b) => {
+				booking_by_label[
+					`${b.name} — ${b.customer || ""} (${b.container_count} ${__("containers")})`
+				] = b.name;
+				booking_by_label[b.name] = b.name;
+			});
+
+			const dialog = new frappe.ui.Dialog({
+				title: __("Create Chargeable Waybills"),
+				size: "large",
+				fields: [
+					{
+						fieldname: "sales_order",
+						label: __("Project Booking"),
+						fieldtype: "Select",
+						options: [""].concat(
+							bookings.map(
+								(b) =>
+									`${b.name} — ${b.customer || ""} (${b.container_count} ${__(
+										"containers",
+									)})`,
+							),
+						),
+						reqd: 1,
+						change() {
+							refresh_project_container_chargeable_dialog(dialog, frm);
+						},
+					},
+					{
+						fieldname: "route_info",
+						fieldtype: "HTML",
+						options: `<div class="mb-2 p-2 rounded text-muted" style="background:#f8fafc; border:1px solid #e2e8f0;">${__(
+							"Route is taken automatically from the selected booking.",
+						)}</div>`,
+					},
+					{
+						fieldname: "containers",
+						label: __("Containers"),
+						fieldtype: "MultiCheck",
+						options: [],
+						columns: 2,
+					},
+					{
+						fieldname: "submit",
+						label: __("Submit after create"),
+						fieldtype: "Check",
+						default: 0,
+					},
+					{
+						fieldname: "hint",
+						fieldtype: "HTML",
+						options: `<div class="text-muted small">${__(
+							"Choose booking and containers only. Route comes from the booking. Price comes from this Contract.",
+						)}</div>`,
+					},
+				],
+				primary_action_label: __("Create"),
+				primary_action(values) {
+					const label = (values.sales_order || "").trim();
+					const sales_order = booking_by_label[label] || label.split(" — ")[0] || "";
+					if (!sales_order) {
+						frappe.msgprint(__("Select a Project Booking."));
+						return;
+					}
+					const routes = dialog._booking_routes || [];
+					if (!routes.length) {
+						frappe.msgprint(__("No route found on this booking."));
+						return;
+					}
+					let selected = [];
+					if (dialog.fields_dict.containers?.get_checked_options) {
+						selected = dialog.fields_dict.containers.get_checked_options() || [];
+					}
+					if (!selected.length) {
+						dialog.fields_dict.containers.$wrapper
+							.find(":checkbox:checked")
+							.each(function () {
+								const value = (
+									$(this).attr("data-unit") ||
+									$(this).val() ||
+									""
+								).trim();
+								if (value) selected.push(value);
+							});
+					}
+					if (!selected.length) {
+						frappe.msgprint(__("Select at least one container."));
+						return;
+					}
+
+					frappe.call({
+						method: "fleeto.api.monthly_chargeable.create_container_chargeable_waybills",
+						args: {
+							sales_order,
+							containers: selected,
+							submit: cint(values.submit),
+						},
+						freeze: true,
+						freeze_message: __("Creating chargeable waybills..."),
+						callback(res) {
+							const out = res.message || {};
+							dialog.hide();
+							const created = out.created || [];
+							const skipped = out.skipped || [];
+							let message = __("Created {0} chargeable waybill(s).", [
+								created.length,
+							]);
+							if (skipped.length) {
+								message +=
+									"<br>" +
+									__("Skipped {0}: {1}", [
+										skipped.length,
+										skipped
+											.map(
+												(s) =>
+													`${frappe.utils.escape_html(
+														s.container || "",
+													)} (${frappe.utils.escape_html(
+														s.reason || "",
+													)})`,
+											)
+											.join(", "),
+									]);
+							}
+							frappe.msgprint({
+								title: __("Container Chargeable"),
+								indicator: created.length ? "green" : "orange",
+								message,
+							});
+							if (created.length === 1) {
+								frappe.set_route("Form", "Project Waybill", created[0]);
+							} else if (created.length > 1) {
+								frappe.route_options = {
+									project: frm.doc.name,
+									waybill_type: "Chargeable",
+								};
+								frappe.set_route("List", "Project Waybill");
+							}
+						},
+					});
+				},
+			});
+
+			dialog._booking_by_label = booking_by_label;
+			dialog.show();
+			if (bookings.length === 1) {
+				dialog.set_value(
+					"sales_order",
+					`${bookings[0].name} — ${bookings[0].customer || ""} (${
+						bookings[0].container_count
+					} ${__("containers")})`,
+				);
+				refresh_project_container_chargeable_dialog(dialog, frm);
+			}
+		},
+	});
+}
+
+function refresh_project_container_chargeable_dialog(dialog, frm) {
+	const label = (dialog.get_value("sales_order") || "").trim();
+	const sales_order =
+		(dialog._booking_by_label && dialog._booking_by_label[label]) ||
+		label.split(" — ")[0] ||
+		"";
+	if (!sales_order) {
+		dialog._booking_routes = [];
+		dialog._auto_route = "";
+		dialog.fields_dict.route_info.$wrapper.html(
+			`<div class="mb-2 p-2 rounded text-muted" style="background:#f8fafc; border:1px solid #e2e8f0;">${__(
+				"Routes are taken automatically from the selected booking.",
+			)}</div>`,
+		);
+		dialog.fields_dict.containers.df.options = [];
+		dialog.fields_dict.containers.refresh();
+		return;
+	}
+
+	frappe.call({
+		method: "fleeto.api.monthly_chargeable.get_container_chargeable_create_context",
+		args: { sales_order },
+		callback(r) {
+			const ctx = r.message || {};
+			const routes = ctx.booking_routes || ctx.routes || [];
+			const containers = ctx.containers || [];
+			dialog._booking_routes = routes;
+			dialog._auto_route = routes[0] || "";
+			dialog.fields_dict.route_info.$wrapper.html(
+				routes.length
+					? `<div class="mb-2 p-2 rounded" style="background:#f8fafc; border:1px solid #e2e8f0;">
+						<div class="text-muted text-uppercase" style="font-size:10px; font-weight:700;">${__(
+							"Routes (from booking)",
+						)}</div>
+						<div style="font-weight:700;">${frappe.utils.escape_html(routes.join(", "))}</div>
+					</div>`
+					: `<div class="mb-2 p-2 rounded text-danger" style="background:#fef2f2; border:1px solid #fecaca;">${__(
+							"No route found on this booking.",
+						)}</div>`,
+			);
+			dialog.fields_dict.containers.df.options = containers.map((c) => ({
+				label: `${c.container_number} (${c.container_type || "-"})`,
+				value: c.container_number,
+				checked: 0,
+			}));
+			dialog.fields_dict.containers.refresh();
+		},
+	});
 }
 
 function sync_monthly_chargeable_item_rows(frm) {
@@ -2513,6 +2976,31 @@ function sync_monthly_chargeable_item_rows(frm) {
 		child.rate = row.rate;
 	});
 	frm.refresh_field("custom_monthly_chargeable_items");
+}
+
+function sync_container_chargeable_item_rows(frm) {
+	if (!frm.fields_dict.custom_monthly_chargeable_items) return;
+	const item = (frm._container_contract_item || "").trim();
+	frm.clear_table("custom_monthly_chargeable_items");
+	(frm._container_chargeable_rates || []).forEach((entry) => {
+		const route = (entry.route || "").trim();
+		const container_type = (entry.container_type || "").trim();
+		const rate = flt(entry.rate);
+		if (!item || !route || !container_type || rate <= 0) return;
+		const child = frm.add_child("custom_monthly_chargeable_items");
+		child.transport_route = route;
+		child.container_type = container_type;
+		child.item = item;
+		child.rate = rate;
+	});
+	frm.refresh_field("custom_monthly_chargeable_items");
+}
+
+function container_rate_index(frm, route, container_type) {
+	const key = container_rate_key(route, container_type);
+	return (frm._container_chargeable_rates || []).findIndex(
+		(row) => container_rate_key(row.route, row.container_type) === key,
+	);
 }
 
 function setup_monthly_chargeable_item_queries(frm) {
@@ -2546,10 +3034,16 @@ function setup_monthly_chargeable_contract_ui(frm) {
 	});
 
 	frm.remove_custom_button(__("Apply Set Price"), __("Contract"));
-	if (show) {
+	if (!show) {
+		if (frm.fields_dict.custom_monthly_chargeable_html?.$wrapper) {
+			frm.fields_dict.custom_monthly_chargeable_html.$wrapper.empty();
+		}
+		return;
+	}
+	if (is_container_movement_transport(frm)) {
+		render_container_chargeable_ui(frm);
+	} else {
 		render_monthly_chargeable_ui(frm);
-	} else if (frm.fields_dict.custom_monthly_chargeable_html?.$wrapper) {
-		frm.fields_dict.custom_monthly_chargeable_html.$wrapper.empty();
 	}
 }
 
@@ -2560,6 +3054,335 @@ function vehicles_used_in_monthly_sets(frm, except_idx) {
 		(entry.vehicles || []).forEach((v) => used.add(v));
 	});
 	return used;
+}
+
+function render_container_chargeable_ui(frm) {
+	const field =
+		frm.get_field("custom_monthly_chargeable_html") ||
+		frm.fields_dict.custom_monthly_chargeable_html;
+	if (!field || !field.$wrapper) return;
+
+	init_container_chargeable_rates(frm);
+	frm._container_route_search = frm._container_route_search || "";
+	frm._container_rate_search = frm._container_rate_search || "";
+
+	const all_routes = get_project_transport_route_names(frm);
+	const rates = frm._container_chargeable_rates || [];
+	const selected_keys = new Set(
+		rates.map((row) => container_rate_key(row.route, row.container_type)),
+	);
+
+	const route_cards = all_routes
+		.map((route) => {
+			const type_btns = CM_CONTAINER_TYPES.map((type) => {
+				const taken = selected_keys.has(container_rate_key(route, type));
+				return `
+					<button type="button"
+						class="mc-type-chip ${taken ? "is-active" : ""}"
+						data-route="${frappe.utils.escape_html(route)}"
+						data-type="${type}"
+						title="${taken ? __("Already added - click to remove") : __("Add {0}", [type])}"
+						style="
+							border:1px solid ${taken ? "#14653a" : "#cbd5e1"};
+							background:${taken ? "#ecfdf5" : "#ffffff"};
+							color:${taken ? "#14653a" : "#334155"};
+							font-size:11px;
+							font-weight:700;
+							padding:4px 8px;
+							border-radius:999px;
+							cursor:pointer;
+						">${type}${taken ? " ✓" : ""}</button>`;
+			}).join("");
+			const active_count = CM_CONTAINER_TYPES.filter((t) =>
+				selected_keys.has(container_rate_key(route, t)),
+			).length;
+			return `
+			<div class="mc-route-pick-card p-2 mb-2 rounded" data-route="${frappe.utils.escape_html(
+				route,
+			)}" data-search-text="${frappe.utils.escape_html(route.toLowerCase())}"
+				style="background:#ffffff; border:1px solid ${active_count ? "#86efac" : "#e2e8f0"};">
+				<div class="d-flex justify-content-between align-items-center mb-1" style="gap:8px;">
+					<div style="font-size:12px; font-weight:700; color:#0f172a; line-height:1.3;">
+						${frappe.utils.escape_html(route)}
+					</div>
+					${
+						active_count
+							? `<span class="badge" style="background:#ecfdf5; color:#14653a; border:1px solid #86efac;">${active_count}</span>`
+							: ""
+					}
+				</div>
+				<div class="d-flex flex-wrap" style="gap:6px;">${type_btns}</div>
+			</div>`;
+		})
+		.join("");
+
+	const rate_rows = rates
+		.map((entry, idx) => {
+			const searchable = [entry.route, entry.container_type, String(entry.rate)]
+				.join(" ")
+				.toLowerCase();
+			return `
+			<div class="mc-rate-row d-flex align-items-center flex-wrap mb-2 p-2 rounded" data-rate="${idx}" data-search-text="${frappe.utils.escape_html(
+				searchable,
+			)}" style="background:#f8fafc; border:1px solid #e2e8f0; gap:8px;">
+				<div style="min-width:180px; flex:1 1 180px;">
+					<div class="text-uppercase" style="font-size:10px; color:#64748b; font-weight:700;">${__(
+						"Route",
+					)}</div>
+					<div style="font-size:12px; font-weight:700; color:#0f172a;">${frappe.utils.escape_html(
+						entry.route || "",
+					)}</div>
+				</div>
+				<div style="min-width:72px;">
+					<div class="text-uppercase" style="font-size:10px; color:#64748b; font-weight:700;">${__(
+						"Type",
+					)}</div>
+					<span class="badge" style="background:#e6f2ff; color:#007fff; border:1px solid #b3d9ff; font-weight:700;">${frappe.utils.escape_html(
+						entry.container_type || "-",
+					)}</span>
+				</div>
+				<div style="min-width:110px;">
+					<div class="text-uppercase" style="font-size:10px; color:#64748b; font-weight:700;">${__(
+						"Price",
+					)}</div>
+					<input type="number" step="0.01" min="0" class="form-control form-control-sm mc-flat-rate-price" data-rate="${idx}" value="${
+						flt(entry.rate) || ""
+					}" style="font-weight:700; color:#14653a; max-width:120px;" />
+				</div>
+				<button type="button" class="btn btn-xs btn-outline-danger ml-auto mc-remove-rate" data-rate="${idx}">
+					<i class="fa fa-times"></i>
+				</button>
+			</div>`;
+		})
+		.join("");
+
+	field.$wrapper.html(`
+		<div style="background-color:#007fff; border:1px solid #0066cc; border-radius:12px; padding:18px; color:#ffffff; margin-top:10px; box-shadow:0 4px 12px rgba(0,127,255,0.2);">
+			<div class="d-flex justify-content-between align-items-center mb-3 pb-3 flex-wrap" style="border-bottom:1px solid rgba(255,255,255,0.25); gap:12px;">
+				<div>
+					<h6 class="mb-0 font-weight-bold" style="color:#ffffff; font-size:16px; display:flex; align-items:center; gap:8px;">
+						<i class="fa fa-cube" style="color:#ffffff;"></i> ${__("Container Movement Contract")}
+					</h6>
+					<small style="color:#e0f2fe; font-weight:500;">
+						${__("One Item for all rates. Click a container type on a route to add it.")}
+					</small>
+				</div>
+				<div class="d-flex align-items-center flex-wrap" style="gap:8px;">
+					<span class="badge" style="background:rgba(255,255,255,0.2); color:#ffffff; padding:6px 10px;">${
+						rates.length
+					} ${__("rates")}</span>
+					<span class="badge" style="background:rgba(255,255,255,0.2); color:#ffffff; padding:6px 10px;">${
+						all_routes.length
+					} ${__("project routes")}</span>
+					<button type="button" class="btn btn-sm font-weight-bold mc-create-container-waybills"
+						style="background:#16a34a; color:#ffffff; border:none; box-shadow:0 2px 4px rgba(0,0,0,0.18); padding:7px 14px; border-radius:6px;">
+						<i class="fa fa-file-text-o mr-1"></i> ${__("Create Chargeable Waybills")}
+					</button>
+				</div>
+			</div>
+
+			<div class="mb-3 p-3 rounded" style="background:rgba(255,255,255,0.12); border:1px solid rgba(255,255,255,0.25);">
+				<div class="row align-items-end">
+					<div class="col-md-7 mb-2 mb-md-0">
+						<label class="font-weight-bold text-uppercase mb-1" style="font-size:11px; color:#e0f2fe;">${__(
+							"Contract Item",
+						)}</label>
+						<div class="mc-contract-item-link"></div>
+					</div>
+					<div class="col-md-5">
+						<label class="font-weight-bold text-uppercase mb-1" style="font-size:11px; color:#e0f2fe;">${__(
+							"Default Prices",
+						)}</label>
+						<div class="d-flex align-items-center flex-wrap" style="gap:8px;">
+							<button type="button" class="btn btn-sm font-weight-bold mc-edit-default-prices"
+								style="background:#ffffff; color:#007fff; border:none;">
+								<i class="fa fa-sliders mr-1"></i> ${__("Set / Modify")}
+							</button>
+							<span class="small" style="color:#e0f2fe;">${frappe.utils.escape_html(
+								default_rates_summary(frm),
+							)}</span>
+						</div>
+					</div>
+				</div>
+			</div>
+
+			<div class="row">
+				<div class="col-md-6 mb-3">
+					<div class="p-3 rounded" style="background:#ffffff; color:#0f172a; border:1px solid #e2e8f0; min-height:420px;">
+						<div class="d-flex justify-content-between align-items-center mb-2" style="gap:8px;">
+							<div style="font-weight:800; font-size:13px;">${__("Pick routes")}</div>
+							<span class="text-muted" style="font-size:11px;">${__("Click type to add / remove")}</span>
+						</div>
+						<input type="text" class="form-control form-control-sm mb-2 mc-route-pick-search" placeholder="${__(
+							"Search project routes...",
+						)}" value="${frappe.utils.escape_html(
+							frm._container_route_search || "",
+						)}" />
+						<div class="mc-route-pick-list" style="max-height:340px; overflow:auto;">
+							${
+								route_cards ||
+								`<div class="text-muted small p-2">${__(
+									"No project routes. Add routes on the project first.",
+								)}</div>`
+							}
+							<div class="small text-muted text-center p-2 mc-no-route-pick" style="display:none;">${__(
+								"No routes match the search.",
+							)}</div>
+						</div>
+					</div>
+				</div>
+				<div class="col-md-6 mb-3">
+					<div class="p-3 rounded" style="background:#ffffff; color:#0f172a; border:1px solid #e2e8f0; min-height:420px;">
+						<div class="d-flex justify-content-between align-items-center mb-2 flex-wrap" style="gap:8px;">
+							<div style="font-weight:800; font-size:13px;">${__("Selected rates")}</div>
+							<button type="button" class="btn btn-xs btn-outline-danger mc-clear-all-rates">${__(
+								"Clear All",
+							)}</button>
+						</div>
+						<input type="text" class="form-control form-control-sm mb-2 mc-rate-list-search" placeholder="${__(
+							"Search selected rates...",
+						)}" value="${frappe.utils.escape_html(
+							frm._container_rate_search || "",
+						)}" />
+						<div class="mc-rate-list" style="max-height:340px; overflow:auto;">
+							${
+								rate_rows ||
+								`<div class="text-muted small p-3 text-center" style="border:1.5px dashed #cbd5e1; border-radius:8px;">${__(
+									"No rates yet. Click a container type on a route to add it.",
+								)}</div>`
+							}
+							<div class="small text-muted text-center p-2 mc-no-rate-list" style="display:none;">${__(
+								"No selected rates match the search.",
+							)}</div>
+						</div>
+					</div>
+				</div>
+			</div>
+		</div>
+	`);
+
+	bind_container_chargeable_ui(frm, field.$wrapper);
+	mount_container_contract_item(frm, field.$wrapper);
+	filter_container_route_picker(field.$wrapper, frm._container_route_search || "");
+	filter_container_rate_list(field.$wrapper, frm._container_rate_search || "");
+}
+
+function filter_container_route_picker($wrap, needle) {
+	needle = (needle || "").trim().toLowerCase();
+	let visible = 0;
+	$wrap.find(".mc-route-pick-card").each(function () {
+		const hay = (($(this).attr("data-search-text") || "") + "").toLowerCase();
+		const show = !needle || hay.includes(needle);
+		$(this).toggle(show);
+		if (show) visible += 1;
+	});
+	const has = $wrap.find(".mc-route-pick-card").length > 0;
+	$wrap.find(".mc-no-route-pick").toggle(has && !!needle && visible === 0);
+}
+
+function filter_container_rate_list($wrap, needle) {
+	needle = (needle || "").trim().toLowerCase();
+	let visible = 0;
+	$wrap.find(".mc-rate-row").each(function () {
+		const hay = (($(this).attr("data-search-text") || "") + "").toLowerCase();
+		const show = !needle || hay.includes(needle);
+		$(this).toggle(show);
+		if (show) visible += 1;
+	});
+	const has = $wrap.find(".mc-rate-row").length > 0;
+	$wrap.find(".mc-no-rate-list").toggle(has && !!needle && visible === 0);
+}
+
+function mount_container_contract_item(frm, $wrap) {
+	const $parent = $wrap.find(".mc-contract-item-link");
+	if (!$parent.length) return;
+	$parent.empty();
+	const control = frappe.ui.form.make_control({
+		parent: $parent.get(0),
+		df: {
+			fieldtype: "Link",
+			options: "Item",
+			fieldname: "mc_contract_item",
+			only_select: 1,
+		},
+		render_input: true,
+	});
+	control.set_value(frm._container_contract_item || "");
+	control.$input.on("change", () => {
+		frm._container_contract_item = control.get_value() || "";
+		persist_container_chargeable_rates(frm);
+	});
+}
+
+function toggle_container_rate(frm, route, container_type) {
+	init_container_chargeable_rates(frm);
+	route = (route || "").trim();
+	container_type = (container_type || "").trim();
+	if (!route || !container_type) return;
+	const idx = container_rate_index(frm, route, container_type);
+	if (idx >= 0) {
+		frm._container_chargeable_rates.splice(idx, 1);
+	} else {
+		frm._container_chargeable_rates.push(
+			normalize_container_rate_row({
+				route,
+				container_type,
+				rate: get_container_default_rate(frm, container_type),
+			}),
+		);
+	}
+	persist_container_chargeable_rates(frm);
+	render_container_chargeable_ui(frm);
+}
+
+function bind_container_chargeable_ui(frm, $wrap) {
+	$wrap.find(".mc-edit-default-prices").on("click", () => {
+		open_container_default_prices_editor(frm);
+	});
+
+	$wrap.find(".mc-create-container-waybills").on("click", () => {
+		open_create_container_chargeable_from_project(frm);
+	});
+
+	$wrap.find(".mc-route-pick-search").on("input", function () {
+		frm._container_route_search = ($(this).val() || "").trim();
+		filter_container_route_picker($wrap, frm._container_route_search);
+	});
+
+	$wrap.find(".mc-rate-list-search").on("input", function () {
+		frm._container_rate_search = ($(this).val() || "").trim();
+		filter_container_rate_list($wrap, frm._container_rate_search);
+	});
+
+	$wrap.find(".mc-type-chip").on("click", function (e) {
+		e.preventDefault();
+		e.stopPropagation();
+		const route = ($(this).attr("data-route") || "").trim();
+		const type = ($(this).attr("data-type") || "").trim();
+		toggle_container_rate(frm, route, type);
+	});
+
+	$wrap.find(".mc-flat-rate-price").on("change", function () {
+		const idx = cint($(this).data("rate"));
+		if (!frm._container_chargeable_rates[idx]) return;
+		frm._container_chargeable_rates[idx].rate = flt($(this).val());
+		persist_container_chargeable_rates(frm);
+	});
+
+	$wrap.find(".mc-remove-rate").on("click", function (e) {
+		e.stopPropagation();
+		const idx = cint($(this).data("rate"));
+		frm._container_chargeable_rates.splice(idx, 1);
+		persist_container_chargeable_rates(frm);
+		render_container_chargeable_ui(frm);
+	});
+
+	$wrap.find(".mc-clear-all-rates").on("click", () => {
+		if (!(frm._container_chargeable_rates || []).length) return;
+		frm._container_chargeable_rates = [];
+		persist_container_chargeable_rates(frm);
+		render_container_chargeable_ui(frm);
+	});
 }
 
 function render_monthly_chargeable_ui(frm) {
@@ -2584,8 +3407,8 @@ function render_monthly_chargeable_ui(frm) {
 				target > 0 && flt(entry.total_amount) > 0
 					? flt(entry.total_amount) / target
 					: count && flt(entry.total_amount) > 0
-					? flt(entry.total_amount) / count
-					: 0;
+						? flt(entry.total_amount) / count
+						: 0;
 			const searchable = [
 				entry.name,
 				entry.item,
@@ -2602,12 +3425,12 @@ function render_monthly_chargeable_ui(frm) {
 					<span class="d-inline-flex align-items-center m-1 px-2 py-1 rounded"
 						style="background:#ffffff; border:1px solid #94a3b8; font-size:12px; font-weight:600; gap:6px;">
 						<span style="background:#007fff; color:#ffffff; padding:2px 8px; border-radius:4px;">${frappe.utils.escape_html(
-							vehicle
+							vehicle,
 						)}</span>
 						<a href="javascript:void(0)" class="mc-remove-vehicle text-danger" data-set="${idx}" data-vehicle="${frappe.utils.escape_html(
-						vehicle
-					)}" style="font-size:14px; line-height:1; text-decoration:none;">&times;</a>
-					</span>`
+							vehicle,
+						)}" style="font-size:14px; line-height:1; text-decoration:none;">&times;</a>
+					</span>`,
 				)
 				.join("");
 
@@ -2616,7 +3439,7 @@ function render_monthly_chargeable_ui(frm) {
 
 			return `
 			<div class="mc-set-card mb-3 p-3 rounded" data-set="${idx}" data-search-text="${frappe.utils.escape_html(
-				searchable
+				searchable,
 			)}" style="background:#ffffff; border:1px solid #cbd5e1; box-shadow:0 2px 4px rgba(0,0,0,0.08);">
 				<div class="d-flex justify-content-between align-items-center mb-2 pb-2" style="border-bottom:1px solid #e2e8f0;">
 					<div class="d-flex align-items-center" style="gap:8px;">
@@ -2626,10 +3449,10 @@ function render_monthly_chargeable_ui(frm) {
 						<span class="badge" style="font-size:11px; font-weight:600; background-color:${
 							target && count > target ? "#fef2f2" : "#f8fafc"
 						}; color:${
-				target && count > target ? "#9f1239" : "#475569"
-			}; border:1px solid ${
-				target && count > target ? "#fecaca" : "#cbd5e1"
-			}; padding:4px 8px; border-radius:6px;">
+							target && count > target ? "#9f1239" : "#475569"
+						}; border:1px solid ${
+							target && count > target ? "#fecaca" : "#cbd5e1"
+						}; padding:4px 8px; border-radius:6px;">
 							${count}${target ? ` / ${target}` : ""} ${__("vehicles")}
 						</span>
 						<span class="badge" style="font-size:11px; font-weight:600; background-color:#ecfdf5; color:#14653a; border:1px solid #86efac; padding:4px 8px; border-radius:6px;">
@@ -2654,37 +3477,37 @@ function render_monthly_chargeable_ui(frm) {
 				<div class="row mb-2">
 					<div class="col-md-3 mb-2">
 						<label class="font-weight-bold text-uppercase mb-1" style="font-size:11px; color:#475569;">${__(
-							"Set Name"
+							"Set Name",
 						)}</label>
 						<input type="text" class="form-control form-control-sm mc-set-name" data-set="${idx}" value="${frappe.utils.escape_html(
-				entry.name || ""
-			)}" />
+							entry.name || "",
+						)}" />
 					</div>
 					<div class="col-md-3 mb-2">
 						<label class="font-weight-bold text-uppercase mb-1" style="font-size:11px; color:#475569;">${__(
-							"Item / Service"
+							"Item / Service",
 						)}</label>
 						<div class="mc-item-link" data-set="${idx}"></div>
 					</div>
 					<div class="col-md-2 mb-2">
 						<label class="font-weight-bold text-uppercase mb-1" style="font-size:11px; color:#475569;">${__(
-							"Vehicles Qty"
+							"Vehicles Qty",
 						)}</label>
 						<input type="number" min="1" step="1" class="form-control form-control-sm mc-set-qty" data-set="${idx}" value="${
-				target || ""
-			}" placeholder="${__("e.g. 10")}" style="font-weight:700;" />
+							target || ""
+						}" placeholder="${__("e.g. 10")}" style="font-weight:700;" />
 					</div>
 					<div class="col-md-2 mb-2">
 						<label class="font-weight-bold text-uppercase mb-1" style="font-size:11px; color:#475569;">${__(
-							"Set Total"
+							"Set Total",
 						)}</label>
 						<input type="number" step="0.01" min="0" class="form-control form-control-sm mc-set-total" data-set="${idx}" value="${flt(
-				entry.total_amount
-			)}" style="font-weight:700; color:#14653a;" />
+							entry.total_amount,
+						)}" style="font-weight:700; color:#14653a;" />
 					</div>
 					<div class="col-md-2 mb-2">
 						<label class="font-weight-bold text-uppercase mb-1" style="font-size:11px; color:#475569;">${__(
-							"Per Vehicle"
+							"Per Vehicle",
 						)}</label>
 						<input type="text" class="form-control form-control-sm" readonly value="${
 							(target || count) && flt(entry.total_amount) > 0
@@ -2696,7 +3519,7 @@ function render_monthly_chargeable_ui(frm) {
 
 				<div class="d-flex justify-content-between align-items-center mb-1 flex-wrap" style="gap:8px;">
 					<label class="font-weight-bold text-uppercase mb-0" style="font-size:11px; color:#475569;">${__(
-						"Vehicles in this set"
+						"Vehicles in this set",
 					)} (${count})</label>
 					<div class="d-flex flex-wrap" style="gap:6px;">
 						<button type="button" class="btn btn-xs font-weight-bold mc-pick-vehicles" data-set="${idx}"
@@ -2713,7 +3536,7 @@ function render_monthly_chargeable_ui(frm) {
 					${
 						vehicle_chips ||
 						`<span class="text-muted small px-1">${__(
-							"Click Select Vehicles to multi-select assigned trucks for this set."
+							"Click Select Vehicles to multi-select assigned trucks for this set.",
 						)}</span>`
 					}
 				</div>
@@ -2730,7 +3553,7 @@ function render_monthly_chargeable_ui(frm) {
 					</h6>
 					<small style="color:#e0f2fe; font-weight:500;">
 						${__(
-							"Create sets with a total price. Each set splits evenly across its vehicles. Waybills are created per vehicle."
+							"Create sets with a total price. Each set splits evenly across its vehicles. Waybills are created per vehicle.",
 						)}
 					</small>
 				</div>
@@ -2739,8 +3562,8 @@ function render_monthly_chargeable_ui(frm) {
 						sets.length
 					} ${__("sets")}</span>
 					<span class="badge" style="background:rgba(255,255,255,0.2); color:#ffffff; padding:6px 10px;">${priced_count} ${__(
-		"priced"
-	)}</span>
+						"priced",
+					)}</span>
 					<span class="badge" style="background:rgba(255,255,255,0.2); color:#ffffff; padding:6px 10px;">${
 						assigned.length
 					} ${__("assigned trucks")}</span>
@@ -2761,10 +3584,10 @@ function render_monthly_chargeable_ui(frm) {
 						<span class="input-group-text" style="background:#ffffff; color:#64748b; border:1px solid #cbd5e1;"><i class="fa fa-search"></i></span>
 					</div>
 					<input type="text" class="form-control form-control-sm mc-set-search" placeholder="${__(
-						"Search sets, items, vehicles..."
+						"Search sets, items, vehicles...",
 					)}" value="${frappe.utils.escape_html(
-		frm._monthly_set_search || ""
-	)}" style="background:#ffffff; color:#0f172a; border:1px solid #cbd5e1;" />
+						frm._monthly_set_search || "",
+					)}" style="background:#ffffff; color:#0f172a; border:1px solid #cbd5e1;" />
 				</div>
 				<div class="d-flex" style="gap:6px;">
 					<button type="button" class="btn btn-sm font-weight-bold mc-add-set" style="background:#ffffff; color:#007fff; box-shadow:0 2px 4px rgba(0,0,0,0.12); border:none;">
@@ -2780,7 +3603,7 @@ function render_monthly_chargeable_ui(frm) {
 				${
 					cards ||
 					`<div class="small p-4 rounded text-center mc-no-sets" style="background:rgba(255,255,255,0.15); border:1.5px dashed rgba(255,255,255,0.4); color:#ffffff; font-weight:500;">${__(
-						"No monthly chargeable sets yet. Click Add Set."
+						"No monthly chargeable sets yet. Click Add Set.",
 					)}</div>`
 				}
 				<div class="small p-4 rounded text-center mc-no-search-results" style="display:none; background:rgba(255,255,255,0.15); border:1.5px dashed rgba(255,255,255,0.4); color:#ffffff; font-weight:500;">
@@ -2860,8 +3683,8 @@ function bind_monthly_chargeable_ui(frm, $wrap) {
 					vehicle_qty: 0,
 					vehicles: [],
 				},
-				frm._monthly_chargeable_sets.length
-			)
+				frm._monthly_chargeable_sets.length,
+			),
 		);
 		persist_monthly_chargeable_sets(frm);
 		render_monthly_chargeable_ui(frm);
@@ -3012,7 +3835,7 @@ function open_monthly_set_vehicle_picker(frm, set_idx) {
 		primary_action_label: __("Apply Selection"),
 		primary_action() {
 			let picked = read_monthly_vehicle_picker_checked(dialog).filter(
-				(name) => name && !used_elsewhere.has(name)
+				(name) => name && !used_elsewhere.has(name),
 			);
 			const limit = cint(entry.vehicle_qty);
 			if (!picked.length) {
@@ -3028,7 +3851,7 @@ function open_monthly_set_vehicle_picker(frm, set_idx) {
 					__("Select exactly {0} vehicle(s) for this set (currently {1}).", [
 						limit,
 						picked.length,
-					])
+					]),
 				);
 				return;
 			}
@@ -3049,10 +3872,10 @@ function open_monthly_set_vehicle_picker(frm, set_idx) {
 	dialog.fields_dict.actions.$wrapper.html(`
 		<div class="mb-2 d-flex flex-wrap" style="gap:6px;">
 			<button type="button" class="btn btn-xs btn-default" data-action="select-all">${__(
-				"Fill Free Up To Qty"
+				"Fill Free Up To Qty",
 			)}</button>
 			<button type="button" class="btn btn-xs btn-default" data-action="select-visible">${__(
-				"Select Visible"
+				"Select Visible",
 			)}</button>
 			<button type="button" class="btn btn-xs btn-default" data-action="clear">${__("Clear")}</button>
 		</div>
@@ -3239,8 +4062,8 @@ function open_create_monthly_chargeable_waybills_dialog(frm, opts) {
 					frappe.msgprint(
 						__(
 							"No priced vehicles in {0}. Save the Project after selecting vehicles.",
-							[opts.set_name || __("this set")]
-						)
+							[opts.set_name || __("this set")],
+						),
 					);
 					return;
 				}
@@ -3337,7 +4160,7 @@ function show_monthly_chargeable_create_result(result) {
 				created
 					.map((name) => frappe.utils.get_form_link("Project Waybill", name, true))
 					.join(", "),
-			])
+			]),
 		);
 	}
 
@@ -3347,19 +4170,19 @@ function show_monthly_chargeable_create_result(result) {
 				__("Skipped {0}: open waybill {1}", [
 					bold_text(row.vehicle),
 					frappe.utils.get_form_link("Project Waybill", row.waybill, true),
-				])
+				]),
 			);
 		} else if (row.reason === "no_driver") {
 			lines.push(
 				__("Skipped {0}: no driver on Assigned Trucks / Fleet Truck Driver Assign", [
 					bold_text(row.vehicle),
-				])
+				]),
 			);
 		} else if (row.reason === "no_rate") {
 			lines.push(
 				__("Skipped {0}: no per-vehicle rate in Contract template", [
 					bold_text(row.vehicle),
-				])
+				]),
 			);
 		}
 	});

@@ -172,7 +172,7 @@ frappe.ui.form.on("Project Waybill", {
 					e.preventDefault();
 					return false;
 				}
-			}
+			},
 		);
 
 		if (frm.doc.docstatus === 1) {
@@ -306,7 +306,7 @@ frappe.ui.form.on("Project Waybill", {
 				cdt,
 				cdn,
 				"journal_amount",
-				diesel_journal_cut_amount(row.amount)
+				diesel_journal_cut_amount(row.amount),
 			);
 		}
 		render_diesel_adjustment_summary(frm);
@@ -374,7 +374,7 @@ frappe.ui.form.on("Project Waybill", {
 			frm,
 			frm.doc.route_details || [],
 			frm.doc.containers || [],
-			frm.doc.material_details || []
+			frm.doc.material_details || [],
 		)
 			.then((outcome) => {
 				if (outcome === "blocked") {
@@ -467,6 +467,7 @@ frappe.ui.form.on("Project Waybill", {
 	//   Non-chargeable -> Non-chargeable, Chargeable -> Uninvoiced
 	waybill_type(frm) {
 		apply_invoicing_status_from_waybill_type(frm);
+		apply_monthly_chargeable_waybill_layout(frm);
 		apply_project_field_visibility(frm);
 	},
 
@@ -491,7 +492,7 @@ frappe.ui.form.on("Project Waybill", {
 				// Fleet Outsource Transport Import first, then the previous waybill;
 				// the Vehicle master is only the last fallback for the transporter
 				sync_outsource_fleet_reference(frm, "driver", () =>
-					fetch_transporter_from_vehicle(frm)
+					fetch_transporter_from_vehicle(frm),
 				);
 			}
 			return;
@@ -526,7 +527,7 @@ frappe.ui.form.on("Project Waybill", {
 			// Fleet Outsource Transport Import first, then the previous waybill;
 			// the Vehicle master is only the last fallback, and only after that lookup finished
 			sync_outsource_fleet_reference(frm, "vehicle", () =>
-				fetch_transporter_from_vehicle(frm)
+				fetch_transporter_from_vehicle(frm),
 			);
 		}
 	},
@@ -695,7 +696,7 @@ frappe.ui.form.on("Route Details", {
 		frappe.confirm(
 			__(
 				"Change route from <b>{0}</b> to <b>{1}</b>?<br><br>Route rates will be replaced and the Waybill will be saved.",
-				[snap.route_master, row.route_master || "-"]
+				[snap.route_master, row.route_master || "-"],
 			),
 			() => {
 				frm._route_confirm_open = false;
@@ -706,7 +707,7 @@ frappe.ui.form.on("Route Details", {
 			() => {
 				frm._route_confirm_open = false;
 				revert_route_row(frm, cdt, cdn, snap);
-			}
+			},
 		);
 	},
 
@@ -762,7 +763,7 @@ frappe.ui.form.on("Route Details", {
 				title: __("Missing Locations"),
 				indicator: "orange",
 				message: __(
-					"Please select a route with valid Loading and Off Loading points before choosing RoundTrip."
+					"Please select a route with valid Loading and Off Loading points before choosing RoundTrip.",
 				),
 			});
 			return;
@@ -777,7 +778,7 @@ frappe.ui.form.on("Route Details", {
 					"This will convert this leg to <b>OneWay</b> and create/append the return leg:<br>" +
 					"<b style='color: var(--primary);'>{2}</b>.<br><br>" +
 					"Do you want to continue?",
-				[row.loading, row.off_loading, return_route]
+				[row.loading, row.off_loading, return_route],
 			),
 			// On Confirm:
 			function () {
@@ -787,7 +788,7 @@ frappe.ui.form.on("Route Details", {
 			function () {
 				row._is_updating_type = true;
 				frappe.model.set_value(cdt, cdn, "route_type", "OneWay");
-			}
+			},
 		);
 	},
 });
@@ -819,7 +820,7 @@ frappe.ui.form.on("Waybill Container", {
 				cdt,
 				cdn,
 				"container_number",
-				row.container_number.replace(/\s+/g, "")
+				row.container_number.replace(/\s+/g, ""),
 			);
 			return;
 		}
@@ -980,10 +981,10 @@ async function apply_inbound_mapping_on_activity_change(frm, cdt, cdn) {
 		const used = new Set(
 			(frm.doc.route_details || [])
 				.filter((r) => r.name !== row.name)
-				.map((r) => (r.route_master || "").trim())
+				.map((r) => (r.route_master || "").trim()),
 		);
 		const matches = (frm._booking_routes || []).filter(
-			(r) => (r.activity || "").trim().toLowerCase() === act
+			(r) => (r.activity || "").trim().toLowerCase() === act,
 		);
 		const src = matches.find((m) => !used.has((m.project_route || "").trim())) || matches[0];
 
@@ -992,11 +993,11 @@ async function apply_inbound_mapping_on_activity_change(frm, cdt, cdn) {
 				{
 					message: __(
 						"No booking route found for activity <b>{0}</b>. Please pick the route manually.",
-						[frappe.utils.escape_html(row.activity || "-")]
+						[frappe.utils.escape_html(row.activity || "-")],
 					),
 					indicator: "orange",
 				},
-				6
+				6,
 			);
 			return;
 		}
@@ -1030,7 +1031,7 @@ async function apply_inbound_mapping_on_activity_change(frm, cdt, cdn) {
 			[
 				frappe.utils.escape_html(snap.activity || "-"),
 				frappe.utils.escape_html(row.activity || "-"),
-			]
+			],
 		),
 		() => {
 			frm._activity_confirm_open = false;
@@ -1041,7 +1042,7 @@ async function apply_inbound_mapping_on_activity_change(frm, cdt, cdn) {
 			row.activity = snap.activity || "";
 			frm.refresh_field("route_details");
 			update_row_tooltip(frm, row.name, row.activity);
-		}
+		},
 	);
 }
 
@@ -1124,7 +1125,7 @@ function process_route_master_change(frm, cdt, cdn, on_done) {
 				frm,
 				cdt,
 				cdn,
-				__("Selected route does not belong to Booking {0}.", [frm.doc.booking_number])
+				__("Selected route does not belong to Booking {0}.", [frm.doc.booking_number]),
 			);
 			done(false);
 			return;
@@ -1143,7 +1144,7 @@ function process_route_master_change(frm, cdt, cdn, on_done) {
 			frm,
 			cdt,
 			cdn,
-			__("Select a Project or Customer before choosing a route.")
+			__("Select a Project or Customer before choosing a route."),
 		);
 		done(false);
 		return;
@@ -1167,7 +1168,7 @@ function process_route_master_change(frm, cdt, cdn, on_done) {
 					row,
 					r.message || {},
 					__("current Project"),
-					done
+					done,
 				);
 			},
 		});
@@ -1183,7 +1184,7 @@ function process_route_master_change(frm, cdt, cdn, on_done) {
 					row,
 					r.message || {},
 					__("current Customer"),
-					done
+					done,
 				);
 			},
 		});
@@ -1195,7 +1196,7 @@ function process_route_master_change(frm, cdt, cdn, on_done) {
 			(rates) => {
 				apply_booking_rates_to_row(frm, cdt, cdn, rates || {});
 				done(true);
-			}
+			},
 		);
 	}
 	update_activity_options(frm);
@@ -1207,7 +1208,7 @@ function handle_route_rate_response(frm, cdt, cdn, row, rates, scope_label, on_d
 			frm,
 			cdt,
 			cdn,
-			__("Selected route does not belong to the {0}.").replace("{0}", scope_label)
+			__("Selected route does not belong to the {0}.").replace("{0}", scope_label),
 		);
 		on_done && on_done(false);
 		return;
@@ -1234,7 +1235,7 @@ function get_allowed_activities(frm, current_row_name) {
 		return ["", "Inbound", "Outbound", "Direct"];
 	}
 	const other = (frm.doc.route_details || []).find(
-		(r) => r.name !== current_row_name && (r.activity || "").trim()
+		(r) => r.name !== current_row_name && (r.activity || "").trim(),
 	);
 	if (!other) return ALL_ACTIVITIES;
 	return other.activity.trim().startsWith("Damage") ? DAMAGE_ACTIVITIES : STANDARD_ACTIVITIES;
@@ -1289,7 +1290,7 @@ function setup_activity_dropdown_filter(frm) {
 					$sel.append($o);
 				});
 				$sel.val(current);
-			}
+			},
 		);
 }
 
@@ -1451,7 +1452,7 @@ function clear_project_route_rates_on_row(cdt, cdn) {
 			cdt,
 			cdn,
 			fieldname,
-			["route_name", "loading", "off_loading", "route_type"].includes(fieldname) ? "" : 0
+			["route_name", "loading", "off_loading", "route_type"].includes(fieldname) ? "" : 0,
 		);
 	});
 }
@@ -1616,7 +1617,7 @@ function clear_branch_deliveries_if_disabled(frm) {
 
 function get_diesel_tab_node(frm) {
 	const diesel_tab = (frm.layout?.tabs || []).find(
-		(tab) => tab.df.fieldname === "diesel_adjustment_tab"
+		(tab) => tab.df.fieldname === "diesel_adjustment_tab",
 	);
 	if (!diesel_tab?.wrapper) return null;
 	return diesel_tab.wrapper.jquery ? diesel_tab.wrapper.get(0) : diesel_tab.wrapper;
@@ -1627,7 +1628,7 @@ function setup_diesel_tab_ui(frm) {
 	if (!tab_node) return;
 
 	const diesel_tab = (frm.layout?.tabs || []).find(
-		(tab) => tab.df.fieldname === "diesel_adjustment_tab"
+		(tab) => tab.df.fieldname === "diesel_adjustment_tab",
 	);
 	const tab_label = __("Trip and Diesel");
 	if (diesel_tab) {
@@ -1730,7 +1731,7 @@ function apply_diesel_adjustments_field_chrome(frm) {
 	const meta_df = frappe.meta.get_docfield(
 		"Project Waybill",
 		"diesel_adjustments",
-		frm.doc?.name
+		frm.doc?.name,
 	);
 	if (meta_df) {
 		meta_df.label = label;
@@ -1759,7 +1760,7 @@ function apply_diesel_adjustments_field_chrome(frm) {
 		});
 		$wrap.find(".control-label").first().text(label);
 		const $help = $('<p class="help-box small text-muted fleeto-diesel-desc"></p>').text(
-			description
+			description,
 		);
 		const $label = $wrap.find(".control-label").first();
 		if ($label.length) {
@@ -1809,7 +1810,7 @@ function refresh_diesel_balance_fields(frm) {
 
 function diesel_metric_html(label, value, tone) {
 	return `<div class="fleeto-diesel-metric" data-tone="${frappe.utils.escape_html(
-		tone || "muted"
+		tone || "muted",
 	)}">
 		<div class="fleeto-diesel-metric-label">${frappe.utils.escape_html(label)}</div>
 		<div class="fleeto-diesel-metric-value">${value}</div>
@@ -1847,7 +1848,7 @@ function render_petroapp_diesel_consumption(frm) {
 							${diesel_metric_html(__("Consumed"), money(data.consumed), "danger")}
 							${diesel_metric_html(__("Remaining"), money(data.remaining), "success")}
 						</div>
-					</div>`
+					</div>`,
 			);
 		},
 	});
@@ -1860,10 +1861,10 @@ function render_trip_expenses_html(frm) {
 	if (frm.is_new()) {
 		html_field.$wrapper.html(
 			`<div class="fleeto-trip-expenses"><div class="fleeto-trip-expenses-card fleeto-trip-expenses-empty-card"><div class="fleeto-trip-expenses-empty"><div class="fleeto-trip-expenses-empty-title">${__(
-				"Save the waybill first"
+				"Save the waybill first",
 			)}</div><div class="fleeto-trip-expenses-empty-hint">${__(
-				"Trip expenses appear here after the Project Waybill is saved."
-			)}</div></div></div></div>`
+				"Trip expenses appear here after the Project Waybill is saved.",
+			)}</div></div></div></div>`,
 		);
 		return;
 	}
@@ -1899,7 +1900,7 @@ function open_fleeto_expense_route(route) {
 		window.open(
 			query ? `/app/${slug}?${query}` : `/app/${slug}`,
 			"_blank",
-			"noopener,noreferrer"
+			"noopener,noreferrer",
 		);
 	}
 }
@@ -1976,7 +1977,7 @@ function prompt_create_trip_expense(frm, expenseTypes) {
 				onchange() {
 					const suggested = get_suggested_trip_expense_amount(
 						frm,
-						dialog.get_value("expense_type")
+						dialog.get_value("expense_type"),
 					);
 					if (suggested > 0) {
 						dialog.set_value("amount", suggested);
@@ -2010,12 +2011,33 @@ function prompt_create_trip_expense(frm, expenseTypes) {
 						remarks: values.remarks,
 					});
 					dialog.hide();
-				}
+				},
 			);
 		},
 	});
 
 	dialog.show();
+}
+
+function clear_chargeable_waybill_menu_buttons(frm) {
+	const createLabel = __("Create Trip Expense");
+	const viewLabel = __("View Trip Expenses");
+	const claimsLabel = __("Expense Claims");
+	const movementLabel = __("Container Movement");
+	frm.remove_custom_button(createLabel, __("Create"));
+	frm.remove_custom_button(createLabel);
+	frm.remove_custom_button(__("EIR"), __("Create"));
+	frm.remove_custom_button(__("EIR"));
+	frm.remove_custom_button(viewLabel, __("View"));
+	frm.remove_custom_button(viewLabel);
+	frm.remove_custom_button(claimsLabel, __("View"));
+	frm.remove_custom_button(claimsLabel);
+	frm.remove_custom_button(movementLabel, __("View"));
+	frm.remove_custom_button(movementLabel);
+	frm.remove_custom_button(__("Update and Lock Tables"), __("Actions"));
+	frm.remove_custom_button(__("Unlock Tables"), __("Actions"));
+	frm.remove_custom_button(__("Mark Diesel Paid"), __("Pay"));
+	frm.remove_custom_button(__("Mark Diesel Paid"));
 }
 
 function setup_trip_expense_actions(frm) {
@@ -2024,16 +2046,13 @@ function setup_trip_expense_actions(frm) {
 	const createLabel = __("Create Trip Expense");
 	const viewLabel = __("View Trip Expenses");
 	const movementLabel = __("Container Movement");
-
-	frm.remove_custom_button(createLabel, __("Create"));
-	frm.remove_custom_button(createLabel);
-	frm.remove_custom_button(viewLabel, __("View"));
-	frm.remove_custom_button(viewLabel);
 	const claimsLabel = __("Expense Claims");
-	frm.remove_custom_button(claimsLabel, __("View"));
-	frm.remove_custom_button(claimsLabel);
-	frm.remove_custom_button(movementLabel, __("View"));
-	frm.remove_custom_button(movementLabel);
+
+	clear_chargeable_waybill_menu_buttons(frm);
+
+	if ((frm.doc.waybill_type || "").trim() === "Chargeable") {
+		return;
+	}
 
 	setup_diesel_adjustment_buttons(frm);
 
@@ -2042,14 +2061,14 @@ function setup_trip_expense_actions(frm) {
 		() => {
 			frappe.set_route("List", "Fleet Trip Expense", { way_bill: frm.doc.name });
 		},
-		__("View")
+		__("View"),
 	);
 	frm.add_custom_button(
 		claimsLabel,
 		() => {
 			frappe.set_route("List", "Expense Claim", { custom_project_waybill: frm.doc.name });
 		},
-		__("View")
+		__("View"),
 	);
 	frm.add_custom_button(
 		movementLabel,
@@ -2057,7 +2076,7 @@ function setup_trip_expense_actions(frm) {
 			frappe.route_options = { project_waybill: frm.doc.name };
 			frappe.set_route("query-report", "Container Movement");
 		},
-		__("View")
+		__("View"),
 	);
 
 	if (frm.doc.docstatus !== 1) return;
@@ -2074,13 +2093,13 @@ function setup_trip_expense_actions(frm) {
 				args: { company: frm.doc.company || "" },
 				callback(r) {
 					const expenseTypes = (r.message || []).filter(
-						(type) => (type || "").trim().toLowerCase() !== "diesel"
+						(type) => (type || "").trim().toLowerCase() !== "diesel",
 					);
 					if (!expenseTypes.length) {
 						frappe.msgprint(
 							__(
-								"No trip expense types available. Use Leave or Diesel Adjustments for diesel."
-							)
+								"No trip expense types available. Use Leave or Diesel Adjustments for diesel.",
+							),
 						);
 						return;
 					}
@@ -2089,7 +2108,7 @@ function setup_trip_expense_actions(frm) {
 				},
 			});
 		},
-		__("Create")
+		__("Create"),
 	);
 
 	frm.remove_custom_button(__("Mark Diesel Paid"), __("Pay"));
@@ -2114,14 +2133,28 @@ function is_monthly_chargeable_waybill(frm, transport_system) {
 	);
 }
 
+function is_container_movement_chargeable_waybill(frm, transport_system) {
+	return (
+		(transport_system || frm._fleeto_transportation_system || "").trim() ===
+			"Container Movement" && (frm.doc.waybill_type || "").trim() === "Chargeable"
+	);
+}
+
+function uses_open_closed_waybill_status(frm, transport_system) {
+	return (
+		is_monthly_chargeable_waybill(frm, transport_system) ||
+		is_container_movement_chargeable_waybill(frm, transport_system)
+	);
+}
+
 function get_way_bill_status_order(frm) {
-	return is_monthly_chargeable_waybill(frm)
+	return uses_open_closed_waybill_status(frm)
 		? MONTHLY_WAY_BILL_STATUS_ORDER
 		: WAY_BILL_STATUS_ORDER;
 }
 
 function get_default_way_bill_status(frm) {
-	return is_monthly_chargeable_waybill(frm) ? "Open" : "Create";
+	return uses_open_closed_waybill_status(frm) ? "Open" : "Create";
 }
 
 function get_next_way_bill_status(current_status, frm) {
@@ -2165,14 +2198,14 @@ function setup_way_bill_status_ui(frm) {
 		frm.add_custom_button(
 			__(next_status),
 			() => prompt_advance_way_bill_status(frm, next_status),
-			WAY_BILL_STATUS_BUTTON_GROUP
+			WAY_BILL_STATUS_BUTTON_GROUP,
 		);
 	}
 
 	frm.add_custom_button(
 		__("Canceled"),
 		() => cancel_waybill_with_reason(frm),
-		WAY_BILL_STATUS_BUTTON_GROUP
+		WAY_BILL_STATUS_BUTTON_GROUP,
 	);
 }
 
@@ -2181,7 +2214,7 @@ function setup_waybill_cancel_ui(frm) {
 	frm.toggle_display("cancel_reason", has_reason || frm.doc.docstatus === 2);
 	frm.toggle_display(
 		"cancel_reason_detail",
-		has_reason && (frm.doc.cancel_reason || "").trim() === "Other"
+		has_reason && (frm.doc.cancel_reason || "").trim() === "Other",
 	);
 }
 
@@ -2297,7 +2330,7 @@ function prompt_advance_way_bill_status(frm, next_status, skip_confirm = false) 
 		__("Change Project Waybill status from {0} to {1}?", [current_status, next_status]),
 		() => {
 			handle_status_expense_prompts(frm, next_status);
-		}
+		},
 	);
 }
 
@@ -2347,7 +2380,7 @@ function prompt_pod_before_delivered(frm, next_status) {
 				fieldname: "pod_note",
 				fieldtype: "HTML",
 				options: `<p class="text-muted">${__(
-					"Was the POD received? You can upload the file now or later."
+					"Was the POD received? You can upload the file now or later.",
 				)}</p>`,
 			},
 			{
@@ -2405,7 +2438,7 @@ function show_missing_pod_issue(frm) {
 		`<div style="margin-top:4px;"><strong>${__("POD not received")}</strong>${
 			detail ? `<div class="text-muted" style="margin-top:4px;">${detail}</div>` : ""
 		}</div>`,
-		"red"
+		"red",
 	);
 }
 
@@ -2558,7 +2591,7 @@ function show_diesel_adjustment_action(frm, { label, hint, on_click, petroapp, s
 				<div class="fleeto-diesel-actions-hint"></div>
 			</div>
 			<button type="button" class="btn fleeto-diesel-actions-btn"></button>
-		</div>`
+		</div>`,
 	);
 	$bar.toggleClass("is-petroapp", !!petroapp && !save_first);
 	$bar.toggleClass("is-save-first", !!save_first);
@@ -2685,7 +2718,8 @@ function remove_diesel_grid_button(grid, label) {
 
 function diesel_adjustment_drafts(frm) {
 	return (frm.doc.diesel_adjustments || []).filter(
-		(row) => (row.status || "Draft") !== "Posted" && flt(row.amount) > 0 && row.adjustment_type
+		(row) =>
+			(row.status || "Draft") !== "Posted" && flt(row.amount) > 0 && row.adjustment_type,
 	);
 }
 
@@ -2709,7 +2743,7 @@ function update_petroapp_diesel_headline(frm) {
 		set_petroapp_diesel_headline(
 			frm,
 			detail ? __("PetroApp failed: {0}", [detail]) : __("PetroApp failed"),
-			"red"
+			"red",
 		);
 		return;
 	}
@@ -2725,7 +2759,7 @@ function update_petroapp_diesel_headline(frm) {
 			drafts === 1
 				? __("Diesel posted to PetroApp - 1 adjustment not posted yet")
 				: __("Diesel posted to PetroApp - {0} adjustments not posted yet", [drafts]),
-			"orange"
+			"orange",
 		);
 		return;
 	}
@@ -2756,9 +2790,9 @@ function update_petroapp_diesel_headline(frm) {
 						? __("Diesel posted to PetroApp - 1 adjustment still pending on PetroApp")
 						: __(
 								"Diesel posted to PetroApp - {0} adjustments still pending on PetroApp",
-								[pending]
-						  ),
-					"orange"
+								[pending],
+							),
+					"orange",
 				);
 				return;
 			}
@@ -2819,9 +2853,9 @@ function prompt_post_diesel_adjustments(frm) {
 					format_currency(flt(totals.extra), currency),
 					format_currency(flt(totals.deduction), currency),
 					__("Confirm create journals for these adjustments?"),
-				]
+				],
 			),
-			() => post_diesel_adjustment_rows(frm, 0)
+			() => post_diesel_adjustment_rows(frm, 0),
 		);
 	};
 	if (frm.is_dirty()) {
@@ -2843,7 +2877,7 @@ function prompt_post_adjustments_to_petroapp(frm) {
 					frappe.msgprint({
 						title: __("PetroApp Preview Failed"),
 						message: __(
-							"Could not load PetroApp diesel preview. Fix the error and try Post Adjustments to PetroApp again."
+							"Could not load PetroApp diesel preview. Fix the error and try Post Adjustments to PetroApp again.",
 						),
 						indicator: "red",
 					});
@@ -2862,8 +2896,8 @@ function prompt_post_adjustments_to_petroapp(frm) {
 				if (will_create_trip) {
 					const current_trip = preview.existing_trip_number
 						? `<br>${__("Current trip")}: <b>${frappe.utils.escape_html(
-								preview.existing_trip_number
-						  )}</b>`
+								preview.existing_trip_number,
+							)}</b>`
 						: "";
 					trip_lines =
 						current_trip +
@@ -2873,9 +2907,9 @@ function prompt_post_adjustments_to_petroapp(frm) {
 						`<br><b>${__("PetroApp trip will be created.")}</b>`;
 				} else if (preview.exists) {
 					trip_lines = `<br>${__("Max")}: <b>${money(preview.max)}</b><br>${__(
-						"Consumed"
+						"Consumed",
 					)}: <b>${money(preview.consumed)}</b><br>${__("Remaining")}: <b>${money(
-						preview.remaining
+						preview.remaining,
 					)}</b><br>${__("New max")}: <b>${money(preview.new_max)}</b>`;
 				}
 				frappe.confirm(
@@ -2890,14 +2924,14 @@ function prompt_post_adjustments_to_petroapp(frm) {
 							money(preview.deduction),
 							will_create_trip
 								? __(
-										"Confirm create PetroApp trip and post diesel? Journals are created only after PetroApp accepts."
-								  )
+										"Confirm create PetroApp trip and post diesel? Journals are created only after PetroApp accepts.",
+									)
 								: __(
-										"Confirm send to PetroApp? Journals are created only after PetroApp accepts."
-								  ),
-						]
+										"Confirm send to PetroApp? Journals are created only after PetroApp accepts.",
+									),
+						],
 					),
-					() => post_diesel_adjustment_rows(frm, 1)
+					() => post_diesel_adjustment_rows(frm, 1),
 				);
 			},
 		});
@@ -2978,7 +3012,7 @@ function style_diesel_adjustment_grid(frm) {
 			const status = (value || "Draft").trim() || "Draft";
 			const cls = status === "Posted" ? "is-posted" : "is-draft";
 			return `<span class="fleeto-status-pill ${cls}">${frappe.utils.escape_html(
-				__(status)
+				__(status),
 			)}</span>`;
 		});
 		grid.update_docfield_property("adjustment_type", "formatter", (value) => {
@@ -2988,7 +3022,7 @@ function style_diesel_adjustment_grid(frm) {
 			if (type === "Deduction") cls = "is-deduction";
 			else if (type === "Route Diesel" || type === "Diesel Trip Amount") cls = "is-route";
 			return `<span class="fleeto-type-pill ${cls}">${frappe.utils.escape_html(
-				__(type)
+				__(type),
 			)}</span>`;
 		});
 	}
@@ -3053,7 +3087,7 @@ frappe.ui.form.on("Waybill Diesel Adjustment", {
 				cdt,
 				cdn,
 				"journal_amount",
-				diesel_journal_cut_amount(row.amount)
+				diesel_journal_cut_amount(row.amount),
 			);
 		}
 		render_diesel_adjustment_summary(frm);
@@ -3083,7 +3117,7 @@ frappe.ui.form.on("Waybill Diesel Adjustment", {
 						cdt,
 						cdn,
 						"remarks",
-						__("Route diesel deferred from Leave")
+						__("Route diesel deferred from Leave"),
 					);
 				}
 			}
@@ -3200,7 +3234,7 @@ function confirm_removed_diesel_adjustments(frm, removed, resolve, reject) {
 					frm._fleeto_diesel_adj_remove_confirmed = true;
 					resolve();
 				},
-				() => reject(__("Save cancelled."))
+				() => reject(__("Save cancelled.")),
 			);
 			return;
 		}
@@ -3209,21 +3243,21 @@ function confirm_removed_diesel_adjustments(frm, removed, resolve, reject) {
 		const lines = undo_rows.map((p) => {
 			const kind = p.is_adjustment ? __("Extra / deduction") : __("Route diesel");
 			return `${kind} <b>${frappe.utils.escape_html(p.trip_expense)}</b>: ${money(
-				p.amount
+				p.amount,
 			)} → PetroApp ${money(p.reverse_amount)}`;
 		});
 		frappe.confirm(
 			__("Saving will cancel these diesel expenses and undo PetroApp:<br>{0}<br><br>{1}", [
 				lines.join("<br>"),
 				__(
-					"Confirm? PetroApp is updated first for Paid rows; if undo fails, cancel is blocked."
+					"Confirm? PetroApp is updated first for Paid rows; if undo fails, cancel is blocked.",
 				),
 			]),
 			() => {
 				frm._fleeto_diesel_adj_remove_confirmed = true;
 				resolve();
 			},
-			() => reject(__("Save cancelled."))
+			() => reject(__("Save cancelled.")),
 		);
 	};
 
@@ -3303,7 +3337,7 @@ function render_trip_money_adjustment_summary(frm) {
 
 function trip_money_adjustment_drafts(frm) {
 	return (frm.doc.trip_money_adjustments || []).filter(
-		(row) => flt(row.amount) > 0 && (row.status || "Draft") !== "Posted"
+		(row) => flt(row.amount) > 0 && (row.status || "Draft") !== "Posted",
 	);
 }
 
@@ -3431,7 +3465,7 @@ function style_trip_money_adjustment_grid(frm) {
 			const status = (value || "Draft").trim() || "Draft";
 			const cls = status === "Posted" ? "is-posted" : "is-draft";
 			return `<span class="fleeto-status-pill ${cls}">${frappe.utils.escape_html(
-				__(status)
+				__(status),
 			)}</span>`;
 		});
 		grid.update_docfield_property("adjustment_type", "formatter", (value) => {
@@ -3441,7 +3475,7 @@ function style_trip_money_adjustment_grid(frm) {
 			if (type === "Deduction") cls = "is-deduction";
 			else if (type === "Route Trip" || type === "Trip Amount") cls = "is-route";
 			return `<span class="fleeto-type-pill ${cls}">${frappe.utils.escape_html(
-				__(type)
+				__(type),
 			)}</span>`;
 		});
 	}
@@ -3519,7 +3553,7 @@ function confirm_removed_trip_money_adjustments(frm, removed, resolve, reject) {
 			frm._fleeto_trip_money_adj_remove_confirmed = true;
 			resolve();
 		},
-		() => reject(__("Save cancelled."))
+		() => reject(__("Save cancelled.")),
 	);
 }
 
@@ -3560,7 +3594,7 @@ frappe.ui.form.on("Waybill Trip Money Adjustment", {
 						cdt,
 						cdn,
 						"remarks",
-						__("Trip money deferred from {0}", [stage])
+						__("Trip money deferred from {0}", [stage]),
 					);
 				}
 			}
@@ -3585,7 +3619,7 @@ function revert_posted_adjustment_field(frm, tablefield, row, fieldname) {
 			: "_trip_money_adjustment_snapshot";
 	const snap = (frm[snap_key] || {})[row.name];
 	const locked_message = __(
-		"Route Diesel, Route Trip, and posted adjustments cannot be edited."
+		"Route Diesel, Route Trip, and posted adjustments cannot be edited.",
 	);
 	if (!snap || snap[fieldname] === undefined) {
 		frappe.show_alert({
@@ -3645,7 +3679,7 @@ function prompt_create_diesel_then_leave(frm, next_status) {
 			frappe.confirm(
 				__(
 					"Create Diesel Trip Expense for {0}? It will be added to Adjustments. Choose No to leave now and post route diesel later from Adjustments.",
-					[format_way_bill_currency(frm, diesel_amount)]
+					[format_way_bill_currency(frm, diesel_amount)],
 				),
 				() => {
 					fleeto.trip_expense_cap.check_and_confirm(
@@ -3658,10 +3692,10 @@ function prompt_create_diesel_then_leave(frm, next_status) {
 							create_diesel_draft_then_advance(frm, next_status, {
 								amount: diesel_amount,
 								remarks: __("Diesel expense on leave"),
-							})
+							}),
 					);
 				},
-				() => advance_or_prompt_trip_money(frm, next_status, { defer_route_diesel: 1 })
+				() => advance_or_prompt_trip_money(frm, next_status, { defer_route_diesel: 1 }),
 			);
 		},
 	});
@@ -3731,18 +3765,18 @@ function confirm_leave_diesel_post(frm, next_status) {
 					frappe.msgprint({
 						title: __("PetroApp Preview Failed"),
 						message: __(
-							"Could not load PetroApp diesel preview for Leave. Choose Yes to leave and post route diesel later from Adjustments, or fix PetroApp and try again."
+							"Could not load PetroApp diesel preview for Leave. Choose Yes to leave and post route diesel later from Adjustments, or fix PetroApp and try again.",
 						),
 						indicator: "orange",
 					});
 					frappe.confirm(
 						__(
-							"PetroApp preview failed. Leave now and post route diesel later from Adjustments?"
+							"PetroApp preview failed. Leave now and post route diesel later from Adjustments?",
 						),
 						() =>
 							advance_or_prompt_trip_money(frm, next_status, {
 								defer_route_diesel: 1,
-							})
+							}),
 					);
 					return;
 				}
@@ -3750,8 +3784,8 @@ function confirm_leave_diesel_post(frm, next_status) {
 				const currency = frm.doc.currency || "SAR";
 				const trip_txt = preview.existing_trip_number
 					? `<br>${__("Current trip")}: <b>${frappe.utils.escape_html(
-							preview.existing_trip_number
-					  )}</b>`
+							preview.existing_trip_number,
+						)}</b>`
 					: "";
 				const extra = flt(preview.extra);
 				const deduction = flt(preview.deduction);
@@ -3761,7 +3795,7 @@ function confirm_leave_diesel_post(frm, next_status) {
 				}
 				if (deduction > 0) {
 					adj_lines.push(
-						`${__("Deduction")}: <b>${format_currency(deduction, currency)}</b>`
+						`${__("Deduction")}: <b>${format_currency(deduction, currency)}</b>`,
 					);
 				}
 				const adj_txt = adj_lines.length ? `<br>${adj_lines.join("<br>")}` : "";
@@ -3777,12 +3811,13 @@ function confirm_leave_diesel_post(frm, next_status) {
 							adj_txt,
 							format_currency(preview.total_amount, currency),
 							__(
-								"Post to PetroApp now, or choose No to leave and post route diesel later from Adjustments."
+								"Post to PetroApp now, or choose No to leave and post route diesel later from Adjustments.",
 							),
-						]
+						],
 					),
 					() => advance_or_prompt_trip_money(frm, next_status),
-					() => advance_or_prompt_trip_money(frm, next_status, { defer_route_diesel: 1 })
+					() =>
+						advance_or_prompt_trip_money(frm, next_status, { defer_route_diesel: 1 }),
 				);
 			},
 		});
@@ -3861,7 +3896,7 @@ function prompt_trip_money_for_stage(frm, next_status, options, stage) {
 									remarks: values.remarks,
 								});
 							}
-						}
+						},
 					);
 				},
 			});
@@ -3880,7 +3915,7 @@ function prompt_trip_money_for_stage(frm, next_status, options, stage) {
 						} else {
 							frm.reload_doc();
 						}
-					}
+					},
 				);
 			};
 			dialog.set_secondary_action_label(next_status ? __("Post later") : __("Later"));
@@ -4063,7 +4098,7 @@ function sync_customer_from_assignment(frm, after_sync) {
 							title: __("No Active Assignment"),
 							message: __(
 								"No active Fleet Truck Driver Assignment was found for project {0}.",
-								[frm.doc.project]
+								[frm.doc.project],
 							),
 							indicator: "orange",
 						});
@@ -4122,7 +4157,7 @@ function sync_project_from_assignment(frm, after_sync) {
 							title: __("No Active Assignment"),
 							message: __(
 								"No active Fleet Truck Driver Assignment was found for customer {0}.",
-								[frm.doc.customer]
+								[frm.doc.customer],
 							),
 							indicator: "orange",
 						});
@@ -4333,7 +4368,7 @@ function check_master_flags(frm) {
 				if (r.message) {
 					allow_all_routes = Boolean(r.message.custom_allow_all_routes);
 					allow_all_driver_vehicle = Boolean(
-						r.message.custom_allow_all_driver_and_vehicle
+						r.message.custom_allow_all_driver_and_vehicle,
 					);
 				}
 			},
@@ -4351,7 +4386,7 @@ function check_master_flags(frm) {
 				if (r.message) {
 					allow_all_routes = Boolean(r.message.custom_allow_all_routes);
 					allow_all_driver_vehicle = Boolean(
-						r.message.custom_allow_all_driver_and_vehicle
+						r.message.custom_allow_all_driver_and_vehicle,
 					);
 				}
 			},
@@ -4612,7 +4647,7 @@ function setup_sales_order_search(frm) {
 						await frm.set_value("loading_location", pending_routes[0].loading || "");
 						await frm.set_value(
 							"delivery_location",
-							pending_routes[pending_routes.length - 1].off_loading || ""
+							pending_routes[pending_routes.length - 1].off_loading || "",
 						);
 
 						pending_routes.forEach((r) => {
@@ -4657,7 +4692,7 @@ function setup_sales_order_search(frm) {
 						title: __("All Routes Completed"),
 						message: __(
 							"All routes for Project Booking <b>{0}</b> have been completed.",
-							[selected_so]
+							[selected_so],
 						),
 						indicator: "orange",
 					});
@@ -4668,7 +4703,7 @@ function setup_sales_order_search(frm) {
 					frm,
 					pending_routes,
 					pending_containers,
-					pending_materials
+					pending_materials,
 				);
 
 				if (outcome === "skipped") {
@@ -4682,7 +4717,7 @@ function setup_sales_order_search(frm) {
 								pending_routes.length,
 								pending_containers.length,
 								pending_materials.length,
-							]
+							],
 						),
 						indicator: "green",
 					});
@@ -4698,7 +4733,7 @@ function setup_sales_order_search(frm) {
 
 		if (!records || !records.length) {
 			$list.append(
-				'<li class="p-3 text-muted text-center" style="font-size: 12px;">No matching Sales Orders found</li>'
+				'<li class="p-3 text-muted text-center" style="font-size: 12px;">No matching Sales Orders found</li>',
 			);
 		} else {
 			records.forEach((r) => {
@@ -4707,25 +4742,25 @@ function setup_sales_order_search(frm) {
 					: [];
 				let cro_tag = r.custom_order_number_or_cro_number
 					? ` | Booking: <strong>${frappe.utils.escape_html(
-							r.custom_order_number_or_cro_number
-					  )}</strong>`
+							r.custom_order_number_or_cro_number,
+						)}</strong>`
 					: "";
 				let cro_tag_og =
 					r.custom_cro_number &&
 					r.custom_cro_number !== r.custom_order_number_or_cro_number
 						? ` | CRO: <strong>${frappe.utils.escape_html(
-								r.custom_cro_number
-						  )}</strong>`
+								r.custom_cro_number,
+							)}</strong>`
 						: "";
 				let cust_tag = r.customer
 					? `<span class="text-muted small" style="white-space: nowrap; margin-left: 8px;">(${frappe.utils.escape_html(
-							r.customer
-					  )})</span>`
+							r.customer,
+						)})</span>`
 					: "";
 				let op_type_badge = r.custom_operation_type
 					? `<span class="badge" style="font-size: 10px; font-weight: 600; background-color: #ebf5fa; color: #17548d; border: 1px solid rgba(23,84,141,0.15); margin-right: 6px; padding: 2px 5px; border-radius: 3px; white-space: nowrap;">${frappe.utils.escape_html(
-							r.custom_operation_type
-					  )}</span>`
+							r.custom_operation_type,
+						)}</span>`
 					: "";
 
 				let container_tags = "";
@@ -4739,14 +4774,14 @@ function setup_sales_order_search(frm) {
 							matched.slice(0, 5).join(", ") +
 							(matched.length > 5 ? ` +${matched.length - 5} more` : "");
 						container_tags = `<div class="text-muted mt-1 text-truncate" style="font-size: 11px;">Matched: <span style="color: #0070e0; font-weight: 600;">${frappe.utils.escape_html(
-							displayed_matches
+							displayed_matches,
 						)}</span></div>`;
 					} else {
 						let displayed_all =
 							containers.slice(0, 3).join(", ") +
 							(containers.length > 3 ? ` +${containers.length - 3} more` : "");
 						container_tags = `<div class="text-muted mt-1 text-truncate" style="font-size: 10.5px; opacity: 0.85;">Containers: ${frappe.utils.escape_html(
-							displayed_all
+							displayed_all,
 						)}</div>`;
 					}
 				}
@@ -4979,7 +5014,7 @@ async function get_completed_pairs_for_booking(booking_number, current_docname) 
 
 			if (c_list.length > 0) {
 				c_list.forEach((c_no) =>
-					completed_container_pairs.set(`${r_key}||${c_no}`, wb.name)
+					completed_container_pairs.set(`${r_key}||${c_no}`, wb.name),
 				);
 			} else {
 				completed_container_pairs.set(`${r_key}||__NO_CONTAINER__`, wb.name);
@@ -4987,7 +5022,7 @@ async function get_completed_pairs_for_booking(booking_number, current_docname) 
 
 			if (m_list.length > 0) {
 				m_list.forEach((m_key) =>
-					completed_material_pairs.set(`${r_key}||${m_key}`, wb.name)
+					completed_material_pairs.set(`${r_key}||${m_key}`, wb.name),
 				);
 			}
 		});
@@ -5090,7 +5125,7 @@ function get_row_limit_error(limits, route_count, container_types) {
 			if (container_types.length > allowed) {
 				return __(
 					"You selected {0} container(s), but only {1} allowed when container type {2} is used.",
-					[container_types.length, allowed, strictest]
+					[container_types.length, allowed, strictest],
 				);
 			}
 		}
@@ -5110,7 +5145,7 @@ function show_multi_selection_dialog(
 	material_pairs,
 	mode,
 	material_stages = new Map(),
-	fleet_context = {}
+	fleet_context = {},
 ) {
 	return new Promise((resolve) => {
 		if (CURRENT_SELECTION_DIALOG && CURRENT_SELECTION_DIALOG.display) {
@@ -5160,7 +5195,7 @@ function show_multi_selection_dialog(
 		const inbound_map = is_material_mode ? frm._inbound_map || {} : {};
 		if (is_material_mode) {
 			const any_in_done_pre = materials.some(
-				(m) => (material_stages.get(get_material_key(m)) || {}).in
+				(m) => (material_stages.get(get_material_key(m)) || {}).in,
 			);
 			const default_act_pre = any_in_done_pre ? "Outbound" : "Inbound";
 
@@ -5189,7 +5224,7 @@ function show_multi_selection_dialog(
 			route_rows_html = routes
 				.map((r, index) => {
 					let route_val = frappe.utils.escape_html(
-						r.route_master || r.project_route || r.route_name || ""
+						r.route_master || r.project_route || r.route_name || "",
 					);
 					let default_act = any_in_done ? "Outbound" : "Inbound";
 					let activity_val = (r.activity || default_act).trim();
@@ -5205,7 +5240,7 @@ function show_multi_selection_dialog(
 									act.toLowerCase() === activity_val.toLowerCase()
 										? "selected"
 										: ""
-								}>${act}</option>`
+								}>${act}</option>`,
 						)
 						.join("");
 
@@ -5224,10 +5259,10 @@ function show_multi_selection_dialog(
 							</td>
 							<td style="vertical-align: middle;" class="route-path-cell">${loading} ➔ ${off_loading}</td>
 							<td style="text-align: right; vertical-align: middle;" class="route-diesel-cell">${format_currency(
-								flt(r.diesel_amount)
+								flt(r.diesel_amount),
 							)}</td>
 							<td style="text-align: right; vertical-align: middle;" class="route-trip-cell">${format_currency(
-								flt(r.trip_amount)
+								flt(r.trip_amount),
 							)}</td>
 						</tr>
 					`;
@@ -5245,7 +5280,7 @@ function show_multi_selection_dialog(
 			route_rows_html = routes
 				.map((r, index) => {
 					let route_name = frappe.utils.escape_html(
-						r.route_name || r.route_master || `Route #${index + 1}`
+						r.route_name || r.route_master || `Route #${index + 1}`,
 					);
 					let loading = frappe.utils.escape_html(r.loading || "-");
 					let off_loading = frappe.utils.escape_html(r.off_loading || "-");
@@ -5264,7 +5299,7 @@ function show_multi_selection_dialog(
 					<td style="vertical-align: middle;">${loading} ➔ ${off_loading}</td>
 					<td style="vertical-align: middle;"><span class="badge badge-light border">${activity}</span></td>
 							<td style="text-align: right; vertical-align: middle;">${format_currency(
-								flt(r.diesel_amount)
+								flt(r.diesel_amount),
 							)}</td>
 					<td style="text-align: right; vertical-align: middle;">${format_currency(flt(r.trip_amount))}</td>
 				</tr>
@@ -5275,11 +5310,11 @@ function show_multi_selection_dialog(
 			routes_header_html = `
 				<div class="d-flex justify-content-between align-items-center mb-1">
 					<strong style="font-size: 13px;">${__("Routes")} (<span id="route_count_label">${
-				routes.length
-			}</span>)</strong>
+						routes.length
+					}</span>)</strong>
 					<div class="d-flex align-items-center" style="gap: 8px;">
 						<input type="text" id="route_search_box" class="form-control form-control-xs" placeholder="${__(
-							"Filter routes..."
+							"Filter routes...",
 						)}" style="width: 200px; height: 26px; font-size: 12px;">
 						<button type="button" class="btn btn-primary btn-xs" id="btn_filter_secondary_by_selected_routes">
 							<i class="fa fa-filter"></i> ${__("Remove Billed Containers for Selected Route(s)")}
@@ -5328,10 +5363,10 @@ function show_multi_selection_dialog(
 						fleet_info_html = `
 							<div class="mt-1 p-1 bg-light border rounded" style="font-size: 11px; line-height: 1.35;">
 								<div><i class="fa fa-truck text-muted mr-1"></i><strong>${prev_vehicle_no}</strong> ${
-							prev_wb_name
-								? `<span class="badge badge-light border text-muted">${prev_wb_name}</span>`
-								: ""
-						}</div>
+									prev_wb_name
+										? `<span class="badge badge-light border text-muted">${prev_wb_name}</span>`
+										: ""
+								}</div>
 								${
 									prev_driver_name
 										? `<div class="text-secondary"><i class="fa fa-user text-muted mr-1"></i>${prev_driver_name}</div>`
@@ -5352,7 +5387,7 @@ function show_multi_selection_dialog(
 						`;
 					} else {
 						fleet_info_html = `<div class="text-muted small mt-1">- ${__(
-							"No previous fleet"
+							"No previous fleet",
 						)} -</div>`;
 					}
 
@@ -5406,11 +5441,11 @@ function show_multi_selection_dialog(
 			secondary_top_bar_html = `
 				<div class="d-flex justify-content-between align-items-center mb-1">
 					<strong style="font-size: 13px;">${__("Materials")} (<span id="secondary_count_label">${
-				materials.length
-			}</span>)</strong>
+						materials.length
+					}</span>)</strong>
 					<div class="d-flex align-items-center" style="gap: 8px;">
 						<input type="text" id="secondary_search_box" class="form-control form-control-xs" placeholder="${__(
-							"Filter material, vehicle, driver..."
+							"Filter material, vehicle, driver...",
 						)}" style="width: 250px; height: 26px; font-size: 12px;">
 					</div>
 				</div>
@@ -5420,7 +5455,7 @@ function show_multi_selection_dialog(
 			secondary_rows_html = containers
 				.map((c, index) => {
 					let container_no = frappe.utils.escape_html(
-						c.container_number || c.container_no || ""
+						c.container_number || c.container_no || "",
 					);
 					let container_type = frappe.utils.escape_html(c.container_type || "-");
 					let container_seal = frappe.utils.escape_html(c.container_seal || "");
@@ -5436,15 +5471,15 @@ function show_multi_selection_dialog(
 						<td class="item-idx" style="text-align: center; vertical-align: middle;">${index + 1}</td>
 						<td style="vertical-align: middle;">
 								<input type="text" class="form-control form-control-xs container-no-input" data-id="${row_id}" value="${container_no}" placeholder="${__(
-						"Enter Container No"
-					)}" style="height: 28px; font-size: 12px;">
+									"Enter Container No",
+								)}" style="height: 28px; font-size: 12px;">
 						</td>
 						<td style="vertical-align: middle;">${container_type}</td>
 						<td style="text-align: right; vertical-align: middle;">${cint(c.container_weight || 0)} KG</td>
 						<td style="vertical-align: middle;">
 								<input type="text" class="form-control form-control-xs container-seal-input" data-id="${row_id}" value="${container_seal}" placeholder="${__(
-						"Enter Seal No"
-					)}" style="height: 28px; font-size: 12px;">
+									"Enter Seal No",
+								)}" style="height: 28px; font-size: 12px;">
 						</td>
 					</tr>
 				`;
@@ -5465,11 +5500,11 @@ function show_multi_selection_dialog(
 			secondary_top_bar_html = `
 				<div class="d-flex justify-content-between align-items-center mb-1">
 					<strong style="font-size: 13px;">${__("Containers")} (<span id="secondary_count_label">${
-				containers.length
-			}</span>)</strong>
+						containers.length
+					}</span>)</strong>
 					<div class="d-flex align-items-center" style="gap: 8px;">
 						<input type="text" id="secondary_search_box" class="form-control form-control-xs" placeholder="${__(
-							"Filter container no..."
+							"Filter container no...",
 						)}" style="width: 200px; height: 26px; font-size: 12px;">
 						<button type="button" class="btn btn-info btn-xs text-white" id="btn_filter_routes_by_selected_secondary">
 							<i class="fa fa-filter"></i> ${__("Remove Billed Routes for Selected Container(s)")}
@@ -5499,18 +5534,18 @@ function show_multi_selection_dialog(
 			<div class="mb-3">
 				${routes_header_html}
 				<div class="${is_material_mode ? "table-visible" : ""}" style="${
-			!is_material_mode
-				? "max-height: 180px; overflow-y: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px;"
-				: ""
-		}">
+					!is_material_mode
+						? "max-height: 180px; overflow-y: auto; border: 1px solid var(--border-color, #d1d8dd); border-radius: 4px;"
+						: ""
+				}">
 					<table class="table table-bordered table-sm table-hover mb-0" style="font-size: 12px;">
 						<thead style="background: var(--table-header-bg, #f8f9fa); position: sticky; top: 0; z-index: 1;">
 							<tr>
 								<th style="width: 35px; text-align: center;"><input type="checkbox" id="modal_select_all_routes" style="cursor: pointer;"></th>
 								<th style="width: 35px; text-align: center;">#</th>
 								<th style="${is_material_mode ? "width: 230px;" : ""}">${
-			is_material_mode ? __("Project Route") : __("Route Name")
-		}</th>
+									is_material_mode ? __("Project Route") : __("Route Name")
+								}</th>
 								<th>${is_material_mode ? __("Activity") : __("Path (From ➔ To)")}</th>
 								<th>${is_material_mode ? __("Path (From ➔ To)") : __("Activity")}</th>
 								<th style="width: 95px; text-align: right;">${__("Diesel Amt")}</th>
@@ -5520,7 +5555,7 @@ function show_multi_selection_dialog(
 						<tbody id="routes_table_body">${
 							route_rows_html ||
 							`<tr><td colspan="7" class="text-center text-muted py-2">${__(
-								"No routes available"
+								"No routes available",
 							)}</td></tr>`
 						}</tbody>
 					</table>
@@ -5581,7 +5616,7 @@ function show_multi_selection_dialog(
 					frappe.msgprint(
 						is_material_mode
 							? __("Please select at least one material.")
-							: __("Please select at least one container.")
+							: __("Please select at least one container."),
 					);
 					return;
 				}
@@ -5591,14 +5626,14 @@ function show_multi_selection_dialog(
 					? []
 					: containers
 							.filter((c, idx) =>
-								selected_secondary_ids.includes(String(c.name || idx))
+								selected_secondary_ids.includes(String(c.name || idx)),
 							)
 							.map((c) => c.container_type);
 
 				const limit_error = get_row_limit_error(
 					frm._row_limits,
 					selected_route_ids.length,
-					selected_container_types
+					selected_container_types,
 				);
 				if (limit_error) {
 					frappe.msgprint({
@@ -5638,33 +5673,33 @@ function show_multi_selection_dialog(
 							if (selected_activity === "inbound") {
 								if (!is_in && !is_out) {
 									validation_error = __(
-										"For <b>Inbound</b> activity, <b>Material In</b> must be selected."
+										"For <b>Inbound</b> activity, <b>Material In</b> must be selected.",
 									);
 									return false;
 								}
 								if (is_out) {
 									validation_error = __(
-										"For <b>Inbound</b> activity, <b>Material Out</b> cannot be selected."
+										"For <b>Inbound</b> activity, <b>Material Out</b> cannot be selected.",
 									);
 									return false;
 								}
 							} else if (selected_activity === "outbound") {
 								if (!is_out && !is_in) {
 									validation_error = __(
-										"For <b>Outbound</b> activity, <b>Material Out</b> must be selected."
+										"For <b>Outbound</b> activity, <b>Material Out</b> must be selected.",
 									);
 									return false;
 								}
 								if (is_in) {
 									validation_error = __(
-										"For <b>Outbound</b> activity, <b>Material In</b> cannot be selected."
+										"For <b>Outbound</b> activity, <b>Material In</b> cannot be selected.",
 									);
 									return false;
 								}
 							} else if (selected_activity === "direct") {
 								if (!is_in || !is_out) {
 									validation_error = __(
-										"For <b>Direct</b> activity, both <b>Material In</b> and <b>Material Out</b> must be selected."
+										"For <b>Direct</b> activity, both <b>Material In</b> and <b>Material Out</b> must be selected.",
 									);
 									return false;
 								}
@@ -5689,7 +5724,7 @@ function show_multi_selection_dialog(
 						let m_id = String($(this).find(".material-select-chk").data("id"));
 						if (selected_secondary_ids.includes(m_id)) {
 							let matched_m = materials.find(
-								(m, idx) => String(m.unique_name || m.name || idx) === m_id
+								(m, idx) => String(m.unique_name || m.name || idx) === m_id,
 							);
 							if (matched_m) {
 								let copy_m = Object.assign({}, matched_m);
@@ -5735,7 +5770,7 @@ function show_multi_selection_dialog(
 						let c_id = String($(this).find(".container-select-chk").data("id"));
 						if (selected_secondary_ids.includes(c_id)) {
 							let matched_c = containers.find(
-								(c, idx) => String(c.name || idx) === c_id
+								(c, idx) => String(c.name || idx) === c_id,
 							);
 							if (matched_c) {
 								let input_val = (
@@ -5743,7 +5778,7 @@ function show_multi_selection_dialog(
 								).trim();
 								if (!input_val) {
 									container_validation_err = __(
-										"Container Number cannot be empty for selected containers."
+										"Container Number cannot be empty for selected containers.",
 									);
 									return false;
 								}
@@ -5793,7 +5828,7 @@ function show_multi_selection_dialog(
 					kept_containers,
 					kept_materials,
 					selected_activity,
-					final_fleet
+					final_fleet,
 				);
 
 				frm.flags.modal_selection_completed = true;
@@ -5840,7 +5875,7 @@ function show_multi_selection_dialog(
 					return String($(this).data("id")) === r_id;
 				});
 				$row.find(".route-path-cell").text(
-					`${rt.loading || "-"} ➔ ${rt.off_loading || "-"}`
+					`${rt.loading || "-"} ➔ ${rt.off_loading || "-"}`,
 				);
 				$row.find(".route-diesel-cell").text(format_currency(flt(rt.diesel_amount)));
 				$row.find(".route-trip-cell").text(format_currency(flt(rt.trip_amount)));
@@ -5922,7 +5957,7 @@ function show_multi_selection_dialog(
 									"Inbound map:",
 									fresh,
 									"looked for:",
-									rt._orig.loading
+									rt._orig.loading,
 								);
 							}
 						}
@@ -5935,11 +5970,11 @@ function show_multi_selection_dialog(
 								{
 									message: __(
 										"No inbound route is mapped for loading <b>{0}</b> in this Project.",
-										[frappe.utils.escape_html(rt._orig.loading || "-")]
+										[frappe.utils.escape_html(rt._orig.loading || "-")],
 									),
 									indicator: "orange",
 								},
-								5
+								5,
 							);
 						}
 						refresh_route_row(r_id, rt);
@@ -6077,13 +6112,13 @@ function show_multi_selection_dialog(
 						(rates) => {
 							rates = rates || {};
 							$row.find(".route-path-cell").text(
-								`${rates.loading || "-"} ➔ ${rates.off_loading || "-"}`
+								`${rates.loading || "-"} ➔ ${rates.off_loading || "-"}`,
 							);
 							$row.find(".route-diesel-cell").text(
-								format_currency(flt(rates.diesel_amount))
+								format_currency(flt(rates.diesel_amount)),
 							);
 							$row.find(".route-trip-cell").text(
-								format_currency(flt(rates.trip_amount))
+								format_currency(flt(rates.trip_amount)),
 							);
 
 							if (matched_r) {
@@ -6102,7 +6137,7 @@ function show_multi_selection_dialog(
 								if (matched_r) matched_r.activity = rates.activity;
 								sync_materials_with_route_activity(rates.activity);
 							}
-						}
+						},
 					);
 				};
 			});
@@ -6144,7 +6179,7 @@ function show_multi_selection_dialog(
 				}
 
 				let active_routes = routes.filter((r, idx) =>
-					selected_route_ids.includes(String(r.name || idx))
+					selected_route_ids.includes(String(r.name || idx)),
 				);
 				let removed_count = 0;
 
@@ -6165,11 +6200,11 @@ function show_multi_selection_dialog(
 				frappe.show_alert(
 					{
 						message: __(
-							`Removed ${removed_count} container(s) already waybilled for selected route(s)`
+							`Removed ${removed_count} container(s) already waybilled for selected route(s)`,
 						),
 						indicator: removed_count ? "orange" : "green",
 					},
-					3
+					3,
 				);
 			});
 
@@ -6185,7 +6220,7 @@ function show_multi_selection_dialog(
 				}
 
 				let active_items = containers.filter((c, idx) =>
-					selected_secondary_ids.includes(String(c.name || idx))
+					selected_secondary_ids.includes(String(c.name || idx)),
 				);
 				let removed_count = 0;
 
@@ -6206,11 +6241,11 @@ function show_multi_selection_dialog(
 				frappe.show_alert(
 					{
 						message: __(
-							`Removed ${removed_count} route(s) already waybilled for selected container(s)`
+							`Removed ${removed_count} route(s) already waybilled for selected container(s)`,
 						),
 						indicator: removed_count ? "orange" : "green",
 					},
-					3
+					3,
 				);
 			});
 
@@ -6237,7 +6272,7 @@ function apply_records_to_form(
 	kept_containers,
 	kept_materials = [],
 	selected_activity = "",
-	fleet_data = null
+	fleet_data = null,
 ) {
 	// 1. Sync Fleet Data to Waybill Form (ONLY APPLIED IF CHECKED FOR MATERIALS)
 	if (fleet_data) {
@@ -6375,7 +6410,7 @@ async function handle_route_and_container_filtering(
 	frm,
 	routes = null,
 	containers = null,
-	materials = null
+	materials = null,
 ) {
 	if (frm._filter_dialog_active) {
 		return "already_open";
@@ -6502,7 +6537,7 @@ async function handle_route_and_container_filtering(
 		material_pairs,
 		mode,
 		material_stages,
-		fleet_context
+		fleet_context,
 	);
 }
 
@@ -6510,7 +6545,7 @@ async function handle_route_and_container_filtering(
 async function is_selection_dialog_enabled(frm) {
 	const master = await frappe.db.get_single_value(
 		"Fleeto Settings",
-		"waybill_route_container_filter"
+		"waybill_route_container_filter",
 	);
 	if (!cint(master)) return false;
 
@@ -6526,7 +6561,7 @@ async function is_selection_dialog_enabled(frm) {
 	const r = await frappe.db.get_value(
 		"Project",
 		frm.doc.project,
-		"custom_enable_waybill_selection_dialog"
+		"custom_enable_waybill_selection_dialog",
 	);
 	const enabled = cint(r?.message?.custom_enable_waybill_selection_dialog);
 	frm._selection_dialog_cache[frm.doc.project] = enabled;
@@ -6563,25 +6598,68 @@ function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
 
 	const apply = (system) => {
 		const is_monthly = is_monthly_chargeable_waybill(frm, system);
+		const is_cm_chargeable =
+			(system || "").trim() === "Container Movement" &&
+			(frm.doc.waybill_type || "").trim() === "Chargeable";
 		const project_hidden = frm._fleeto_project_hidden_waybill_fields || {};
+		["vehicle", "driver", "truck_driver_assign", "transporter", "outsource_transport"].forEach(
+			(fieldname) => {
+				if (!frm.fields_dict[fieldname]) return;
+				if (is_cm_chargeable) {
+					frm.set_df_property(fieldname, "reqd", 0);
+					frm.set_df_property(fieldname, "hidden", 1);
+					return;
+				}
+				const meta = frappe.meta.get_docfield("Project Waybill", fieldname) || {};
+				frm.set_df_property(fieldname, "reqd", cint(meta.reqd));
+				frm.set_df_property(
+					fieldname,
+					"hidden",
+					project_hidden[fieldname] ? 1 : cint(meta.hidden),
+				);
+			},
+		);
 		MONTHLY_CHARGEABLE_SHOW_FIELDS.forEach((fieldname) => {
 			if (!frm.fields_dict[fieldname]) return;
 			if (fieldname === "section_break_fleet") {
+				if (is_cm_chargeable) {
+					frm.set_df_property(fieldname, "hidden", 1);
+					return;
+				}
 				if (is_monthly && !project_hidden[fieldname]) {
 					frm.set_df_property(fieldname, "hidden", 0);
 				}
 				return;
 			}
+			if (fieldname === "monthly_items" || fieldname === "transportion_system_section") {
+				if (is_monthly || is_cm_chargeable) {
+					frm.set_df_property(fieldname, "hidden", project_hidden[fieldname] ? 1 : 0);
+					return;
+				}
+			}
+			if (fieldname === "start" || fieldname === "end") {
+				if (is_cm_chargeable && !is_monthly) {
+					const meta_hidden = cint(
+						frappe.meta.get_docfield("Project Waybill", fieldname)?.hidden,
+					);
+					frm.set_df_property(
+						fieldname,
+						"hidden",
+						project_hidden[fieldname] ? 1 : meta_hidden,
+					);
+					return;
+				}
+			}
 			if (is_monthly) {
 				frm.set_df_property(fieldname, "hidden", project_hidden[fieldname] ? 1 : 0);
 			} else {
 				const meta_hidden = cint(
-					frappe.meta.get_docfield("Project Waybill", fieldname)?.hidden
+					frappe.meta.get_docfield("Project Waybill", fieldname)?.hidden,
 				);
 				frm.set_df_property(
 					fieldname,
 					"hidden",
-					project_hidden[fieldname] ? 1 : meta_hidden
+					project_hidden[fieldname] ? 1 : meta_hidden,
 				);
 			}
 		});
@@ -6592,7 +6670,7 @@ function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
 				return;
 			}
 			const meta_hidden = cint(
-				frappe.meta.get_docfield("Project Waybill", fieldname)?.hidden
+				frappe.meta.get_docfield("Project Waybill", fieldname)?.hidden,
 			);
 			frm.set_df_property(fieldname, "hidden", project_hidden[fieldname] ? 1 : meta_hidden);
 		});
@@ -6649,7 +6727,7 @@ function apply_project_field_visibility(frm) {
 
 		// 2. Handle Mandatory Waybill Fields
 		const mandatory_fields = parse_multiselect_fields(
-			project_doc.custom_mandatory_waybill_fields
+			project_doc.custom_mandatory_waybill_fields,
 		);
 		mandatory_fields.forEach((fieldname) => {
 			if (frm.fields_dict[fieldname]) {
@@ -6743,7 +6821,7 @@ async function generate_material_rows(frm) {
 
 	// Check the setting: only distribute weight into qty when enabled
 	const distribute_weight = cint(
-		await frappe.db.get_single_value("Fleeto Settings", "material_weight_qty_distribution")
+		await frappe.db.get_single_value("Fleeto Settings", "material_weight_qty_distribution"),
 	);
 
 	// Clear existing rows to avoid duplicate appending
@@ -6770,6 +6848,13 @@ async function generate_material_rows(frm) {
 function setup_unlock_button(frm) {
 	if (frm.doc.docstatus !== 1) return;
 
+	frm.remove_custom_button(__("Update and Lock Tables"), __("Actions"));
+	frm.remove_custom_button(__("Unlock Tables"), __("Actions"));
+
+	if ((frm.doc.waybill_type || "").trim() === "Chargeable") {
+		return;
+	}
+
 	frm.add_custom_button(
 		__("Update and Lock Tables"),
 		() => {
@@ -6787,14 +6872,14 @@ function setup_unlock_button(frm) {
 							frm.custom_tables_unlocked = true;
 							refresh_after_lock_change(
 								frm,
-								__("Existing rows locked. Adding new rows enabled.")
+								__("Existing rows locked. Adding new rows enabled."),
 							);
 						}
 					},
 				});
 			});
 		},
-		__("Actions")
+		__("Actions"),
 	);
 
 	frm.add_custom_button(
@@ -6814,14 +6899,14 @@ function setup_unlock_button(frm) {
 							frm.custom_tables_unlocked = true;
 							refresh_after_lock_change(
 								frm,
-								__("Child rows unlocked successfully.")
+								__("Child rows unlocked successfully."),
 							);
 						}
 					},
 				});
 			});
 		},
-		__("Actions")
+		__("Actions"),
 	);
 }
 
@@ -6874,7 +6959,7 @@ function apply_grid_controls(frm) {
 						grid_row.grid_form.set_df_property(
 							df.fieldname,
 							"read_only",
-							is_locked ? 1 : 0
+							is_locked ? 1 : 0,
 						);
 					}
 				});
@@ -6894,7 +6979,7 @@ function apply_grid_controls(frm) {
 						row.grid_form.set_df_property(
 							df.fieldname,
 							"read_only",
-							is_locked ? 1 : 0
+							is_locked ? 1 : 0,
 						);
 					}
 				});
@@ -7034,7 +7119,7 @@ function sync_outsource_fleet_reference(frm, source_field, on_done) {
 						]),
 						indicator: "blue",
 					},
-					5
+					5,
 				);
 				done();
 			});
@@ -7092,7 +7177,7 @@ function execute_round_trip_conversion(frm, cdt, cdn, row) {
 						message: __("Added return leg: <b>{0}</b>", [row_payload.project_route]),
 						indicator: "green",
 					},
-					4
+					4,
 				);
 			} else {
 				// If call failed, revert back to OneWay
@@ -7120,7 +7205,7 @@ function show_so_details_modal(frm, so_name, on_select_callback) {
 				<td style="padding: 4px 8px;">${c.container_seal || "-"}</td>
 				<td style="padding: 4px 8px;">${c.container_weight || 0} kg</td>
 			</tr>
-		`
+		`,
 				)
 				.join("") ||
 			'<tr><td colspan="5" class="text-muted text-center py-2">No Containers</td></tr>';
@@ -7137,7 +7222,7 @@ function show_so_details_modal(frm, so_name, on_select_callback) {
 				<td style="padding: 4px 8px;">${r.route_type || "-"}</td>
 				<td style="padding: 4px 8px; text-align: right;">${format_currency(r.trip_amount || 0)}</td>
 			</tr>
-		`
+		`,
 				)
 				.join("") ||
 			'<tr><td colspan="5" class="text-muted text-center py-2">No Routes</td></tr>';
@@ -7146,19 +7231,19 @@ function show_so_details_modal(frm, so_name, on_select_callback) {
 			<div style="font-size: 12.5px;">
 				<div class="row" style="margin-bottom: 12px;">
 					<div class="col-xs-6 col-sm-4"><strong>Customer:</strong> ${frappe.utils.escape_html(
-						so.customer || "-"
+						so.customer || "-",
 					)}</div>
 					<div class="col-xs-6 col-sm-4"><strong>Project:</strong> ${frappe.utils.escape_html(
-						so.custom_project_name || so.custom_booking_project || "-"
+						so.custom_project_name || so.custom_booking_project || "-",
 					)}</div>
 					<div class="col-xs-6 col-sm-4"><strong>Operation:</strong> <span class="badge badge-info">${frappe.utils.escape_html(
-						so.custom_operation_type || "-"
+						so.custom_operation_type || "-",
 					)}</span></div>
 					<div class="col-xs-6 col-sm-4 mt-2"><strong>Booking / Order:</strong> ${frappe.utils.escape_html(
-						so.custom_order_number_or_cro_number || "-"
+						so.custom_order_number_or_cro_number || "-",
 					)}</div>
 					<div class="col-xs-6 col-sm-4 mt-2"><strong>CRO Number:</strong> ${frappe.utils.escape_html(
-						so.custom_cro_number || "-"
+						so.custom_cro_number || "-",
 					)}</div>
 				</div>
 
@@ -7291,14 +7376,14 @@ function load_booking_routes(frm, callback, force) {
 // prefer the one whose activity is not already used in this table.
 function pick_booking_route_row(frm, row) {
 	const matches = (frm._booking_routes || []).filter(
-		(r) => (r.project_route || "") === row.route_master
+		(r) => (r.project_route || "") === row.route_master,
 	);
 	if (!matches.length) return null;
 
 	const used = new Set(
 		(frm.doc.route_details || [])
 			.filter((r) => r.name !== row.name && r.route_master === row.route_master)
-			.map((r) => (r.activity || "").trim().toUpperCase())
+			.map((r) => (r.activity || "").trim().toUpperCase()),
 	);
 	return matches.find((m) => !used.has((m.activity || "").trim().toUpperCase())) || matches[0];
 }
@@ -7366,7 +7451,7 @@ function confirm_container_change(frm, cdt, cdn) {
 	const changes = [];
 	if (new_no !== snap.container_number) {
 		changes.push(
-			__("Container Number: <b>{0}</b> &rarr; <b>{1}</b>", [snap.container_number, new_no])
+			__("Container Number: <b>{0}</b> &rarr; <b>{1}</b>", [snap.container_number, new_no]),
 		);
 	}
 	if (new_type !== snap.container_type) {
@@ -7374,7 +7459,7 @@ function confirm_container_change(frm, cdt, cdn) {
 			__("Container Type: <b>{0}</b> &rarr; <b>{1}</b>", [
 				snap.container_type || "-",
 				new_type || "-",
-			])
+			]),
 		);
 	}
 
@@ -7382,7 +7467,7 @@ function confirm_container_change(frm, cdt, cdn) {
 	frappe.confirm(
 		__(
 			"Update this container in Project Booking <b>{0}</b> as well?<br><br>{1}<br><br>The Waybill will be saved.",
-			[booking, changes.join("<br>")]
+			[booking, changes.join("<br>")],
 		),
 		() => {
 			frm._container_confirm_open = false;
@@ -7407,7 +7492,7 @@ function confirm_container_change(frm, cdt, cdn) {
 								message: __("Project Booking {0} updated.", [booking]),
 								indicator: "green",
 							},
-							4
+							4,
 						);
 						auto_save_waybill(frm); // save the Waybill right after the booking is updated
 					} else {
@@ -7423,6 +7508,6 @@ function confirm_container_change(frm, cdt, cdn) {
 			// "No": keep Waybill and Sales Order consistent by reverting the edit
 			frm._container_confirm_open = false;
 			revert_container_row(frm, cdt, cdn, snap);
-		}
+		},
 	);
 }

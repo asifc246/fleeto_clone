@@ -22,6 +22,7 @@ from frappe.utils import (
 from fleeto.api.project_route import get_project_route_billing_amounts
 from fleeto.api.project_waybill import (
 	apply_way_bill_status_timestamps,
+	is_container_movement_chargeable_waybill,
 	is_monthly_chargeable_waybill,
 	is_terminal_way_bill_status,
 	validate_monthly_chargeable_vehicle_open,
@@ -59,6 +60,19 @@ from fleeto.api.waybill_cancel import (
 
 
 class ProjectWaybill(Document):
+	def before_validate(self):
+		if is_container_movement_chargeable_waybill(self):
+			self.vehicle = None
+			self.driver = None
+			self.truck_driver_assign = None
+			self.transporter = None
+			self.outsource_transport = 0
+			self.flags.ignore_mandatory = True
+			if not (self.get("customer") or "").strip():
+				frappe.throw(_("Customer is required."), title=_("Missing Fields"))
+			if not (self.get("company") or "").strip():
+				frappe.throw(_("Company is required."), title=_("Missing Fields"))
+
 	def validate(self):
 		self._set_default_company()
 		self._sync_scope_from_assignment()
@@ -73,7 +87,8 @@ class ProjectWaybill(Document):
 		self._validate_row_limits()
 		self._validate_duplicate_route_activities()
 		self._sync_pod_audit_fields()
-		self._sync_transporter_from_vehicle()
+		if not is_container_movement_chargeable_waybill(self):
+			self._sync_transporter_from_vehicle()
 
 		# Always calculate route and fuel totals on backend validation
 		self._calculate_and_set_trip_totals()
@@ -81,7 +96,8 @@ class ProjectWaybill(Document):
 
 		if int(self.docstatus or 0) == 0 or cint(self.outsource_transport):
 			self.truck_driver_assign = None
-		self._validate_truck_driver_assign()
+		if not is_container_movement_chargeable_waybill(self):
+			self._validate_truck_driver_assign()
 		validate_way_bill_status_transition(self)
 		validate_monthly_chargeable_vehicle_open(self)
 		apply_way_bill_status_timestamps(self)
@@ -223,6 +239,14 @@ class ProjectWaybill(Document):
 
 	def _sync_fleet_after_submit(self):
 		"""Vehicle / driver / outsource / assignment edits on a submitted waybill."""
+		if is_container_movement_chargeable_waybill(self):
+			self.vehicle = None
+			self.driver = None
+			self.truck_driver_assign = None
+			self.transporter = None
+			self.outsource_transport = 0
+			return
+
 		previous = self.get_doc_before_save()
 		if not previous:
 			return
@@ -348,29 +372,41 @@ class ProjectWaybill(Document):
 			)
 
 	def on_submit(self):
-		if cint(self.outsource_transport):
+		if is_container_movement_chargeable_waybill(self):
+			self.vehicle = None
+			self.driver = None
+			self.truck_driver_assign = None
+			self.transporter = None
+			self.outsource_transport = 0
+			self.db_set("vehicle", None, update_modified=False)
+			self.db_set("driver", None, update_modified=False)
+			self.db_set("truck_driver_assign", None, update_modified=False)
+			self.db_set("transporter", None, update_modified=False)
+			self.db_set("outsource_transport", 0, update_modified=False)
+		elif cint(self.outsource_transport):
 			self.truck_driver_assign = None
 			self.db_set("truck_driver_assign", None, update_modified=False)
 		elif not is_monthly_chargeable_waybill(self):
 			assert_allocation_available(self.vehicle, self.driver, exclude_way_bill=self.name)
 
-		assignment_name = find_active_assignment_for_way_bill(self)
-		if assignment_name:
-			self.truck_driver_assign = assignment_name
-			self.db_set("truck_driver_assign", assignment_name, update_modified=False)
-		elif self.driver:
-			driver_status = (
-				frappe.db.get_value("Driver", self.driver, "custom_fleet_availability") or "Available"
-			)
-			if driver_status != "Available":
-				frappe.throw(
-					_(
-						"Driver {0} is not available. Use a driver from an active Fleet Truck Driver Assign."
-					).format(self.driver),
-					title=_("Driver Not Available"),
+		if not is_container_movement_chargeable_waybill(self):
+			assignment_name = find_active_assignment_for_way_bill(self)
+			if assignment_name:
+				self.truck_driver_assign = assignment_name
+				self.db_set("truck_driver_assign", assignment_name, update_modified=False)
+			elif self.driver:
+				driver_status = (
+					frappe.db.get_value("Driver", self.driver, "custom_fleet_availability") or "Available"
 				)
+				if driver_status != "Available":
+					frappe.throw(
+						_(
+							"Driver {0} is not available. Use a driver from an active Fleet Truck Driver Assign."
+						).format(self.driver),
+						title=_("Driver Not Available"),
+					)
 
-		self._validate_truck_driver_assign()
+			self._validate_truck_driver_assign()
 
 		if self.get("containers"):
 			for row in self.containers:
@@ -1368,6 +1404,8 @@ class ProjectWaybill(Document):
 				)
 			seen_in_current.add(r_key)
 
+		# Chargeable waybills are billing docs; they must not collide with operational trip waybills.
+		self_is_chargeable = (self.get("waybill_type") or "").strip() == "Chargeable"
 		filters = {
 			"booking_number": booking_no,
 			"docstatus": ["!=", 2],
@@ -1375,7 +1413,15 @@ class ProjectWaybill(Document):
 		if self.name and not self.name.startswith("new-"):
 			filters["name"] = ["!=", self.name]
 
-		existing_waybills = frappe.get_all("Project Waybill", filters=filters, pluck="name")
+		existing_waybills = []
+		for row in frappe.get_all(
+			"Project Waybill",
+			filters=filters,
+			fields=["name", "waybill_type"],
+		):
+			row_is_chargeable = (row.get("waybill_type") or "").strip() == "Chargeable"
+			if row_is_chargeable == self_is_chargeable:
+				existing_waybills.append(row.name)
 		if not existing_waybills:
 			return
 
@@ -1512,6 +1558,8 @@ class ProjectWaybill(Document):
 					)
 
 	def update_booking_status_by_route_completion(self):
+		if (self.get("waybill_type") or "").strip() == "Chargeable":
+			return
 		so_name = self.get("booking_number")
 		if not so_name:
 			return
@@ -1576,6 +1624,8 @@ class ProjectWaybill(Document):
 		)
 
 	def update_sales_order_route_details(self):
+		if (self.get("waybill_type") or "").strip() == "Chargeable":
+			return
 		booking_no = self.get("booking_number")
 		if not booking_no:
 			return
@@ -1732,7 +1782,16 @@ class ProjectWaybill(Document):
 		if self.name:
 			filters["name"] = ["!=", self.name]
 
-		existing_pwbs = frappe.get_all("Project Waybill", filters=filters, pluck="name")
+		self_is_chargeable = (self.get("waybill_type") or "").strip() == "Chargeable"
+		existing_pwbs = []
+		for row in frappe.get_all(
+			"Project Waybill",
+			filters=filters,
+			fields=["name", "waybill_type"],
+		):
+			row_is_chargeable = (row.get("waybill_type") or "").strip() == "Chargeable"
+			if row_is_chargeable == self_is_chargeable:
+				existing_pwbs.append(row.name)
 		if not existing_pwbs:
 			return completed_combos
 

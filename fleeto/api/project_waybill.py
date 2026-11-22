@@ -15,27 +15,41 @@ WAY_BILL_STATUS_TIMESTAMP_FIELDS = {
 }
 
 
+def _project_transport_system_for_waybill(way_bill) -> str:
+	project = (getattr(way_bill, "project", None) or "").strip()
+	if not project:
+		return ""
+	if not frappe.get_meta("Project").has_field("custom_transportation_system"):
+		return ""
+	return (frappe.db.get_value("Project", project, "custom_transportation_system") or "").strip()
+
+
 def is_monthly_chargeable_waybill(way_bill) -> bool:
 	waybill_type = (getattr(way_bill, "waybill_type", None) or "").strip()
 	if waybill_type != "Chargeable":
 		return False
-	project = (getattr(way_bill, "project", None) or "").strip()
-	if not project:
+	return _project_transport_system_for_waybill(way_bill) == "Monthly Basic"
+
+
+def is_container_movement_chargeable_waybill(way_bill) -> bool:
+	waybill_type = (getattr(way_bill, "waybill_type", None) or "").strip()
+	if waybill_type != "Chargeable":
 		return False
-	if not frappe.get_meta("Project").has_field("custom_transportation_system"):
-		return False
-	transport = frappe.db.get_value("Project", project, "custom_transportation_system")
-	return (transport or "").strip() == "Monthly Basic"
+	return _project_transport_system_for_waybill(way_bill) == "Container Movement"
+
+
+def uses_open_closed_waybill_status(way_bill) -> bool:
+	return is_monthly_chargeable_waybill(way_bill) or is_container_movement_chargeable_waybill(way_bill)
 
 
 def get_way_bill_status_order(way_bill=None) -> tuple[str, ...]:
-	if way_bill is not None and is_monthly_chargeable_waybill(way_bill):
+	if way_bill is not None and uses_open_closed_waybill_status(way_bill):
 		return MONTHLY_WAY_BILL_STATUS_ORDER
 	return WAY_BILL_STATUS_ORDER
 
 
 def get_default_way_bill_status(way_bill=None) -> str:
-	if way_bill is not None and is_monthly_chargeable_waybill(way_bill):
+	if way_bill is not None and uses_open_closed_waybill_status(way_bill):
 		return "Open"
 	return "Create"
 
@@ -190,7 +204,7 @@ def get_allowed_way_bill_statuses(current_status: str | None, way_bill=None) -> 
 
 def validate_way_bill_status_transition(way_bill) -> None:
 	docstatus = int(getattr(way_bill, "docstatus", 0) or 0)
-	monthly = is_monthly_chargeable_waybill(way_bill)
+	open_closed = uses_open_closed_waybill_status(way_bill)
 
 	if docstatus == 0:
 		way_bill.status = get_default_way_bill_status(way_bill)
@@ -203,8 +217,12 @@ def validate_way_bill_status_transition(way_bill) -> None:
 	if way_bill.is_new():
 		return
 
-	# Submitted monthly chargeable waybills start at Open.
-	if monthly and _normalize_way_bill_status(way_bill.status, way_bill) in ("Create", "Loading", ""):
+	# Submitted Open/Closed chargeable waybills start at Open.
+	if open_closed and _normalize_way_bill_status(way_bill.status, way_bill) in (
+		"Create",
+		"Loading",
+		"",
+	):
 		way_bill.status = "Open"
 
 	previous = way_bill.get_doc_before_save()
@@ -216,8 +234,8 @@ def validate_way_bill_status_transition(way_bill) -> None:
 	if previous_status == new_status:
 		return
 
-	# Allow first save after enabling monthly chargeable to jump Create -> Open.
-	if monthly and previous_status == "Create" and new_status == "Open":
+	# Allow first save after enabling Open/Closed chargeable to jump Create -> Open.
+	if open_closed and previous_status == "Create" and new_status == "Open":
 		return
 
 	next_status = get_next_way_bill_status(previous_status, way_bill)
