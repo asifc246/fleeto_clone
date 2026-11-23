@@ -6,15 +6,26 @@
  "editable_grid": 1,
  "engine": "InnoDB",
  "field_order": [
+  "trip_category",
   "vehicle",
   "transport_route",
   "container_type",
+  "operation_type",
+  "km",
   "item",
   "rate"
  ],
  "fields": [
   {
-   "columns": 2,
+   "columns": 1,
+   "fieldname": "trip_category",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Trip Category",
+   "options": "\nOne Way\nRound Trip\nAdditional Service"
+  },
+  {
+   "columns": 1,
    "fieldname": "vehicle",
    "fieldtype": "Link",
    "in_list_view": 1,
@@ -24,10 +35,9 @@
   {
    "columns": 2,
    "fieldname": "transport_route",
-   "fieldtype": "Link",
+   "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Transport Route",
-   "options": "Transport Route"
+   "label": "Route / Service"
   },
   {
    "columns": 1,
@@ -38,7 +48,23 @@
    "options": "\n20DC\n40DC\n20HC\n40HC"
   },
   {
-   "columns": 2,
+   "columns": 1,
+   "fieldname": "operation_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Operation",
+   "options": "\nEmpty\nFull"
+  },
+  {
+   "columns": 1,
+   "fieldname": "km",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Distance (km)",
+   "non_negative": 1
+  },
+  {
+   "columns": 1,
    "fieldname": "item",
    "fieldtype": "Link",
    "in_list_view": 1,
@@ -47,7 +73,7 @@
    "reqd": 1
   },
   {
-   "columns": 2,
+   "columns": 1,
    "fieldname": "rate",
    "fieldtype": "Currency",
    "in_list_view": 1,

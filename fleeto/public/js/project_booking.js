@@ -3374,130 +3374,203 @@ function open_container_chargeable_create_dialog(frm) {
         callback(r) {
             const ctx = r.message || {};
             const containers = ctx.containers || [];
-            const rated_types = ctx.rated_types || [];
+            const city_paths = ctx.city_paths || [];
             if (!containers.length) {
                 frappe.msgprint(__("Add containers on this booking first."));
                 return;
             }
-            if (!(ctx.container_item || "").trim()) {
+            if (!city_paths.length) {
                 frappe.msgprint(
                     __(
-                        "Set Contract Item on the Project Contract tab before creating chargeables.",
+                        "No city rates found. Add Container Movement city rates on the Project Contract tab.",
                     ),
                 );
                 return;
             }
-            if (!(ctx.rates || []).length) {
-                frappe.msgprint(
-                    __(
-                        "No contract rates found. Add Container Movement rates on the Project Contract tab.",
-                    ),
-                );
-                return;
-            }
-
-            const priced_label = rated_types.length ? rated_types.join(", ") : __("None");
-            const ready_count = containers.filter((c) => c.has_rate).length;
-
-            const choice_dialog = new frappe.ui.Dialog({
-                title: __("Generate Chargeable Waybill"),
-                fields: [
-                    {
-                        fieldtype: "HTML",
-                        fieldname: "method_selector_html",
-                        options: `
-                            ${pwb_chargeable_method_styles()}
-                            <div class="mb-2 p-2 rounded" style="background:#f8fafc; border:1px solid #e2e8f0;">
-                                <div class="d-flex justify-content-between gap-3 flex-wrap">
-                                    <div>
-                                        <div class="text-muted text-uppercase" style="font-size:10px; font-weight:700;">${__(
-                                            "Routes (from booking)",
-                                        )}</div>
-                                        <div style="font-weight:700;">${frappe.utils.escape_html(
-                                            (ctx.booking_routes || ctx.routes || []).join(", ") ||
-                                                __("Auto from contract"),
-                                        )}</div>
-                                    </div>
-                                    <div>
-                                        <div class="text-muted text-uppercase" style="font-size:10px; font-weight:700;">${__(
-                                            "Contract priced types",
-                                        )}</div>
-                                        <div style="font-weight:700;">${frappe.utils.escape_html(priced_label)}</div>
-                                    </div>
-                                    <div>
-                                        <div class="text-muted text-uppercase" style="font-size:10px; font-weight:700;">${__(
-                                            "Ready",
-                                        )}</div>
-                                        <div style="font-weight:700;">${ready_count}/${containers.length}</div>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="pwb-method-grid">
-                                <div class="pwb-method-card active" data-mode="selective">
-                                    <div class="card-badge"><i class="fa fa-check"></i></div>
-                                    <div>
-                                        <div class="pwb-card-title">
-                                            <i class="fa fa-sliders text-primary"></i>
-                                            ${__("Selective Process")}
-                                        </div>
-                                        <div class="pwb-card-desc">
-                                            ${__("Choose specific containers to create chargeable waybills.")}
-                                        </div>
-                                    </div>
-                                    <span class="pwb-tag pwb-tag-primary">${__("Recommended")}</span>
-                                </div>
-                                <div class="pwb-method-card" data-mode="all">
-                                    <div class="card-badge"><i class="fa fa-check"></i></div>
-                                    <div>
-                                        <div class="pwb-card-title">
-                                            <i class="fa fa-bolt text-warning"></i>
-                                            ${__("Create All")}
-                                        </div>
-                                        <div class="pwb-card-desc">
-                                            ${__("Create chargeable waybills for every container with a matching contract rate.")}
-                                        </div>
-                                    </div>
-                                    <span class="pwb-tag pwb-tag-secondary">${__("Bulk")}</span>
-                                </div>
-                            </div>
-                        `,
-                    },
-                ],
-                primary_action_label: __("Continue"),
-                primary_action() {
-                    const mode =
-                        choice_dialog.$wrapper.find(".pwb-method-card.active").data("mode") ||
-                        "selective";
-                    choice_dialog.hide();
-                    if (mode === "all") {
-                        const ready = containers
-                            .filter((c) => c.has_rate)
-                            .map((c) => c.container_number);
-                        if (!ready.length) {
-                            frappe.msgprint(
-                                __(
-                                    "No containers match contract rates. Price the container type on the Project Contract tab (e.g. 40HC), then try again.",
-                                ),
-                            );
-                            return;
-                        }
-                        run_container_chargeable_create(frm, ready, 0);
-                        return;
-                    }
-                    open_container_chargeable_select_dialog(frm, containers, rated_types);
-                },
-            });
-
-            choice_dialog.$wrapper.on("click", ".pwb-method-card", function () {
-                choice_dialog.$wrapper.find(".pwb-method-card").removeClass("active");
-                $(this).addClass("active");
-            });
-            choice_dialog.show();
+            open_container_chargeable_city_path_dialog(frm, ctx);
         },
     });
 }
 
-function open_container_chargeable_select_dialog(frm, containers, rated_types) {
+function open_container_chargeable_city_path_dialog(frm, ctx) {
+    const city_paths = ctx.city_paths || [];
+    const city_by_label = {};
+    city_paths.forEach((opt) => {
+        city_by_label[opt.label] = opt;
+    });
+
+    const path_dialog = new frappe.ui.Dialog({
+        title: __("Select City Path"),
+        fields: [
+            {
+                fieldname: "city_path",
+                label: __("City Path (Contract)"),
+                fieldtype: "Select",
+                options: [""].concat(city_paths.map((opt) => opt.label)),
+                reqd: 1,
+            },
+            {
+                fieldtype: "HTML",
+                fieldname: "hint",
+                options: `<div class="text-muted small">${__(
+                    "Pick the contract city path first. Next you choose containers.",
+                )}</div>`,
+            },
+        ],
+        primary_action_label: __("Next"),
+        primary_action(values) {
+            const city_label = (values.city_path || "").trim();
+            const city_opt = city_by_label[city_label];
+            if (!city_opt || !(city_opt.route || "").trim()) {
+                frappe.msgprint(__("Select a city path from the contract."));
+                return;
+            }
+            path_dialog.hide();
+            load_container_chargeable_for_city_path(frm, ctx, city_opt);
+        },
+    });
+    path_dialog.show();
+    if (city_paths.length === 1) {
+        path_dialog.set_value("city_path", city_paths[0].label);
+    }
+}
+
+function load_container_chargeable_for_city_path(frm, base_ctx, city_opt) {
+    frappe.call({
+        method: "fleeto.api.monthly_chargeable.get_container_chargeable_create_context",
+        args: {
+            sales_order: frm.doc.name,
+            city_path: city_opt.route,
+            trip_category: city_opt.trip_category,
+            operation_type: city_opt.operation_type,
+        },
+        freeze: true,
+        callback(r) {
+            const ctx = r.message || base_ctx || {};
+            const containers = ctx.containers || [];
+            const rated_types = ctx.rated_types || [];
+            open_container_chargeable_method_dialog(frm, ctx, containers, rated_types, city_opt);
+        },
+    });
+}
+
+function open_container_chargeable_method_dialog(frm, ctx, containers, rated_types, city_opt) {
+    const priced_label = rated_types.length ? rated_types.join(", ") : __("None");
+    const ready_count = containers.filter((c) => c.has_rate).length;
+    const path_bits = [
+        city_opt.route,
+        city_opt.trip_category,
+        city_opt.operation_type || __("Any"),
+    ]
+        .filter(Boolean)
+        .join(" · ");
+
+    const choice_dialog = new frappe.ui.Dialog({
+        title: __("Generate Chargeable Waybill"),
+        fields: [
+            {
+                fieldtype: "HTML",
+                fieldname: "method_selector_html",
+                options: `
+                    ${pwb_chargeable_method_styles()}
+                    <div class="mb-2 p-2 rounded" style="background:#eff6ff; border:1px solid #bfdbfe;">
+                        <div class="text-muted text-uppercase" style="font-size:10px; font-weight:700;">${__(
+                            "City path",
+                        )}</div>
+                        <div style="font-weight:800; color:#0f172a;">${frappe.utils.escape_html(path_bits)}</div>
+                    </div>
+                    <div class="mb-2 p-2 rounded" style="background:#f8fafc; border:1px solid #e2e8f0;">
+                        <div class="d-flex justify-content-between gap-3 flex-wrap">
+                            <div>
+                                <div class="text-muted text-uppercase" style="font-size:10px; font-weight:700;">${__(
+                                    "Contract priced types",
+                                )}</div>
+                                <div style="font-weight:700;">${frappe.utils.escape_html(priced_label)}</div>
+                            </div>
+                            <div>
+                                <div class="text-muted text-uppercase" style="font-size:10px; font-weight:700;">${__(
+                                    "Ready",
+                                )}</div>
+                                <div style="font-weight:700;">${ready_count}/${containers.length}</div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="pwb-method-grid">
+                        <div class="pwb-method-card active" data-mode="selective">
+                            <div class="card-badge"><i class="fa fa-check"></i></div>
+                            <div>
+                                <div class="pwb-card-title">
+                                    <i class="fa fa-sliders text-primary"></i>
+                                    ${__("Selective Process")}
+                                </div>
+                                <div class="pwb-card-desc">
+                                    ${__("Choose specific containers to create chargeable waybills.")}
+                                </div>
+                            </div>
+                            <span class="pwb-tag pwb-tag-primary">${__("Recommended")}</span>
+                        </div>
+                        <div class="pwb-method-card" data-mode="all">
+                            <div class="card-badge"><i class="fa fa-check"></i></div>
+                            <div>
+                                <div class="pwb-card-title">
+                                    <i class="fa fa-bolt text-warning"></i>
+                                    ${__("Create All")}
+                                </div>
+                                <div class="pwb-card-desc">
+                                    ${__("Create chargeable waybills for every container with a matching contract rate.")}
+                                </div>
+                            </div>
+                            <span class="pwb-tag pwb-tag-secondary">${__("Bulk")}</span>
+                        </div>
+                    </div>
+                `,
+            },
+        ],
+        primary_action_label: __("Continue"),
+        secondary_action_label: __("Back"),
+        secondary_action() {
+            choice_dialog.hide();
+            open_container_chargeable_city_path_dialog(frm, ctx);
+        },
+        primary_action() {
+            const mode =
+                choice_dialog.$wrapper.find(".pwb-method-card.active").data("mode") ||
+                "selective";
+            choice_dialog.hide();
+            if (mode === "all") {
+                const ready = containers
+                    .filter((c) => c.has_rate)
+                    .map((c) => c.container_number);
+                if (!ready.length) {
+                    frappe.msgprint(
+                        __(
+                            "No containers match this city path rate. Price the container type on the Project Contract tab, then try again.",
+                        ),
+                    );
+                    return;
+                }
+                run_container_chargeable_create(frm, ready, 0, city_opt);
+                return;
+            }
+            open_container_chargeable_select_dialog(frm, containers, rated_types, city_opt);
+        },
+    });
+
+    choice_dialog.$wrapper.on("click", ".pwb-method-card", function () {
+        choice_dialog.$wrapper.find(".pwb-method-card").removeClass("active");
+        $(this).addClass("active");
+    });
+    choice_dialog.show();
+}
+
+function open_container_chargeable_select_dialog(frm, containers, rated_types, city_opt) {
+    const path_bits = [
+        city_opt && city_opt.route,
+        city_opt && city_opt.trip_category,
+        (city_opt && city_opt.operation_type) || __("Any"),
+    ]
+        .filter(Boolean)
+        .join(" · ");
     const cards = containers
         .map((c) => {
             const ready = !!c.has_rate;
@@ -3530,6 +3603,12 @@ function open_container_chargeable_select_dialog(frm, containers, rated_types) {
                         .pwb-container-card.is-norate { opacity: 0.55; border-style: dashed; }
                         .pwb-container-card.is-norate.active { border-color: #b91c1c; background: #fef2f2; }
                     </style>
+                    <div class="mb-2 p-2 rounded" style="background:#eff6ff; border:1px solid #bfdbfe;">
+                        <div class="text-muted text-uppercase" style="font-size:10px; font-weight:700;">${__(
+                            "City path",
+                        )}</div>
+                        <div style="font-weight:800; color:#0f172a;">${frappe.utils.escape_html(path_bits)}</div>
+                    </div>
                     <div class="d-flex justify-content-between align-items-center mb-2">
                         <div class="text-muted small">${__(
                             "Click containers to select. One chargeable waybill is created per container. Contract priced: {0}",
@@ -3552,6 +3631,11 @@ function open_container_chargeable_select_dialog(frm, containers, rated_types) {
             },
         ],
         primary_action_label: __("Create"),
+        secondary_action_label: __("Back"),
+        secondary_action() {
+            dialog.hide();
+            open_container_chargeable_create_dialog(frm);
+        },
         primary_action() {
             const selected = [];
             dialog.$wrapper.find(".pwb-container-card.active").each(function () {
@@ -3564,7 +3648,7 @@ function open_container_chargeable_select_dialog(frm, containers, rated_types) {
             }
             const do_submit = dialog.$wrapper.find(".cc-submit").is(":checked") ? 1 : 0;
             dialog.hide();
-            run_container_chargeable_create(frm, selected, do_submit);
+            run_container_chargeable_create(frm, selected, do_submit, city_opt);
         },
     });
 
@@ -3582,14 +3666,29 @@ function open_container_chargeable_select_dialog(frm, containers, rated_types) {
         dialog.$wrapper.find(".pwb-container-card").removeClass("active");
     });
     dialog.show();
-    dialog.$wrapper.find('.pwb-container-card[data-has-rate="1"]').addClass("active");
 }
 
-function run_container_chargeable_create(frm, containers, submit) {
+function format_container_chargeable_skip(s) {
+    const container = frappe.utils.escape_html(s.container || "");
+    if ((s.reason || "") === "open" && s.waybill) {
+        const link = frappe.utils.get_form_link("Project Waybill", s.waybill, true);
+        return `${container} (${__("open")}: ${link})`;
+    }
+    return `${container} (${frappe.utils.escape_html(s.reason || "")})`;
+}
+
+function run_container_chargeable_create(frm, containers, submit, city_opt) {
+    if (!city_opt || !(city_opt.route || "").trim()) {
+        frappe.msgprint(__("Select a city path from the contract."));
+        return;
+    }
     frappe.call({
         method: "fleeto.api.monthly_chargeable.create_container_chargeable_waybills",
         args: {
             sales_order: frm.doc.name,
+            city_path: city_opt.route,
+            trip_category: city_opt.trip_category,
+            operation_type: city_opt.operation_type,
             containers,
             submit: cint(submit),
         },
@@ -3605,14 +3704,7 @@ function run_container_chargeable_create(frm, containers, submit) {
                     "<br>" +
                     __("Skipped {0}: {1}", [
                         skipped.length,
-                        skipped
-                            .map(
-                                (s) =>
-                                    `${frappe.utils.escape_html(s.container || "")} (${frappe.utils.escape_html(
-                                        s.reason || "",
-                                    )})`,
-                            )
-                            .join(", "),
+                        skipped.map(format_container_chargeable_skip).join(", "),
                     ]);
             }
             frappe.msgprint({

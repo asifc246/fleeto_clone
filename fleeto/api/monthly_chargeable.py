@@ -38,10 +38,38 @@ def _parse_vehicle_list(vehicles) -> list[str]:
 
 
 CONTAINER_TYPES = frozenset({"20DC", "40DC", "20HC", "40HC"})
+TRIP_CATEGORIES = frozenset({"One Way", "Round Trip", "Additional Service"})
+DEFAULT_TRIP_CATEGORY = "One Way"
 
 
 def _norm_container_type(value: str) -> str:
 	return "".join(ch for ch in (value or "").strip().upper() if ch.isalnum())
+
+
+def _norm_trip_category(value: str) -> str:
+	value = (value or "").strip()
+	if value in {"Round Trip A", "Round Trip B", "RoundTrip", "Round Trip"}:
+		return "Round Trip"
+	if value in {"OneWay", "One Way"}:
+		return "One Way"
+	if value == "Additional Service":
+		return "Additional Service"
+	if value in TRIP_CATEGORIES:
+		return value
+	return DEFAULT_TRIP_CATEGORY
+
+
+def _norm_operation_type(value: str) -> str:
+	raw = (value or "").strip().upper()
+	if not raw:
+		return ""
+	if "EMPTY" in raw:
+		return "Empty"
+	if "FULL" in raw:
+		return "Full"
+	if raw in {"EMPTY", "FULL"}:
+		return raw.title()
+	return ""
 
 
 def _missing_container_rate_reason(container_type: str, priced_types: list[str] | None = None) -> str:
@@ -76,6 +104,7 @@ def _loads_chargeable_payload(raw) -> dict:
 		"container_rates": [],
 		"container_sets": [],
 		"container_item": "",
+		"monthly_item": "",
 		"container_default_rates": _normalize_container_default_rates(None),
 	}
 	if raw is None or raw == "":
@@ -94,6 +123,7 @@ def _loads_chargeable_payload(raw) -> dict:
 			"container_rates": [],
 			"container_sets": [],
 			"container_item": "",
+			"monthly_item": "",
 			"container_default_rates": _normalize_container_default_rates(None),
 		}
 	if not isinstance(raw, dict):
@@ -104,11 +134,20 @@ def _loads_chargeable_payload(raw) -> dict:
 	defaults = raw.get("container_default_rates")
 	if defaults is None and raw.get("container_default_rate") is not None:
 		defaults = raw.get("container_default_rate")
+	monthly_item = (raw.get("monthly_item") or "").strip()
+	if not monthly_item and isinstance(sets, list):
+		for entry in sets:
+			if isinstance(entry, dict):
+				legacy = (entry.get("item") or "").strip()
+				if legacy:
+					monthly_item = legacy
+					break
 	return {
 		"sets": sets if isinstance(sets, list) else [],
 		"container_rates": rates if isinstance(rates, list) else [],
 		"container_sets": container_sets if isinstance(container_sets, list) else [],
 		"container_item": (raw.get("container_item") or "").strip(),
+		"monthly_item": monthly_item,
 		"container_default_rates": _normalize_container_default_rates(defaults),
 	}
 
@@ -117,24 +156,36 @@ def _loads_monthly_sets_payload(raw) -> list:
 	return _loads_chargeable_payload(raw)["sets"]
 
 
+def _monthly_contract_item(payload: dict) -> str:
+	return (payload.get("monthly_item") or "").strip()
+
+
 def _parse_monthly_sets(raw, *, complete_only: bool = False) -> list[dict]:
+	payload = _loads_chargeable_payload(raw)
+	monthly_item = _monthly_contract_item(payload)
 	sets = []
-	for entry in _loads_monthly_sets_payload(raw):
+	for entry in payload.get("sets") or []:
 		if not isinstance(entry, dict):
 			continue
-		item = (entry.get("item") or "").strip()
+		item = monthly_item or (entry.get("item") or "").strip()
 		vehicles = _parse_vehicle_list(entry.get("vehicles"))
-		total_amount = flt(entry.get("total_amount"))
 		vehicle_qty = cint(entry.get("vehicle_qty"))
 		if vehicle_qty <= 0:
 			vehicle_qty = len(vehicles)
+		rate = flt(entry.get("rate"))
+		total_amount = flt(entry.get("total_amount"))
+		if rate > 0 and vehicle_qty > 0:
+			total_amount = rate * vehicle_qty
+		elif total_amount > 0 and vehicle_qty > 0 and rate <= 0:
+			rate = total_amount / vehicle_qty
 		name = (entry.get("name") or "").strip()
-		if complete_only and (not item or not vehicles or total_amount <= 0):
+		if complete_only and (not item or not vehicles or (rate <= 0 and total_amount <= 0)):
 			continue
 		sets.append(
 			{
 				"name": name,
 				"item": item,
+				"rate": rate,
 				"total_amount": total_amount,
 				"vehicle_qty": vehicle_qty,
 				"vehicles": vehicles,
@@ -143,31 +194,123 @@ def _parse_monthly_sets(raw, *, complete_only: bool = False) -> list[dict]:
 	return sets
 
 
+CITY_PATH_SEP = " - "
+
+
+def _parse_cities_from_route(route: str) -> tuple[str, str, str]:
+	parts = [
+		part.strip()
+		for part in (route or "").replace("\u2013", "-").split(" - ")
+		if (part or "").strip()
+	]
+	city_1 = parts[0] if len(parts) > 0 else ""
+	city_2 = parts[1] if len(parts) > 1 else ""
+	city_3 = parts[2] if len(parts) > 2 else ""
+	return city_1, city_2, city_3
+
+
+def _compose_city_path(
+	city_1: str,
+	city_2: str,
+	city_3: str = "",
+	*,
+	trip_category: str = "",
+) -> str:
+	trip_category = _norm_trip_category(trip_category)
+	c1 = (city_1 or "").strip()
+	c2 = (city_2 or "").strip()
+	c3 = (city_3 or "").strip()
+	if trip_category == "Additional Service":
+		return ""
+	if trip_category == "Round Trip":
+		return CITY_PATH_SEP.join([c for c in (c1, c2, c3) if c])
+	return CITY_PATH_SEP.join([c for c in (c1, c2) if c])
+
+
+def _normalize_container_rate_entry(entry: dict) -> dict:
+	trip_category = _norm_trip_category(entry.get("trip_category"))
+	city_1 = (entry.get("city_1") or "").strip()
+	city_2 = (entry.get("city_2") or "").strip()
+	city_3 = (entry.get("city_3") or "").strip()
+	route = (entry.get("route") or entry.get("transport_route") or "").strip()
+	if trip_category == "Additional Service":
+		city_1 = city_2 = city_3 = ""
+	else:
+		if not city_1 and not city_2 and route:
+			city_1, city_2, city_3 = _parse_cities_from_route(route)
+		if trip_category != "Round Trip":
+			city_3 = ""
+		composed = _compose_city_path(
+			city_1, city_2, city_3, trip_category=trip_category
+		)
+		if composed:
+			route = composed
+	return {
+		"trip_category": trip_category,
+		"route": route,
+		"city_1": city_1,
+		"city_2": city_2,
+		"city_3": city_3,
+		"container_type": (entry.get("container_type") or "").strip(),
+		"operation_type": _norm_operation_type(entry.get("operation_type")),
+		"km": flt(entry.get("km")),
+		"rate": flt(entry.get("rate") or entry.get("price")),
+	}
+
+
+def _assert_transport_city(name: str, label: str):
+	name = (name or "").strip()
+	if not name:
+		return
+	if not frappe.db.exists("Transport City", name):
+		frappe.throw(_("{0} {1} was not found.").format(label, name))
+
+
 def _parse_container_rate_rows(raw, *, complete_only: bool = False) -> list[dict]:
 	payload = _loads_chargeable_payload(raw)
 	rows: list[dict] = []
-	seen: set[tuple[str, str]] = set()
+	seen: set[tuple[str, str, str, str]] = set()
 
-	def add_row(route: str, container_type: str, rate: float):
-		route = (route or "").strip()
-		container_type = (container_type or "").strip()
-		rate = flt(rate)
-		if not route:
-			return
-		if complete_only and (not container_type or rate <= 0):
-			return
-		key = (route, container_type)
-		if container_type and key in seen:
-			return
-		if container_type:
-			seen.add(key)
-		rows.append(
+	def add_row(
+		route: str,
+		container_type: str,
+		rate: float,
+		*,
+		trip_category: str = "",
+		operation_type: str = "",
+		km: float | int | str | None = None,
+		city_1: str = "",
+		city_2: str = "",
+		city_3: str = "",
+	):
+		normalized = _normalize_container_rate_entry(
 			{
 				"route": route,
 				"container_type": container_type,
 				"rate": rate,
+				"trip_category": trip_category,
+				"operation_type": operation_type,
+				"km": km,
+				"city_1": city_1,
+				"city_2": city_2,
+				"city_3": city_3,
 			}
 		)
+		route = normalized["route"]
+		container_type = normalized["container_type"]
+		trip_category = normalized["trip_category"]
+		operation_type = normalized["operation_type"]
+		rate = normalized["rate"]
+		if not route:
+			return
+		if complete_only and (not container_type or rate <= 0):
+			return
+		key = (trip_category, route, container_type, operation_type)
+		if container_type and key in seen:
+			return
+		if container_type:
+			seen.add(key)
+		rows.append(normalized)
 
 	for entry in payload.get("container_rates") or []:
 		if not isinstance(entry, dict):
@@ -176,6 +319,12 @@ def _parse_container_rate_rows(raw, *, complete_only: bool = False) -> list[dict
 			entry.get("route") or entry.get("transport_route"),
 			entry.get("container_type"),
 			entry.get("rate") or entry.get("price"),
+			trip_category=entry.get("trip_category"),
+			operation_type=entry.get("operation_type"),
+			km=entry.get("km"),
+			city_1=entry.get("city_1"),
+			city_2=entry.get("city_2"),
+			city_3=entry.get("city_3"),
 		)
 
 	if not rows:
@@ -203,20 +352,49 @@ def _container_contract_item(raw) -> str:
 	return ""
 
 
-def flatten_container_rate_rows(rates: list[dict], item: str) -> list[dict]:
-	item = (item or "").strip()
+def _city_path_item_name(path: str, operation_type: str = "") -> str:
+	path = (path or "").strip()
+	op = _norm_operation_type(operation_type)
+	if path and op:
+		return f"{path} ({op})"
+	return path
+
+
+def _ensure_city_path_item(
+	path: str,
+	rate: float | int | str | None = 0,
+	*,
+	operation_type: str = "",
+) -> str:
+	from fleeto.api.sales_invoice import get_or_create_service_item
+
+	name = _city_path_item_name(path, operation_type)
+	if not name:
+		frappe.throw(_("City path is required to create the chargeable item."))
+	return get_or_create_service_item(name, rate=flt(rate))
+
+
+def flatten_container_rate_rows(rates: list[dict], item: str | None = None) -> list[dict]:
 	rows = []
 	for entry in rates or []:
-		route = (entry.get("route") or "").strip()
-		container_type = (entry.get("container_type") or "").strip()
-		rate = flt(entry.get("rate"))
-		if not route or not container_type or rate <= 0 or not item:
+		normalized = _normalize_container_rate_entry(entry if isinstance(entry, dict) else {})
+		route = (normalized.get("route") or "").strip()
+		container_type = (normalized.get("container_type") or "").strip()
+		rate = flt(normalized.get("rate"))
+		operation_type = normalized["operation_type"]
+		if not route or not container_type or rate <= 0:
 			continue
+		path_item = (item or "").strip() or _ensure_city_path_item(
+			route, rate, operation_type=operation_type
+		)
 		rows.append(
 			{
+				"trip_category": normalized["trip_category"],
 				"transport_route": route,
 				"container_type": container_type,
-				"item": item,
+				"operation_type": operation_type,
+				"km": flt(normalized.get("km")),
+				"item": path_item,
 				"rate": rate,
 			}
 		)
@@ -225,9 +403,8 @@ def flatten_container_rate_rows(rates: list[dict], item: str) -> list[dict]:
 
 def sync_container_chargeable_items_from_rates(project_doc) -> list[dict]:
 	raw = project_doc.get("custom_monthly_chargeable_sets")
-	item = _container_contract_item(raw)
 	rates = _parse_container_rate_rows(raw, complete_only=True)
-	rows = flatten_container_rate_rows(rates, item)
+	rows = flatten_container_rate_rows(rates)
 	project_doc.set("custom_monthly_chargeable_items", [])
 	for row in rows:
 		project_doc.append("custom_monthly_chargeable_items", row)
@@ -257,19 +434,34 @@ def _match_container_rate(
 	container_type: str,
 	*,
 	allowed_routes: list[str] | None = None,
+	operation_type: str | None = None,
+	trip_category: str | None = None,
 ) -> dict | None:
 	route = (route or "").strip()
 	container_type = _norm_container_type(container_type)
 	if not container_type:
 		return None
+	wanted_op = _norm_operation_type(operation_type)
+	wanted_cat = _norm_trip_category(trip_category) if trip_category else ""
 	raw = project_doc.get("custom_monthly_chargeable_sets")
-	item = _container_contract_item(raw)
 	rates = _parse_container_rate_rows(raw, complete_only=True)
 
 	allowed_keys = None
 	if allowed_routes is not None:
 		allowed_keys = {_norm_route_key(r) for r in allowed_routes if (r or "").strip()}
 	preferred_key = _norm_route_key(route)
+
+	def score(entry: dict) -> tuple:
+		entry_route = (entry.get("route") or "").strip()
+		entry_key = _norm_route_key(entry_route)
+		entry_op = _norm_operation_type(entry.get("operation_type"))
+		entry_cat = _norm_trip_category(entry.get("trip_category"))
+		route_score = 0 if preferred_key and entry_key == preferred_key else 1
+		op_score = 0 if wanted_op and entry_op == wanted_op else (1 if not entry_op else 2)
+		cat_score = 0 if wanted_cat and entry_cat == wanted_cat else (
+			1 if entry_cat == DEFAULT_TRIP_CATEGORY else 2
+		)
+		return (route_score, op_score, cat_score)
 
 	def collect(restrict_keys):
 		found = []
@@ -278,13 +470,22 @@ def _match_container_rate(
 			entry_type = _norm_container_type(entry.get("container_type"))
 			if entry_type != container_type:
 				continue
+			entry_op = _norm_operation_type(entry.get("operation_type"))
+			if wanted_op and entry_op and entry_op != wanted_op:
+				continue
+			entry_cat = _norm_trip_category(entry.get("trip_category"))
+			if wanted_cat and entry_cat and entry_cat != wanted_cat:
+				continue
+			if entry_cat == "Additional Service" and wanted_cat != "Additional Service":
+				continue
 			entry_key = _norm_route_key(entry_route)
 			if preferred_key and entry_key == preferred_key:
-				found.insert(0, entry)
+				found.append(entry)
 				continue
 			if restrict_keys is not None and entry_key not in restrict_keys:
 				continue
 			found.append(entry)
+		found.sort(key=score)
 		return found
 
 	candidates = collect(allowed_keys)
@@ -297,18 +498,27 @@ def _match_container_rate(
 			row_type = _norm_container_type(row.get("container_type"))
 			if row_type != container_type:
 				continue
+			row_op = _norm_operation_type(row.get("operation_type"))
+			if wanted_op and row_op and row_op != wanted_op:
+				continue
 			row_key = _norm_route_key(row_route)
 			if preferred_key and row_key != preferred_key:
 				if allowed_keys is not None and row_key not in allowed_keys:
 					continue
 			elif allowed_keys is not None and row_key not in allowed_keys:
 				continue
-			row_item = (row.get("item") or "").strip() or item
-			if not row_item:
+			path_name = (row_route or route).strip()
+			if not path_name:
 				continue
+			row_item = (row.get("item") or "").strip() or _ensure_city_path_item(
+				path_name, flt(row.get("rate")), operation_type=row_op
+			)
 			return {
-				"route": row_route or route,
+				"trip_category": _norm_trip_category(row.get("trip_category")),
+				"route": path_name,
 				"container_type": container_type,
+				"operation_type": row_op,
+				"km": flt(row.get("km")),
 				"item": row_item,
 				"rate": flt(row.get("rate")),
 				"rate_type": row_type,
@@ -316,19 +526,18 @@ def _match_container_rate(
 		return None
 
 	chosen = candidates[0]
-	chosen_item = item
-	if not chosen_item:
-		for row in project_doc.get("custom_monthly_chargeable_items") or []:
-			if (row.get("item") or "").strip():
-				chosen_item = (row.get("item") or "").strip()
-				break
-	if not chosen_item:
-		return None
-
+	path_name = (chosen.get("route") or route).strip()
+	chosen_op = _norm_operation_type(chosen.get("operation_type"))
+	chosen_item = _ensure_city_path_item(
+		path_name, flt(chosen.get("rate")), operation_type=chosen_op
+	)
 	chosen_type = _norm_container_type(chosen.get("container_type")) or container_type
 	return {
-		"route": (chosen.get("route") or route).strip(),
+		"trip_category": _norm_trip_category(chosen.get("trip_category")),
+		"route": path_name,
 		"container_type": container_type,
+		"operation_type": chosen_op,
+		"km": flt(chosen.get("km")),
 		"item": chosen_item,
 		"rate": flt(chosen.get("rate")),
 		"rate_type": chosen_type,
@@ -458,10 +667,13 @@ def _fleet_route_snapshot(project_doc, route: str) -> dict:
 def _assert_monthly_set_ready(entry: dict) -> None:
 	item = (entry.get("item") or "").strip()
 	vehicles = entry.get("vehicles") or []
-	total_amount = flt(entry.get("total_amount"))
 	vehicle_qty = cint(entry.get("vehicle_qty")) or len(vehicles)
+	rate = flt(entry.get("rate"))
+	total_amount = flt(entry.get("total_amount"))
+	if rate <= 0 and total_amount > 0 and vehicle_qty > 0:
+		rate = total_amount / vehicle_qty
 	label = (entry.get("name") or item or _("Set")).strip()
-	if not item or not vehicles or total_amount <= 0:
+	if not item or not vehicles or rate <= 0:
 		return
 	if vehicle_qty and len(vehicles) > vehicle_qty:
 		frappe.throw(
@@ -488,7 +700,9 @@ def flatten_monthly_sets_to_rows(sets: list[dict]) -> list[dict]:
 		if not vehicles:
 			continue
 		divisor = cint(entry.get("vehicle_qty")) or len(vehicles)
-		rate = flt(entry.get("total_amount")) / divisor
+		rate = flt(entry.get("rate"))
+		if rate <= 0 and divisor > 0:
+			rate = flt(entry.get("total_amount")) / divisor
 		item = (entry.get("item") or "").strip()
 		for vehicle in vehicles:
 			vehicle = (vehicle or "").strip()
@@ -858,6 +1072,7 @@ def validate_project_monthly_chargeable(doc, method=None):
 	sets = _parse_monthly_sets(payload, complete_only=False)
 	container_rates = _parse_container_rate_rows(payload, complete_only=False)
 	container_item = (payload.get("container_item") or "").strip() or _container_contract_item(payload)
+	monthly_item = _monthly_contract_item(payload)
 	container_default_rates = _normalize_container_default_rates(payload.get("container_default_rates"))
 
 	if transport == "Monthly Basic":
@@ -869,13 +1084,14 @@ def validate_project_monthly_chargeable(doc, method=None):
 				if (row.vehicle or "").strip()
 			}
 
+		if monthly_item and not frappe.db.exists("Item", monthly_item):
+			frappe.throw(_("Monthly Chargeable item {0} was not found.").format(monthly_item))
+
 		seen_vehicles: set[str] = set()
 		for entry in sets:
+			entry["item"] = monthly_item
 			_assert_monthly_set_ready(entry)
-			item = (entry.get("item") or "").strip()
 			vehicles = entry.get("vehicles") or []
-			if item and not frappe.db.exists("Item", item):
-				frappe.throw(_("Monthly Chargeable set item {0} was not found.").format(item))
 			for vehicle in vehicles:
 				if assigned and vehicle not in assigned:
 					frappe.throw(_("Vehicle {0} in monthly set is not on Assigned Trucks.").format(vehicle))
@@ -886,6 +1102,7 @@ def validate_project_monthly_chargeable(doc, method=None):
 		doc.custom_monthly_chargeable_sets = json.dumps(
 			{
 				"sets": sets,
+				"monthly_item": monthly_item,
 				"container_item": container_item,
 				"container_default_rates": container_default_rates,
 				"container_sets": [],
@@ -897,40 +1114,71 @@ def validate_project_monthly_chargeable(doc, method=None):
 			sync_monthly_chargeable_items_from_sets(doc)
 		return
 
-	project_routes = _project_route_names(doc)
-	seen_keys: set[tuple[str, str]] = set()
+	seen_keys: set[tuple[str, str, str, str]] = set()
 	has_complete = False
 	for entry in container_rates:
-		route = (entry.get("route") or "").strip()
-		container_type = (entry.get("container_type") or "").strip()
-		rate = flt(entry.get("rate"))
+		normalized = _normalize_container_rate_entry(entry)
+		route = (normalized.get("route") or "").strip()
+		container_type = (normalized.get("container_type") or "").strip()
+		trip_category = normalized["trip_category"]
+		operation_type = normalized["operation_type"]
+		rate = flt(normalized.get("rate"))
+		city_1 = (normalized.get("city_1") or "").strip()
+		city_2 = (normalized.get("city_2") or "").strip()
+		city_3 = (normalized.get("city_3") or "").strip()
 		complete = bool(route and container_type and rate > 0)
 		if not complete:
 			continue
 		has_complete = True
 		if container_type not in CONTAINER_TYPES:
 			frappe.throw(_("Invalid container type {0}.").format(container_type))
-		if project_routes and route not in project_routes:
-			frappe.throw(_("Route {0} is not on this project's routes.").format(route))
-		key = (route, container_type)
+		if trip_category != "Additional Service":
+			has_city_fields = bool(
+				(entry.get("city_1") or "").strip()
+				or (entry.get("city_2") or "").strip()
+				or (entry.get("city_3") or "").strip()
+			)
+			if trip_category == "Round Trip" and city_1 and city_2 and city_3:
+				_assert_transport_city(city_1, _("City 1"))
+				_assert_transport_city(city_2, _("City 2"))
+				_assert_transport_city(city_3, _("City 3"))
+			elif trip_category != "Round Trip" and city_1 and city_2:
+				_assert_transport_city(city_1, _("City 1"))
+				_assert_transport_city(city_2, _("City 2"))
+			elif has_city_fields:
+				if trip_category == "Round Trip":
+					frappe.throw(
+						_("Round Trip rates need City 1, City 2 and City 3 ({0}).").format(
+							route
+						)
+					)
+				frappe.throw(_("One Way rates need City 1 and City 2 ({0}).").format(route))
+		key = (trip_category, route, container_type, operation_type)
 		if key in seen_keys:
 			frappe.throw(
-				_("Duplicate contract rate for route {0} and container type {1}.").format(
-					route, container_type
-				)
+				_(
+					"Duplicate contract rate for {0} / {1} / {2} / {3}."
+				).format(trip_category, route, container_type, operation_type or _("Any"))
 			)
 		seen_keys.add(key)
+		entry.update(normalized)
 
 	if has_complete:
-		if not container_item:
-			frappe.throw(_("Set the Contract Item for Container Movement rates."))
-		if not frappe.db.exists("Item", container_item):
-			frappe.throw(_("Contract item {0} was not found.").format(container_item))
+		for entry in container_rates:
+			route = (entry.get("route") or "").strip()
+			rate = flt(entry.get("rate"))
+			if route and rate > 0:
+				_ensure_city_path_item(
+					route,
+					rate,
+					operation_type=entry.get("operation_type"),
+				)
 
 	doc.custom_monthly_chargeable_sets = json.dumps(
 		{
 			"sets": sets,
-			"container_item": container_item,
+			"monthly_item": monthly_item,
+			"container_item": "",
 			"container_default_rates": container_default_rates,
 			"container_sets": [],
 			"container_rates": container_rates,
@@ -994,7 +1242,12 @@ def list_container_chargeable_bookings(project: str | None = None):
 
 
 @frappe.whitelist()
-def get_container_chargeable_create_context(sales_order: str | None = None):
+def get_container_chargeable_create_context(
+	sales_order: str | None = None,
+	city_path: str | None = None,
+	trip_category: str | None = None,
+	operation_type: str | None = None,
+):
 	sales_order = (sales_order or "").strip()
 	if not sales_order:
 		frappe.throw(_("Sales Order is required."))
@@ -1020,10 +1273,11 @@ def get_container_chargeable_create_context(sales_order: str | None = None):
 	project_doc = frappe.get_doc("Project", project)
 	raw = project_doc.get("custom_monthly_chargeable_sets")
 	container_rates = _parse_container_rate_rows(raw, complete_only=True)
+	city_paths = _priced_city_path_options(project_doc)
 	rated_routes = sorted(
 		{
 			(entry.get("route") or "").strip()
-			for entry in container_rates
+			for entry in city_paths
 			if (entry.get("route") or "").strip()
 		}
 	)
@@ -1036,13 +1290,40 @@ def get_container_chargeable_create_context(sales_order: str | None = None):
 		seen.add(route)
 		booking_routes.append(route)
 
-	route_options = list(booking_routes) if booking_routes else list(rated_routes)
+	selected_path = (city_path or "").strip()
+	selected_trip = _norm_trip_category(trip_category) if trip_category else ""
+	selected_op = _norm_operation_type(operation_type) if operation_type else ""
+	selected_opt = None
+	if selected_path:
+		for opt in city_paths:
+			if _norm_route_key(opt.get("route")) != _norm_route_key(selected_path):
+				continue
+			if selected_trip and opt.get("trip_category") != selected_trip:
+				continue
+			if selected_op and opt.get("operation_type") != selected_op:
+				continue
+			selected_opt = opt
+			break
+		if selected_opt:
+			selected_path = (selected_opt.get("route") or selected_path).strip()
+			selected_trip = selected_opt.get("trip_category") or selected_trip
+			selected_op = selected_opt.get("operation_type") or selected_op
 
 	rated_types = sorted(
 		{
 			_norm_container_type(entry.get("container_type"))
 			for entry in container_rates
 			if _norm_container_type(entry.get("container_type"))
+			and _norm_trip_category(entry.get("trip_category")) != "Additional Service"
+			and (
+				not selected_path
+				or _norm_route_key(entry.get("route")) == _norm_route_key(selected_path)
+			)
+			and (not selected_trip or _norm_trip_category(entry.get("trip_category")) == selected_trip)
+			and (
+				not selected_op
+				or _norm_operation_type(entry.get("operation_type")) == selected_op
+			)
 		}
 	)
 	containers = []
@@ -1051,40 +1332,25 @@ def get_container_chargeable_create_context(sales_order: str | None = None):
 		if not number:
 			continue
 		container_type = _norm_container_type(row.get("container_type") or "20DC") or "20DC"
-		matched_rates = []
-		total_rate = 0.0
-		for route_name in booking_routes or route_options:
+		matched = None
+		if selected_path:
 			matched = _match_container_rate(
 				project_doc,
-				route_name,
+				selected_path,
 				container_type,
-				allowed_routes=[route_name],
+				allowed_routes=[selected_path],
+				operation_type=selected_op,
+				trip_category=selected_trip,
 			)
-			if not matched:
-				continue
-			matched_rates.append(matched)
-			total_rate += flt(matched.get("rate"))
-		if not matched_rates and booking_routes:
-			matched = _match_container_rate(
-				project_doc,
-				booking_routes[0],
-				container_type,
-				allowed_routes=booking_routes,
-			)
-			if matched:
-				matched_rates.append(matched)
-				total_rate = flt(matched.get("rate"))
 		containers.append(
 			{
 				"container_number": number,
 				"container_type": container_type,
 				"container_weight": cint(row.get("container_weight") or 1000),
 				"container_seal": row.get("container_seal") or "",
-				"has_rate": bool(matched_rates),
-				"matched_rate": total_rate,
-				"matched_route": ", ".join(
-					(entry.get("route") or "").strip() for entry in matched_rates if entry.get("route")
-				),
+				"has_rate": bool(matched),
+				"matched_rate": flt(matched.get("rate")) if matched else 0,
+				"matched_route": (matched.get("route") or "").strip() if matched else "",
 			}
 		)
 
@@ -1092,8 +1358,10 @@ def get_container_chargeable_create_context(sales_order: str | None = None):
 		"sales_order": sales_order,
 		"project": project,
 		"transportation_system": transport,
-		"routes": route_options,
-		"auto_route": route_options[0] if route_options else "",
+		"routes": rated_routes,
+		"city_paths": city_paths,
+		"selected_city_path": selected_opt,
+		"auto_route": rated_routes[0] if rated_routes else "",
 		"rated_routes": rated_routes,
 		"rated_types": rated_types,
 		"booking_routes": booking_routes,
@@ -1116,17 +1384,59 @@ def _resolve_booking_chargeable_routes(so_doc, project_doc) -> list[str]:
 			(entry.get("route") or "").strip()
 			for entry in _parse_container_rate_rows(raw, complete_only=True)
 			if (entry.get("route") or "").strip()
+			and _norm_trip_category(entry.get("trip_category")) != "Additional Service"
 		}
 	)
 	return rated
 
 
+def _priced_city_path_options(project_doc) -> list[dict]:
+	raw = project_doc.get("custom_monthly_chargeable_sets")
+	groups: dict[tuple[str, str, str], dict] = {}
+	for entry in _parse_container_rate_rows(raw, complete_only=True):
+		trip_category = _norm_trip_category(entry.get("trip_category"))
+		if trip_category == "Additional Service":
+			continue
+		route = (entry.get("route") or "").strip()
+		operation_type = _norm_operation_type(entry.get("operation_type"))
+		if not route:
+			continue
+		key = (trip_category, route, operation_type)
+		if key not in groups:
+			groups[key] = {
+				"trip_category": trip_category,
+				"route": route,
+				"operation_type": operation_type,
+				"city_1": (entry.get("city_1") or "").strip(),
+				"city_2": (entry.get("city_2") or "").strip(),
+				"city_3": (entry.get("city_3") or "").strip(),
+				"km": flt(entry.get("km")),
+				"label": "",
+			}
+		groups[key]["km"] = max(flt(groups[key].get("km")), flt(entry.get("km")))
+	out = []
+	for entry in groups.values():
+		op = entry["operation_type"] or _("Any")
+		entry["label"] = f"{entry['route']} | {entry['trip_category']} | {op}"
+		out.append(entry)
+	out.sort(
+		key=lambda row: (
+			row.get("trip_category") or "",
+			row.get("route") or "",
+			row.get("operation_type") or "",
+		)
+	)
+	return out
+
+
 @frappe.whitelist()
 def create_container_chargeable_waybills(
 	sales_order: str | None = None,
-	route: str | None = None,
+	city_path: str | None = None,
 	containers=None,
 	submit: int | str | None = 0,
+	trip_category: str | None = None,
+	operation_type: str | None = None,
 ):
 	sales_order = (sales_order or "").strip()
 	if not sales_order:
@@ -1154,12 +1464,32 @@ def create_container_chargeable_waybills(
 		)
 
 	project_doc = frappe.get_doc("Project", project)
-	booking_routes = _resolve_booking_chargeable_routes(so, project_doc)
-	if not booking_routes:
-		frappe.throw(
-			_("No route found on this booking. Add route details, or add contract rates on the Project.")
-		)
+	city_path = (city_path or "").strip()
+	if not city_path:
+		frappe.throw(_("Select the city path from the contract."))
 
+	selected_trip = _norm_trip_category(trip_category) if trip_category else ""
+	selected_op = _norm_operation_type(operation_type) if operation_type else ""
+	priced_options = _priced_city_path_options(project_doc)
+	if not priced_options:
+		frappe.throw(_("Add city rates on the Project contract first."))
+	match_opt = None
+	for opt in priced_options:
+		if _norm_route_key(opt.get("route")) != _norm_route_key(city_path):
+			continue
+		if selected_trip and opt.get("trip_category") != selected_trip:
+			continue
+		if selected_op and opt.get("operation_type") != selected_op:
+			continue
+		match_opt = opt
+		break
+	if not match_opt:
+		frappe.throw(_("Selected city path is not on this project's contract rates."))
+	city_path = (match_opt.get("route") or city_path).strip()
+	selected_trip = match_opt.get("trip_category") or selected_trip or DEFAULT_TRIP_CATEGORY
+	selected_op = match_opt.get("operation_type") or selected_op
+
+	booking_routes = _booking_route_names(so)
 	for route_name in booking_routes:
 		if not frappe.db.exists("Transport Route", route_name):
 			frappe.throw(_("Transport Route {0} was not found.").format(route_name))
@@ -1171,19 +1501,15 @@ def create_container_chargeable_waybills(
 	if not company:
 		frappe.throw(_("Set Company on the booking or project first."))
 
-	project_routes = _project_route_names(project_doc)
-	if project_routes:
-		missing = [r for r in booking_routes if r not in project_routes]
-		if missing:
-			frappe.throw(_("Route {0} is not on project {1} routes.").format(missing[0], project))
-
 	selected = _parse_vehicle_list(containers)
 	if not selected:
 		frappe.throw(_("Select at least one container."))
 
-	contract_item = _container_contract_item(project_doc.get("custom_monthly_chargeable_sets"))
-	route_snaps = [_booking_route_snapshot(so, project_doc, name) for name in booking_routes]
-
+	route_snaps = (
+		[_booking_route_snapshot(so, project_doc, name) for name in booking_routes]
+		if booking_routes
+		else []
+	)
 	created: list[str] = []
 	skipped: list[dict] = []
 	do_submit = int(submit or 0)
@@ -1195,44 +1521,38 @@ def create_container_chargeable_waybills(
 			continue
 
 		container_type = _norm_container_type(booking_container.get("container_type") or "20DC") or "20DC"
-		matched_rates = []
-		for route_name in booking_routes:
-			matched = _match_container_rate(
-				project_doc,
-				route_name,
-				container_type,
-				allowed_routes=[route_name],
-			)
-			if matched:
-				matched_rates.append(matched)
+		booking_op = selected_op
+		if not booking_op and so.meta.has_field("custom_operation_type"):
+			booking_op = so.get("custom_operation_type") or ""
+		matched = _match_container_rate(
+			project_doc,
+			city_path,
+			container_type,
+			allowed_routes=[city_path],
+			operation_type=booking_op,
+			trip_category=selected_trip,
+		)
+		matched_rates = [matched] if matched else []
 
 		if not matched_rates:
-			if not contract_item:
-				skipped.append(
-					{
-						"container": container_number,
-						"reason": _("Contract Item is not set on the Project"),
-						"waybill": None,
-					}
-				)
-			else:
-				priced = sorted(
-					{
-						_norm_container_type(entry.get("container_type"))
-						for entry in _parse_container_rate_rows(
-							project_doc.get("custom_monthly_chargeable_sets"),
-							complete_only=True,
-						)
-						if _norm_container_type(entry.get("container_type"))
-					}
-				)
-				skipped.append(
-					{
-						"container": container_number,
-						"reason": _missing_container_rate_reason(container_type, priced),
-						"waybill": None,
-					}
-				)
+			priced = sorted(
+				{
+					_norm_container_type(entry.get("container_type"))
+					for entry in _parse_container_rate_rows(
+						project_doc.get("custom_monthly_chargeable_sets"),
+						complete_only=True,
+					)
+					if _norm_container_type(entry.get("container_type"))
+					and _norm_route_key(entry.get("route")) == _norm_route_key(city_path)
+				}
+			)
+			skipped.append(
+				{
+					"container": container_number,
+					"reason": _missing_container_rate_reason(container_type, priced),
+					"waybill": None,
+				}
+			)
 			continue
 
 		open_name = _has_open_container_chargeable(project, sales_order, container_number)
@@ -1272,14 +1592,18 @@ def create_container_chargeable_waybills(
 		for route_snap in route_snaps:
 			doc.append("route_details", dict(route_snap))
 
-		first_snap = route_snaps[0]
-		last_snap = route_snaps[-1]
-		doc.loading_location = first_snap.get("loading") or ""
-		doc.delivery_location = last_snap.get("off_loading") or ""
-		doc.total_trip_km = sum(flt(row.get("km")) for row in route_snaps)
-		doc.total_diesel_cost = sum(flt(row.get("diesel_amount")) for row in route_snaps)
-		doc.total_trip_amount = sum(flt(row.get("trip_amount")) for row in route_snaps)
-		doc.legs = len(route_snaps)
+		if route_snaps:
+			first_snap = route_snaps[0]
+			last_snap = route_snaps[-1]
+			doc.loading_location = first_snap.get("loading") or ""
+			doc.delivery_location = last_snap.get("off_loading") or ""
+			doc.total_trip_km = sum(flt(row.get("km")) for row in route_snaps)
+			doc.total_diesel_cost = sum(flt(row.get("diesel_amount")) for row in route_snaps)
+			doc.total_trip_amount = sum(flt(row.get("trip_amount")) for row in route_snaps)
+			doc.legs = len(route_snaps)
+		else:
+			doc.total_trip_km = flt(match_opt.get("km"))
+			doc.legs = 0
 
 		for rate_row in matched_rates:
 			doc.append(
@@ -1298,6 +1622,8 @@ def create_container_chargeable_waybills(
 		"created": created,
 		"skipped": skipped,
 		"routes": booking_routes,
-		"route": booking_routes[0] if booking_routes else (route or "").strip(),
+		"route": city_path,
+		"trip_category": selected_trip,
+		"operation_type": selected_op,
 		"submitted": bool(do_submit),
 	}

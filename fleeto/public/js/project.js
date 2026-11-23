@@ -2404,6 +2404,8 @@ function validate_inbound_routes(frm) {
 }
 
 const CM_CONTAINER_TYPES = ["20DC", "40DC", "20HC", "40HC"];
+const CM_TRIP_CATEGORIES = ["One Way", "Round Trip", "Additional Service"];
+const CM_DEFAULT_TRIP_CATEGORY = "One Way";
 
 function is_monthly_contract_transport(frm) {
 	const system = (frm.doc.custom_transportation_system || "").trim();
@@ -2428,6 +2430,24 @@ function get_project_transport_route_names(frm) {
 				.filter(Boolean),
 		),
 	];
+}
+
+function get_project_fleet_route_rows(frm) {
+	return (frm.doc.custom_fleeto_project_routes || [])
+		.map((row, idx) => {
+			const route = (row.transport_route || "").trim();
+			if (!route) return null;
+			return {
+				idx,
+				route,
+				operation_type: normalize_operation_type(row.custom_operation_type),
+				km: flt(row.km),
+				route_type: (row.route_type || "").trim(),
+				loading: (row.loading || "").trim(),
+				off_loading: (row.off_loading || "").trim(),
+			};
+		})
+		.filter(Boolean);
 }
 
 function normalize_container_default_rates(raw) {
@@ -2455,6 +2475,7 @@ function read_chargeable_json_payload(frm) {
 		container_rates: [],
 		container_sets: [],
 		container_item: "",
+		monthly_item: "",
 		container_default_rates: normalize_container_default_rates(null),
 	};
 	let raw = frm.doc.custom_monthly_chargeable_sets;
@@ -2470,11 +2491,18 @@ function read_chargeable_json_payload(frm) {
 				: parsed && parsed.container_default_rate
 					? parsed.container_default_rate
 					: null;
+		const sets = Array.isArray(parsed?.sets) ? parsed.sets : [];
+		let monthly_item = ((parsed && parsed.monthly_item) || "").trim();
+		if (!monthly_item) {
+			const from_set = sets.find((entry) => entry && (entry.item || "").trim());
+			monthly_item = from_set ? (from_set.item || "").trim() : "";
+		}
 		return {
-			sets: Array.isArray(parsed?.sets) ? parsed.sets : [],
+			sets,
 			container_rates: Array.isArray(parsed?.container_rates) ? parsed.container_rates : [],
 			container_sets: Array.isArray(parsed?.container_sets) ? parsed.container_sets : [],
 			container_item: ((parsed && parsed.container_item) || "").trim(),
+			monthly_item,
 			container_default_rates: normalize_container_default_rates(defaults),
 		};
 	} catch (e) {
@@ -2483,8 +2511,14 @@ function read_chargeable_json_payload(frm) {
 }
 
 function write_chargeable_json_payload(frm, payload) {
+	const monthly_item = (payload.monthly_item || "").trim();
+	const sets = (payload.sets || []).map((entry) => {
+		if (!entry || typeof entry !== "object") return entry;
+		return { ...entry, item: monthly_item || (entry.item || "").trim() };
+	});
 	const json = JSON.stringify({
-		sets: payload.sets || [],
+		sets,
+		monthly_item,
 		container_item: (payload.container_item || "").trim(),
 		container_default_rates: normalize_container_default_rates(
 			payload.container_default_rates,
@@ -2508,52 +2542,158 @@ function write_chargeable_json_payload(frm, payload) {
 function init_monthly_chargeable_sets(frm) {
 	if (frm._monthly_sets_doc !== frm.doc.name) {
 		frm._monthly_chargeable_sets = null;
+		frm._monthly_contract_item = null;
 		frm._monthly_sets_doc = frm.doc.name;
 	}
 	if (frm._monthly_chargeable_sets) return;
-	let sets = read_chargeable_json_payload(frm).sets || [];
+	const payload = read_chargeable_json_payload(frm);
+	let sets = payload.sets || [];
 	if (!sets.length) {
 		sets = build_monthly_sets_from_item_rows(frm);
 	}
 	frm._monthly_chargeable_sets = sets.map((entry, idx) => normalize_monthly_set(entry, idx));
+	frm._monthly_contract_item =
+		(payload.monthly_item || "").trim() ||
+		(frm._monthly_chargeable_sets.find((entry) => (entry.item || "").trim()) || {}).item ||
+		((frm.doc.custom_monthly_chargeable_items || []).find((r) => (r.item || "").trim()) || {})
+			.item ||
+		"";
+	if (frm._monthly_contract_item) {
+		frm._monthly_chargeable_sets.forEach((entry) => {
+			entry.item = frm._monthly_contract_item;
+		});
+	}
+}
+
+function normalize_trip_category(value) {
+	const raw = (value || "").trim();
+	if (raw === "Round Trip A" || raw === "Round Trip B" || raw === "RoundTrip") {
+		return "Round Trip";
+	}
+	if (raw === "OneWay") return "One Way";
+	return CM_TRIP_CATEGORIES.includes(raw) ? raw : CM_DEFAULT_TRIP_CATEGORY;
+}
+
+function trip_category_from_route_type(route_type) {
+	const raw = (route_type || "").trim().toLowerCase();
+	if (raw === "roundtrip" || raw === "round trip") return "Round Trip";
+	return "One Way";
+}
+
+function normalize_operation_type(value) {
+	const raw = (value || "").trim().toUpperCase();
+	if (!raw) return "";
+	if (raw.includes("EMPTY")) return "Empty";
+	if (raw.includes("FULL")) return "Full";
+	return "";
+}
+
+const CM_CITY_PATH_SEP = " - ";
+
+function parse_cities_from_route(route) {
+	const parts = String(route || "")
+		.split(/\s+[-\u2013]\s+/)
+		.map((part) => part.trim())
+		.filter(Boolean);
+	return {
+		city_1: parts[0] || "",
+		city_2: parts[1] || "",
+		city_3: parts[2] || "",
+	};
+}
+
+function compose_city_path(city_1, city_2, city_3, trip_category) {
+	const trip = normalize_trip_category(trip_category);
+	const c1 = (city_1 || "").trim();
+	const c2 = (city_2 || "").trim();
+	const c3 = (city_3 || "").trim();
+	if (trip === "Additional Service") return "";
+	if (trip === "Round Trip") {
+		return [c1, c2, c3].filter(Boolean).join(CM_CITY_PATH_SEP);
+	}
+	return [c1, c2].filter(Boolean).join(CM_CITY_PATH_SEP);
 }
 
 function normalize_container_rate_row(entry) {
+	const trip_category = normalize_trip_category(entry && entry.trip_category);
+	let city_1 = ((entry && entry.city_1) || "").trim();
+	let city_2 = ((entry && entry.city_2) || "").trim();
+	let city_3 = ((entry && entry.city_3) || "").trim();
+	let route = ((entry && (entry.route || entry.transport_route)) || "").trim();
+	if (trip_category !== "Additional Service") {
+		if (!city_1 && !city_2 && route) {
+			const parsed = parse_cities_from_route(route);
+			city_1 = parsed.city_1;
+			city_2 = parsed.city_2;
+			city_3 = parsed.city_3;
+		}
+		if (trip_category !== "Round Trip") {
+			city_3 = "";
+		}
+		const composed = compose_city_path(city_1, city_2, city_3, trip_category);
+		if (composed) route = composed;
+	} else {
+		city_1 = "";
+		city_2 = "";
+		city_3 = "";
+	}
 	return {
-		route: ((entry && (entry.route || entry.transport_route)) || "").trim(),
+		trip_category,
+		route,
+		city_1,
+		city_2,
+		city_3,
 		container_type: ((entry && entry.container_type) || "").trim(),
+		operation_type: normalize_operation_type(entry && entry.operation_type),
+		km: flt(entry && entry.km),
 		rate: flt(entry && (entry.rate || entry.price)),
 	};
 }
 
-function container_rate_key(route, container_type) {
-	return `${(route || "").trim()}::${(container_type || "").trim()}`;
+function container_rate_key(trip_category, route, container_type, operation_type) {
+	return [
+		normalize_trip_category(trip_category),
+		(route || "").trim(),
+		(container_type || "").trim(),
+		normalize_operation_type(operation_type),
+	].join("::");
 }
 
 function build_container_rates_from_legacy(frm, payload) {
 	const rows = [];
 	const seen = new Set();
-	const push = (route, container_type, rate) => {
+	const push = (route, container_type, rate, extra) => {
 		route = (route || "").trim();
 		container_type = (container_type || "").trim();
 		if (!route || !container_type) return;
-		const key = container_rate_key(route, container_type);
+		const row = normalize_container_rate_row({
+			route,
+			container_type,
+			rate,
+			...(extra || {}),
+		});
+		const key = container_rate_key(
+			row.trip_category,
+			row.route,
+			row.container_type,
+			row.operation_type,
+		);
 		if (seen.has(key)) return;
 		seen.add(key);
-		rows.push({ route, container_type, rate: flt(rate) });
+		rows.push(row);
 	};
 
 	(payload.container_rates || []).forEach((row) => {
-		push(row.route || row.transport_route, row.container_type, row.rate || row.price);
+		push(row.route || row.transport_route, row.container_type, row.rate || row.price, row);
 	});
 	(payload.container_sets || []).forEach((entry) => {
 		const type = (entry.container_type || "").trim();
 		const rate = flt(entry.rate || entry.price);
-		(entry.routes || []).forEach((route) => push(route, type, rate));
+		(entry.routes || []).forEach((route) => push(route, type, rate, entry));
 	});
 	if (!rows.length) {
 		(frm.doc.custom_monthly_chargeable_items || []).forEach((row) => {
-			push(row.transport_route, row.container_type, row.rate);
+			push(row.transport_route, row.container_type, row.rate, row);
 		});
 	}
 	return rows;
@@ -2591,13 +2731,26 @@ function normalize_monthly_set(entry, idx) {
 	if (vehicle_qty <= 0) {
 		vehicle_qty = vehicles.length || 0;
 	}
+	let rate = flt(entry && entry.rate);
+	const total_amount = flt(entry && entry.total_amount);
+	if (rate <= 0 && total_amount > 0 && vehicle_qty > 0) {
+		rate = total_amount / vehicle_qty;
+	}
 	return {
 		name: (entry && entry.name) || __("Set {0}", [idx + 1]),
 		item: (entry && entry.item) || "",
-		total_amount: flt(entry && entry.total_amount),
+		rate,
+		total_amount: rate > 0 && vehicle_qty > 0 ? rate * vehicle_qty : total_amount,
 		vehicle_qty,
 		vehicles,
 	};
+}
+
+function sync_monthly_set_total_from_rate(entry) {
+	const rate = flt(entry && entry.rate);
+	const qty = cint(entry && entry.vehicle_qty) || (entry.vehicles || []).length || 0;
+	entry.rate = rate;
+	entry.total_amount = rate > 0 && qty > 0 ? rate * qty : 0;
 }
 
 function build_monthly_sets_from_item_rows(frm) {
@@ -2619,6 +2772,7 @@ function build_monthly_sets_from_item_rows(frm) {
 	return Object.values(groups).map((g, idx) => ({
 		name: __("Set {0}", [idx + 1]),
 		item: g.item,
+		rate: g.rate,
 		total_amount: g.total_amount,
 		vehicle_qty: g.vehicles.length,
 		vehicles: g.vehicles,
@@ -2628,8 +2782,13 @@ function build_monthly_sets_from_item_rows(frm) {
 function persist_monthly_chargeable_sets(frm) {
 	init_monthly_chargeable_sets(frm);
 	const existing = read_chargeable_json_payload(frm);
+	const monthly_item = (frm._monthly_contract_item || "").trim();
+	(frm._monthly_chargeable_sets || []).forEach((entry) => {
+		entry.item = monthly_item;
+	});
 	write_chargeable_json_payload(frm, {
 		sets: frm._monthly_chargeable_sets || [],
+		monthly_item,
 		container_item: existing.container_item || "",
 		container_default_rates: existing.container_default_rates || {},
 		container_rates: existing.container_rates || [],
@@ -2642,63 +2801,12 @@ function persist_container_chargeable_rates(frm) {
 	const existing = read_chargeable_json_payload(frm);
 	write_chargeable_json_payload(frm, {
 		sets: existing.sets || [],
-		container_item: frm._container_contract_item || "",
+		monthly_item: existing.monthly_item || "",
+		container_item: "",
 		container_default_rates: frm._container_default_rates || {},
 		container_rates: frm._container_chargeable_rates || [],
 	});
 	sync_container_chargeable_item_rows(frm);
-}
-
-function get_container_default_rate(frm, container_type) {
-	init_container_chargeable_rates(frm);
-	const defaults = frm._container_default_rates || {};
-	return flt(defaults[(container_type || "").trim()]);
-}
-
-function default_rates_summary(frm) {
-	init_container_chargeable_rates(frm);
-	const defaults = frm._container_default_rates || {};
-	return CM_CONTAINER_TYPES.map((type) => `${type}: ${flt(defaults[type]) || 0}`).join(" · ");
-}
-
-function open_container_default_prices_editor(frm) {
-	init_container_chargeable_rates(frm);
-	const defaults = normalize_container_default_rates(frm._container_default_rates);
-	const fields = CM_CONTAINER_TYPES.map((type) => ({
-		fieldname: type,
-		label: type,
-		fieldtype: "Currency",
-		default: flt(defaults[type]),
-		non_negative: 1,
-	}));
-	const dialog = new frappe.ui.Dialog({
-		title: __("Default Prices by Container Type"),
-		fields: [
-			{
-				fieldtype: "HTML",
-				options: `<div class="text-muted small mb-2">${__(
-					"These prices are applied automatically when you add a route type.",
-				)}</div>`,
-			},
-			...fields,
-		],
-		primary_action_label: __("Save Defaults"),
-		primary_action(values) {
-			const next = {};
-			CM_CONTAINER_TYPES.forEach((type) => {
-				next[type] = flt(values[type]);
-			});
-			frm._container_default_rates = next;
-			persist_container_chargeable_rates(frm);
-			dialog.hide();
-			render_container_chargeable_ui(frm);
-			frappe.show_alert({
-				message: __("Default prices updated."),
-				indicator: "green",
-			});
-		},
-	});
-	dialog.show();
 }
 
 function open_create_container_chargeable_from_project(frm) {
@@ -2713,17 +2821,54 @@ function open_create_container_chargeable_from_project(frm) {
 		return;
 	}
 	init_container_chargeable_rates(frm);
-	const complete_rates = (frm._container_chargeable_rates || []).filter(
-		(row) =>
-			(row.route || "").trim() && (row.container_type || "").trim() && flt(row.rate) > 0,
-	);
-	if (!complete_rates.length || !(frm._container_contract_item || "").trim()) {
-		frappe.msgprint(
-			__("Add Contract Item and at least one complete route rate (type + price) first."),
-		);
+	const city_path_options = build_contract_city_path_options(frm);
+	if (!city_path_options.length) {
+		frappe.msgprint(__("Add at least one city rate (type + price) first."));
 		return;
 	}
 
+	const city_by_label = {};
+	city_path_options.forEach((opt) => {
+		city_by_label[opt.label] = opt;
+	});
+
+	const path_dialog = new frappe.ui.Dialog({
+		title: __("Select City Path"),
+		fields: [
+			{
+				fieldname: "city_path",
+				label: __("City Path (Contract)"),
+				fieldtype: "Select",
+				options: [""].concat(city_path_options.map((opt) => opt.label)),
+				reqd: 1,
+			},
+			{
+				fieldname: "hint",
+				fieldtype: "HTML",
+				options: `<div class="text-muted small">${__(
+					"Pick the contract city path first. Next you will choose booking and containers.",
+				)}</div>`,
+			},
+		],
+		primary_action_label: __("Next"),
+		primary_action(values) {
+			const city_label = (values.city_path || "").trim();
+			const city_opt = city_by_label[city_label];
+			if (!city_opt || !(city_opt.route || "").trim()) {
+				frappe.msgprint(__("Select a city path from the contract."));
+				return;
+			}
+			path_dialog.hide();
+			open_create_container_chargeable_booking_dialog(frm, city_opt);
+		},
+	});
+	path_dialog.show();
+	if (city_path_options.length === 1) {
+		path_dialog.set_value("city_path", city_path_options[0].label);
+	}
+}
+
+function open_create_container_chargeable_booking_dialog(frm, city_opt) {
 	frappe.call({
 		method: "fleeto.api.monthly_chargeable.list_container_chargeable_bookings",
 		args: { project: frm.doc.name },
@@ -2737,14 +2882,6 @@ function open_create_container_chargeable_from_project(frm) {
 				return;
 			}
 
-			const booking_options = bookings
-				.map(
-					(b) =>
-						`${b.name} — ${b.customer || ""} (${b.container_count} ${__(
-							"containers",
-						)})`,
-				)
-				.join("\n");
 			const booking_by_label = {};
 			bookings.forEach((b) => {
 				booking_by_label[
@@ -2753,10 +2890,28 @@ function open_create_container_chargeable_from_project(frm) {
 				booking_by_label[b.name] = b.name;
 			});
 
+			const path_bits = [
+				city_opt.route,
+				city_opt.trip_category,
+				city_opt.operation_type || __("Any"),
+			]
+				.filter(Boolean)
+				.join(" · ");
+
 			const dialog = new frappe.ui.Dialog({
 				title: __("Create Chargeable Waybills"),
 				size: "large",
 				fields: [
+					{
+						fieldname: "city_path_info",
+						fieldtype: "HTML",
+						options: `<div class="mb-2 p-2 rounded" style="background:#eff6ff; border:1px solid #bfdbfe;">
+							<div class="text-muted text-uppercase" style="font-size:10px; font-weight:700;">${__(
+								"City path",
+							)}</div>
+							<div style="font-weight:800; color:#0f172a;">${frappe.utils.escape_html(path_bits)}</div>
+						</div>`,
+					},
 					{
 						fieldname: "sales_order",
 						label: __("Project Booking"),
@@ -2771,14 +2926,14 @@ function open_create_container_chargeable_from_project(frm) {
 						),
 						reqd: 1,
 						change() {
-							refresh_project_container_chargeable_dialog(dialog, frm);
+							refresh_project_container_chargeable_dialog(dialog, frm, city_opt);
 						},
 					},
 					{
-						fieldname: "route_info",
+						fieldname: "booking_route_info",
 						fieldtype: "HTML",
 						options: `<div class="mb-2 p-2 rounded text-muted" style="background:#f8fafc; border:1px solid #e2e8f0;">${__(
-							"Route is taken automatically from the selected booking.",
+							"Select a booking to load containers.",
 						)}</div>`,
 					},
 					{
@@ -2794,15 +2949,13 @@ function open_create_container_chargeable_from_project(frm) {
 						fieldtype: "Check",
 						default: 0,
 					},
-					{
-						fieldname: "hint",
-						fieldtype: "HTML",
-						options: `<div class="text-muted small">${__(
-							"Choose booking and containers only. Route comes from the booking. Price comes from this Contract.",
-						)}</div>`,
-					},
 				],
 				primary_action_label: __("Create"),
+				secondary_action_label: __("Back"),
+				secondary_action() {
+					dialog.hide();
+					open_create_container_chargeable_from_project(frm);
+				},
 				primary_action(values) {
 					const label = (values.sales_order || "").trim();
 					const sales_order = booking_by_label[label] || label.split(" — ")[0] || "";
@@ -2810,9 +2963,8 @@ function open_create_container_chargeable_from_project(frm) {
 						frappe.msgprint(__("Select a Project Booking."));
 						return;
 					}
-					const routes = dialog._booking_routes || [];
-					if (!routes.length) {
-						frappe.msgprint(__("No route found on this booking."));
+					if (!city_opt || !(city_opt.route || "").trim()) {
+						frappe.msgprint(__("Select a city path from the contract."));
 						return;
 					}
 					let selected = [];
@@ -2840,6 +2992,9 @@ function open_create_container_chargeable_from_project(frm) {
 						method: "fleeto.api.monthly_chargeable.create_container_chargeable_waybills",
 						args: {
 							sales_order,
+							city_path: city_opt.route,
+							trip_category: city_opt.trip_category,
+							operation_type: city_opt.operation_type,
 							containers: selected,
 							submit: cint(values.submit),
 						},
@@ -2859,14 +3014,22 @@ function open_create_container_chargeable_from_project(frm) {
 									__("Skipped {0}: {1}", [
 										skipped.length,
 										skipped
-											.map(
-												(s) =>
-													`${frappe.utils.escape_html(
-														s.container || "",
-													)} (${frappe.utils.escape_html(
-														s.reason || "",
-													)})`,
-											)
+											.map((s) => {
+												const container = frappe.utils.escape_html(
+													s.container || "",
+												);
+												if ((s.reason || "") === "open" && s.waybill) {
+													const link = frappe.utils.get_form_link(
+														"Project Waybill",
+														s.waybill,
+														true,
+													);
+													return `${container} (${__("open")}: ${link})`;
+												}
+												return `${container} (${frappe.utils.escape_html(
+													s.reason || "",
+												)})`;
+											})
 											.join(", "),
 									]);
 							}
@@ -2890,6 +3053,7 @@ function open_create_container_chargeable_from_project(frm) {
 			});
 
 			dialog._booking_by_label = booking_by_label;
+			dialog._city_opt = city_opt;
 			dialog.show();
 			if (bookings.length === 1) {
 				dialog.set_value(
@@ -2898,13 +3062,46 @@ function open_create_container_chargeable_from_project(frm) {
 						bookings[0].container_count
 					} ${__("containers")})`,
 				);
-				refresh_project_container_chargeable_dialog(dialog, frm);
+				refresh_project_container_chargeable_dialog(dialog, frm, city_opt);
 			}
 		},
 	});
 }
 
-function refresh_project_container_chargeable_dialog(dialog, frm) {
+function build_contract_city_path_options(frm) {
+	init_container_chargeable_rates(frm);
+	const groups = {};
+	(frm._container_chargeable_rates || []).forEach((row) => {
+		if (flt(row.rate) <= 0) return;
+		const trip_category = normalize_trip_category(row.trip_category);
+		if (trip_category === "Additional Service") return;
+		const route = (row.route || "").trim();
+		const operation_type = normalize_operation_type(row.operation_type);
+		if (!route) return;
+		const key = [trip_category, route, operation_type].join("::");
+		if (!groups[key]) {
+			groups[key] = {
+				trip_category,
+				route,
+				operation_type,
+				city_1: (row.city_1 || "").trim(),
+				city_2: (row.city_2 || "").trim(),
+				city_3: (row.city_3 || "").trim(),
+				label: `${route} | ${trip_category} | ${operation_type || __("Any")}`,
+			};
+		}
+	});
+	return Object.values(groups).sort((a, b) => {
+		const cat = String(a.trip_category).localeCompare(String(b.trip_category));
+		if (cat) return cat;
+		const route = String(a.route).localeCompare(String(b.route));
+		if (route) return route;
+		return String(a.operation_type).localeCompare(String(b.operation_type));
+	});
+}
+
+function refresh_project_container_chargeable_dialog(dialog, frm, city_opt) {
+	city_opt = city_opt || dialog._city_opt || null;
 	const label = (dialog.get_value("sales_order") || "").trim();
 	const sales_order =
 		(dialog._booking_by_label && dialog._booking_by_label[label]) ||
@@ -2912,10 +3109,9 @@ function refresh_project_container_chargeable_dialog(dialog, frm) {
 		"";
 	if (!sales_order) {
 		dialog._booking_routes = [];
-		dialog._auto_route = "";
-		dialog.fields_dict.route_info.$wrapper.html(
+		dialog.fields_dict.booking_route_info.$wrapper.html(
 			`<div class="mb-2 p-2 rounded text-muted" style="background:#f8fafc; border:1px solid #e2e8f0;">${__(
-				"Routes are taken automatically from the selected booking.",
+				"Select a booking to load containers.",
 			)}</div>`,
 		);
 		dialog.fields_dict.containers.df.options = [];
@@ -2928,24 +3124,25 @@ function refresh_project_container_chargeable_dialog(dialog, frm) {
 		args: { sales_order },
 		callback(r) {
 			const ctx = r.message || {};
-			const routes = ctx.booking_routes || ctx.routes || [];
+			const booking_routes = ctx.booking_routes || [];
 			const containers = ctx.containers || [];
-			dialog._booking_routes = routes;
-			dialog._auto_route = routes[0] || "";
-			dialog.fields_dict.route_info.$wrapper.html(
-				routes.length
+			dialog._booking_routes = booking_routes;
+			dialog.fields_dict.booking_route_info.$wrapper.html(
+				booking_routes.length
 					? `<div class="mb-2 p-2 rounded" style="background:#f8fafc; border:1px solid #e2e8f0;">
 						<div class="text-muted text-uppercase" style="font-size:10px; font-weight:700;">${__(
-							"Routes (from booking)",
+							"Booking routes (movement)",
 						)}</div>
-						<div style="font-weight:700;">${frappe.utils.escape_html(routes.join(", "))}</div>
+						<div style="font-weight:700;">${frappe.utils.escape_html(booking_routes.join(", "))}</div>
 					</div>`
-					: `<div class="mb-2 p-2 rounded text-danger" style="background:#fef2f2; border:1px solid #fecaca;">${__(
-							"No route found on this booking.",
+					: `<div class="mb-2 p-2 rounded text-muted" style="background:#f8fafc; border:1px solid #e2e8f0;">${__(
+							"No booking routes. Waybill will use contract city path for pricing only.",
 						)}</div>`,
 			);
 			dialog.fields_dict.containers.df.options = containers.map((c) => ({
-				label: `${c.container_number} (${c.container_type || "-"})`,
+				label: `${c.container_number} (${c.container_type || "-"})${
+					c.has_rate ? "" : ` — ${__("no matching city rate")}`
+				}`,
 				value: c.container_number,
 				checked: 0,
 			}));
@@ -2956,14 +3153,16 @@ function refresh_project_container_chargeable_dialog(dialog, frm) {
 
 function sync_monthly_chargeable_item_rows(frm) {
 	if (!frm.fields_dict.custom_monthly_chargeable_items) return;
+	const item = (frm._monthly_contract_item || "").trim();
 	const rows = [];
 	(frm._monthly_chargeable_sets || []).forEach((entry) => {
 		const vehicles = entry.vehicles || [];
-		const item = (entry.item || "").trim();
-		const total = flt(entry.total_amount);
 		const qty = cint(entry.vehicle_qty) || vehicles.length;
-		if (!item || !vehicles.length || total <= 0) return;
-		const rate = qty > 0 ? total / qty : total / vehicles.length;
+		let rate = flt(entry.rate);
+		if (rate <= 0 && flt(entry.total_amount) > 0 && qty > 0) {
+			rate = flt(entry.total_amount) / qty;
+		}
+		if (!item || !vehicles.length || rate <= 0) return;
 		vehicles.forEach((vehicle) => {
 			rows.push({ vehicle, item, rate });
 		});
@@ -2980,28 +3179,23 @@ function sync_monthly_chargeable_item_rows(frm) {
 
 function sync_container_chargeable_item_rows(frm) {
 	if (!frm.fields_dict.custom_monthly_chargeable_items) return;
-	const item = (frm._container_contract_item || "").trim();
 	frm.clear_table("custom_monthly_chargeable_items");
-	(frm._container_chargeable_rates || []).forEach((entry) => {
-		const route = (entry.route || "").trim();
-		const container_type = (entry.container_type || "").trim();
-		const rate = flt(entry.rate);
-		if (!item || !route || !container_type || rate <= 0) return;
-		const child = frm.add_child("custom_monthly_chargeable_items");
-		child.transport_route = route;
-		child.container_type = container_type;
-		child.item = item;
-		child.rate = rate;
-	});
 	frm.refresh_field("custom_monthly_chargeable_items");
 }
 
-function container_rate_index(frm, route, container_type) {
-	const key = container_rate_key(route, container_type);
+function container_rate_index(frm, trip_category, route, container_type, operation_type) {
+	const key = container_rate_key(trip_category, route, container_type, operation_type);
 	return (frm._container_chargeable_rates || []).findIndex(
-		(row) => container_rate_key(row.route, row.container_type) === key,
+		(row) =>
+			container_rate_key(
+				row.trip_category,
+				row.route,
+				row.container_type,
+				row.operation_type,
+			) === key,
 	);
 }
+
 
 function setup_monthly_chargeable_item_queries(frm) {
 	if (!frm.fields_dict.custom_monthly_chargeable_items) return;
@@ -3056,6 +3250,695 @@ function vehicles_used_in_monthly_sets(frm, except_idx) {
 	return used;
 }
 
+function get_saved_container_rate_value(
+	frm,
+	trip_category,
+	route,
+	container_type,
+	operation_type,
+) {
+	const idx = container_rate_index(
+		frm,
+		trip_category,
+		route,
+		container_type,
+		operation_type,
+	);
+	if (idx < 0) return 0;
+	return flt(frm._container_chargeable_rates[idx].rate);
+}
+
+function upsert_container_route_price(frm, opts) {
+	init_container_chargeable_rates(frm);
+	const trip_category = normalize_trip_category(opts.trip_category);
+	const city_1 = (opts.city_1 || "").trim();
+	const city_2 = (opts.city_2 || "").trim();
+	const city_3 = (opts.city_3 || "").trim();
+	let route = (opts.route || "").trim();
+	if (trip_category !== "Additional Service") {
+		route =
+			compose_city_path(city_1, city_2, city_3, trip_category) || route;
+	}
+	const container_type = (opts.container_type || "").trim();
+	const operation_type = normalize_operation_type(opts.operation_type);
+	const km = flt(opts.km);
+	const rate = flt(opts.rate);
+	if (!route || !container_type) return;
+	const idx = container_rate_index(
+		frm,
+		trip_category,
+		route,
+		container_type,
+		operation_type,
+	);
+	if (rate <= 0) {
+		if (idx >= 0) frm._container_chargeable_rates.splice(idx, 1);
+	} else if (idx >= 0) {
+		frm._container_chargeable_rates[idx] = normalize_container_rate_row({
+			...frm._container_chargeable_rates[idx],
+			trip_category,
+			route,
+			city_1,
+			city_2,
+			city_3: trip_category === "Round Trip" ? city_3 : "",
+			container_type,
+			operation_type,
+			km,
+			rate,
+		});
+	} else {
+		frm._container_chargeable_rates.push(
+			normalize_container_rate_row({
+				trip_category,
+				route,
+				city_1,
+				city_2,
+				city_3: trip_category === "Round Trip" ? city_3 : "",
+				container_type,
+				operation_type,
+				km,
+				rate,
+			}),
+		);
+	}
+	persist_container_chargeable_rates(frm);
+}
+
+function save_container_rate_group(frm, opts) {
+	const trip_category = normalize_trip_category(opts.trip_category);
+	const city_1 = (opts.city_1 || "").trim();
+	const city_2 = (opts.city_2 || "").trim();
+	const city_3 = (opts.city_3 || "").trim();
+	let route = (opts.route || "").trim();
+	const operation_type = normalize_operation_type(opts.operation_type);
+	const km = flt(opts.km);
+	const prices = opts.prices || {};
+
+	if (trip_category === "Additional Service") {
+		if (!route) {
+			frappe.msgprint(__("Enter a service name."));
+			return false;
+		}
+	} else {
+		if (!city_1 || !city_2) {
+			frappe.msgprint(__("Select City 1 and City 2."));
+			return false;
+		}
+		if (trip_category === "Round Trip" && !city_3) {
+			frappe.msgprint(__("Select City 3 for Round Trip."));
+			return false;
+		}
+		route = compose_city_path(city_1, city_2, city_3, trip_category);
+		if (!operation_type) {
+			frappe.msgprint(__("Select Empty or Full."));
+			return false;
+		}
+	}
+	const any = CM_CONTAINER_TYPES.some((type) => flt(prices[type]) > 0);
+	if (!any) {
+		frappe.msgprint(__("Enter at least one container price."));
+		return false;
+	}
+	CM_CONTAINER_TYPES.forEach((type) => {
+		upsert_container_route_price(frm, {
+			trip_category,
+			route,
+			city_1: trip_category === "Additional Service" ? "" : city_1,
+			city_2: trip_category === "Additional Service" ? "" : city_2,
+			city_3: trip_category === "Round Trip" ? city_3 : "",
+			operation_type: trip_category === "Additional Service" ? "" : operation_type,
+			km: trip_category === "Additional Service" ? 0 : km,
+			container_type: type,
+			rate: flt(prices[type]),
+		});
+	});
+	return true;
+}
+
+function remove_container_rate_group(frm, trip_category, route, operation_type) {
+	init_container_chargeable_rates(frm);
+	trip_category = normalize_trip_category(trip_category);
+	route = (route || "").trim();
+	operation_type = normalize_operation_type(operation_type);
+	frm._container_chargeable_rates = (frm._container_chargeable_rates || []).filter((row) => {
+		const same =
+			normalize_trip_category(row.trip_category) === trip_category &&
+			(row.route || "").trim() === route &&
+			normalize_operation_type(row.operation_type) === operation_type;
+		return !same;
+	});
+	persist_container_chargeable_rates(frm);
+}
+
+function group_priced_container_rates(frm) {
+	init_container_chargeable_rates(frm);
+	const groups = {};
+	(frm._container_chargeable_rates || []).forEach((row) => {
+		if (flt(row.rate) <= 0) return;
+		const trip_category = normalize_trip_category(row.trip_category);
+		const route = (row.route || "").trim();
+		const operation_type = normalize_operation_type(row.operation_type);
+		const container_type = (row.container_type || "").trim();
+		if (!route || !container_type) return;
+		const key = [trip_category, route, operation_type].join("::");
+		if (!groups[key]) {
+			groups[key] = {
+				trip_category,
+				route,
+				city_1: (row.city_1 || "").trim(),
+				city_2: (row.city_2 || "").trim(),
+				city_3: (row.city_3 || "").trim(),
+				operation_type,
+				km: flt(row.km),
+				prices: {},
+			};
+		}
+		groups[key].prices[container_type] = flt(row.rate);
+		if (flt(row.km) > 0) groups[key].km = flt(row.km);
+		if ((row.city_1 || "").trim()) groups[key].city_1 = (row.city_1 || "").trim();
+		if ((row.city_2 || "").trim()) groups[key].city_2 = (row.city_2 || "").trim();
+		if ((row.city_3 || "").trim()) groups[key].city_3 = (row.city_3 || "").trim();
+	});
+	return Object.values(groups).sort((a, b) => {
+		const cat = String(a.trip_category).localeCompare(String(b.trip_category));
+		if (cat) return cat;
+		const route = String(a.route).localeCompare(String(b.route));
+		if (route) return route;
+		return String(a.operation_type).localeCompare(String(b.operation_type));
+	});
+}
+
+function build_op_options_html(ops, selected) {
+	return (ops || ["Empty", "Full"])
+		.map(
+			(op) =>
+				`<option value="${frappe.utils.escape_html(op)}" ${
+					op === selected ? "selected" : ""
+				}>${frappe.utils.escape_html(op)}</option>`,
+		)
+		.join("");
+}
+
+function mount_city_link_control($mount, fieldname, label, value) {
+	if (!$mount || !$mount.length) return null;
+	$mount.empty().css({ position: "relative", zIndex: 20 });
+	const control = frappe.ui.form.make_control({
+		parent: $mount.get(0),
+		df: {
+			fieldtype: "Link",
+			options: "Transport City",
+			fieldname,
+			label,
+			only_select: 1,
+			placeholder: __("Search city..."),
+		},
+		render_input: true,
+	});
+	control.$wrapper.css({ margin: 0, width: "100%", position: "relative", zIndex: 20 });
+	control.$wrapper.find(".form-group, .clearfix").css({ margin: 0, padding: 0 });
+	control.$wrapper.find(".help-box, .control-label").hide();
+	control.$input.addClass("form-control-sm").css({ width: "100%" });
+	if (value) control.set_value(value);
+	return control;
+}
+
+function get_panel_city_value($panel, key) {
+	const controls = $panel.data("mc_city_controls") || {};
+	const control = controls[key];
+	if (control && control.get_value) return (control.get_value() || "").trim();
+	return "";
+}
+
+function sync_add_rate_city_visibility($panel) {
+	const trip = normalize_trip_category($panel.find(".mc-add-trip").val());
+	const show_third = trip === "Round Trip";
+	$panel.find(".mc-add-city-3-wrap").toggle(show_third);
+	const $grid = $panel.find(".mc-add-city-grid");
+	$grid.css(
+		"grid-template-columns",
+		show_third ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))",
+	);
+}
+
+function render_add_rate_row_html(_frm) {
+	const price_inputs = CM_CONTAINER_TYPES.map(
+		(type) => `
+		<div style="flex:1; min-width:100px;">
+			<label class="mb-1 d-block" style="font-size:11px; font-weight:700; color:#475569; letter-spacing:0.02em;">${frappe.utils.escape_html(
+				type,
+			)}</label>
+			<input type="number" min="0" step="0.01" class="form-control form-control-sm mc-add-price"
+				data-type="${frappe.utils.escape_html(type)}" placeholder="0" />
+		</div>`,
+	).join("");
+
+	return `
+	<div class="mc-add-rate-panel mb-3 rounded" style="display:none; background:#f8fbff; border:1px solid #bfdbfe; overflow:visible; position:relative; z-index:5;">
+		<div class="d-flex justify-content-between align-items-center px-3 py-2"
+			style="background:#eff6ff; border-bottom:1px solid #bfdbfe; border-radius:6px 6px 0 0;">
+			<div style="font-weight:800; font-size:13px; color:#0f172a;">${__("Add city rate")}</div>
+			<button type="button" class="btn btn-xs btn-default mc-cancel-add-rate">${__("Cancel")}</button>
+		</div>
+		<div class="p-3" style="overflow:visible;">
+			<div class="mb-3" style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:12px;">
+				<div>
+					<label class="mb-1 d-block" style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">${__(
+						"Trip",
+					)}</label>
+					<select class="form-control form-control-sm mc-add-trip">
+						<option value="One Way" selected>${__("One Way")}</option>
+						<option value="Round Trip">${__("Round Trip")}</option>
+					</select>
+				</div>
+				<div>
+					<label class="mb-1 d-block" style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">${__(
+						"Operation",
+					)}</label>
+					<select class="form-control form-control-sm mc-add-op">
+						${build_op_options_html(["Empty", "Full"], "Empty")}
+					</select>
+				</div>
+				<div>
+					<label class="mb-1 d-block" style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">${__(
+						"Distance (km)",
+					)}</label>
+					<input type="number" min="0" step="0.01" class="form-control form-control-sm mc-add-km" value="0" />
+				</div>
+			</div>
+			<div class="mb-3">
+				<label class="mb-1 d-block" style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">${__(
+					"Cities",
+				)}</label>
+				<div class="mc-add-city-grid" style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px;">
+					<div>
+						<label class="mb-1 d-block" style="font-size:11px; font-weight:600; color:#64748b;">${__(
+							"City 1",
+						)}</label>
+						<div class="mc-add-city-1-mount"></div>
+					</div>
+					<div>
+						<label class="mb-1 d-block" style="font-size:11px; font-weight:600; color:#64748b;">${__(
+							"City 2",
+						)}</label>
+						<div class="mc-add-city-2-mount"></div>
+					</div>
+					<div class="mc-add-city-3-wrap" style="display:none;">
+						<label class="mb-1 d-block" style="font-size:11px; font-weight:600; color:#64748b;">${__(
+							"City 3",
+						)}</label>
+						<div class="mc-add-city-3-mount"></div>
+					</div>
+				</div>
+			</div>
+			<div class="pt-3" style="border-top:1px dashed #cbd5e1;">
+				<label class="mb-2 d-block" style="font-size:11px; font-weight:700; color:#475569; text-transform:uppercase;">${__(
+					"Container prices",
+				)}</label>
+				<div class="d-flex flex-wrap align-items-end" style="gap:12px;">
+					${price_inputs}
+					<button type="button" class="btn btn-sm btn-primary mc-submit-add-rate"
+						style="min-width:96px; height:31px; margin-bottom:0;">
+						${__("Add")}
+					</button>
+				</div>
+			</div>
+		</div>
+	</div>`;
+}
+
+function mount_add_rate_city_controls($panel) {
+	const controls = {
+		city_1: mount_city_link_control(
+			$panel.find(".mc-add-city-1-mount"),
+			"mc_add_city_1",
+			__("City 1"),
+			"",
+		),
+		city_2: mount_city_link_control(
+			$panel.find(".mc-add-city-2-mount"),
+			"mc_add_city_2",
+			__("City 2"),
+			"",
+		),
+		city_3: mount_city_link_control(
+			$panel.find(".mc-add-city-3-mount"),
+			"mc_add_city_3",
+			__("City 3"),
+			"",
+		),
+	};
+	$panel.data("mc_city_controls", controls);
+	sync_add_rate_city_visibility($panel);
+	return controls;
+}
+
+function submit_add_rate_row(frm, $panel) {
+	const prices = {};
+	$panel.find(".mc-add-price").each(function () {
+		prices[$(this).attr("data-type")] = flt($(this).val());
+	});
+	const ok = save_container_rate_group(frm, {
+		trip_category: $panel.find(".mc-add-trip").val(),
+		city_1: get_panel_city_value($panel, "city_1"),
+		city_2: get_panel_city_value($panel, "city_2"),
+		city_3: get_panel_city_value($panel, "city_3"),
+		operation_type: $panel.find(".mc-add-op").val(),
+		km: flt($panel.find(".mc-add-km").val()),
+		prices,
+	});
+	if (!ok) return;
+	frm._mc_show_add_rate = false;
+	render_container_chargeable_ui(frm);
+	frappe.show_alert({ message: __("Rate added."), indicator: "green" });
+}
+
+function open_container_rate_editor(frm, existing) {
+	const is_edit = !!(existing && existing.route);
+	const is_service =
+		normalize_trip_category(existing && existing.trip_category) === "Additional Service";
+	const start_prices = (existing && existing.prices) || {};
+	const start_trip =
+		normalize_trip_category(existing.trip_category) === "Additional Service"
+			? "One Way"
+			: normalize_trip_category(existing.trip_category);
+	let city_1 = (existing.city_1 || "").trim();
+	let city_2 = (existing.city_2 || "").trim();
+	let city_3 = (existing.city_3 || "").trim();
+	if (!is_service && !city_1 && !city_2 && existing.route) {
+		const parsed = parse_cities_from_route(existing.route);
+		city_1 = parsed.city_1;
+		city_2 = parsed.city_2;
+		city_3 = parsed.city_3;
+	}
+	const fields = [];
+
+	if (is_service) {
+		fields.push({
+			fieldname: "route",
+			label: __("Service"),
+			fieldtype: "Data",
+			reqd: 1,
+			default: existing.route,
+			read_only: 1,
+		});
+		fields.push({
+			fieldname: "trip_category",
+			fieldtype: "Data",
+			hidden: 1,
+			default: "Additional Service",
+		});
+		fields.push({
+			fieldname: "operation_type",
+			fieldtype: "Data",
+			hidden: 1,
+			default: "",
+		});
+		fields.push({
+			fieldname: "km",
+			fieldtype: "Float",
+			hidden: 1,
+			default: 0,
+		});
+	} else {
+		fields.push({
+			fieldname: "trip_category",
+			label: __("Trip"),
+			fieldtype: "Select",
+			options: "One Way\nRound Trip",
+			reqd: 1,
+			default: start_trip,
+		});
+		fields.push({
+			fieldname: "city_1",
+			label: __("City 1"),
+			fieldtype: "Link",
+			options: "Transport City",
+			reqd: 1,
+			default: city_1,
+		});
+		fields.push({
+			fieldname: "city_2",
+			label: __("City 2"),
+			fieldtype: "Link",
+			options: "Transport City",
+			reqd: 1,
+			default: city_2,
+		});
+		fields.push({
+			fieldname: "city_3",
+			label: __("City 3"),
+			fieldtype: "Link",
+			options: "Transport City",
+			default: city_3,
+			depends_on: 'eval:doc.trip_category==="Round Trip"',
+		});
+		fields.push({
+			fieldname: "operation_type",
+			label: __("Operation"),
+			fieldtype: "Select",
+			options: "Empty\nFull",
+			reqd: 1,
+			default: normalize_operation_type(existing.operation_type) || "Empty",
+		});
+		fields.push({
+			fieldname: "km",
+			label: __("Distance (km)"),
+			fieldtype: "Float",
+			default: flt(existing.km),
+			non_negative: 1,
+		});
+	}
+
+	CM_CONTAINER_TYPES.forEach((type) => {
+		fields.push({
+			fieldname: `price_${type}`,
+			label: __("{0} Price", [type]),
+			fieldtype: "Currency",
+			default: flt(start_prices[type]),
+			non_negative: 1,
+		});
+	});
+
+	const dialog = new frappe.ui.Dialog({
+		title: __("Edit Contract Rate"),
+		fields,
+		primary_action_label: __("Update"),
+		primary_action(values) {
+			const prices = {};
+			CM_CONTAINER_TYPES.forEach((type) => {
+				prices[type] = flt(values[`price_${type}`]);
+			});
+			const payload = is_service
+				? {
+						trip_category: "Additional Service",
+						route: values.route,
+						operation_type: "",
+						km: 0,
+						prices,
+					}
+				: {
+						trip_category: values.trip_category,
+						city_1: values.city_1,
+						city_2: values.city_2,
+						city_3: values.city_3,
+						operation_type: values.operation_type,
+						km: flt(values.km),
+						prices,
+					};
+			if (!CM_CONTAINER_TYPES.some((type) => flt(prices[type]) > 0)) {
+				frappe.msgprint(__("Enter at least one container price."));
+				return;
+			}
+			if (is_edit) {
+				const old_trip = normalize_trip_category(existing.trip_category);
+				const old_op = normalize_operation_type(existing.operation_type);
+				const old_route = (existing.route || "").trim();
+				const new_trip = is_service
+					? "Additional Service"
+					: normalize_trip_category(values.trip_category);
+				const new_op = is_service ? "" : normalize_operation_type(values.operation_type);
+				const new_route = is_service
+					? (values.route || "").trim()
+					: compose_city_path(
+							values.city_1,
+							values.city_2,
+							values.city_3,
+							values.trip_category,
+						);
+				if (old_trip !== new_trip || old_op !== new_op || old_route !== new_route) {
+					remove_container_rate_group(frm, old_trip, old_route, old_op);
+				}
+			}
+			const ok = save_container_rate_group(frm, payload);
+			if (!ok) return;
+			dialog.hide();
+			render_container_chargeable_ui(frm);
+			frappe.show_alert({ message: __("Rate updated."), indicator: "green" });
+		},
+	});
+	dialog.show();
+	if (!is_service && dialog.fields_dict.trip_category) {
+		const sync_city3 = () => {
+			const trip = normalize_trip_category(dialog.get_value("trip_category"));
+			dialog.set_df_property("city_3", "reqd", trip === "Round Trip" ? 1 : 0);
+			dialog.set_df_property("city_3", "hidden", trip === "Round Trip" ? 0 : 1);
+		};
+		sync_city3();
+		dialog.fields_dict.trip_category.$input.on("change", sync_city3);
+	}
+}
+
+function open_add_additional_service_dialog(frm) {
+	const dialog = new frappe.ui.Dialog({
+		title: __("Add Additional Service"),
+		fields: [
+			{
+				fieldname: "route",
+				label: __("Service Name"),
+				fieldtype: "Data",
+				reqd: 1,
+				description: __("Example: Custom Clearance, Live Loading"),
+			},
+			...CM_CONTAINER_TYPES.map((type) => ({
+				fieldname: `price_${type}`,
+				label: __("{0} Price", [type]),
+				fieldtype: "Currency",
+				non_negative: 1,
+			})),
+		],
+		primary_action_label: __("Add"),
+		primary_action(values) {
+			const prices = {};
+			CM_CONTAINER_TYPES.forEach((type) => {
+				prices[type] = flt(values[`price_${type}`]);
+			});
+			const ok = save_container_rate_group(frm, {
+				trip_category: "Additional Service",
+				route: values.route,
+				operation_type: "",
+				km: 0,
+				prices,
+			});
+			if (!ok) return;
+			dialog.hide();
+			render_container_chargeable_ui(frm);
+			frappe.show_alert({ message: __("Service rate added."), indicator: "green" });
+		},
+	});
+	dialog.show();
+}
+
+function format_priced_amount(value) {
+	const amount = flt(value);
+	if (amount <= 0) {
+		return `<span style="color:#94a3b8;">—</span>`;
+	}
+	return `<span style="font-weight:700; color:#14653a; font-variant-numeric:tabular-nums;">${amount}</span>`;
+}
+
+function render_priced_contract_row(group) {
+	const is_service = group.trip_category === "Additional Service";
+	const op_label = is_service ? "—" : group.operation_type || "—";
+	const trip_label = is_service ? __("Service") : group.trip_category || "—";
+	const km_label = is_service || flt(group.km) <= 0 ? "—" : String(flt(group.km));
+	const searchable = [
+		group.route,
+		group.city_1,
+		group.city_2,
+		group.city_3,
+		group.operation_type,
+		group.trip_category,
+		String(group.km),
+		...Object.keys(group.prices || {}),
+		...Object.values(group.prices || {}),
+	]
+		.join(" ")
+		.toLowerCase();
+	const price_cells = CM_CONTAINER_TYPES.map(
+		(type) =>
+			`<td class="text-right" style="white-space:nowrap; padding:10px 12px; border-top:1px solid #e2e8f0;">${format_priced_amount(
+				group.prices[type],
+			)}</td>`,
+	).join("");
+
+	return `
+	<tr class="mc-priced-card"
+		data-search-text="${frappe.utils.escape_html(searchable)}"
+		data-trip="${frappe.utils.escape_html(group.trip_category)}"
+		data-route="${frappe.utils.escape_html(group.route)}"
+		data-operation="${frappe.utils.escape_html(group.operation_type || "")}">
+		<td style="padding:10px 12px; border-top:1px solid #e2e8f0; min-width:220px;">
+			<div style="font-weight:700; color:#0f172a; line-height:1.35;">${frappe.utils.escape_html(
+				group.route,
+			)}</div>
+		</td>
+		<td style="padding:10px 12px; border-top:1px solid #e2e8f0; white-space:nowrap; color:#334155;">${frappe.utils.escape_html(
+			op_label,
+		)}</td>
+		<td style="padding:10px 12px; border-top:1px solid #e2e8f0; white-space:nowrap; color:#334155;">${frappe.utils.escape_html(
+			trip_label,
+		)}</td>
+		<td class="text-right" style="padding:10px 12px; border-top:1px solid #e2e8f0; white-space:nowrap; color:#475569; font-variant-numeric:tabular-nums;">${frappe.utils.escape_html(
+			km_label,
+		)}</td>
+		${price_cells}
+		<td style="padding:10px 12px; border-top:1px solid #e2e8f0; white-space:nowrap; text-align:right;">
+			<button type="button" class="btn btn-xs btn-default mc-edit-priced"
+				data-trip="${frappe.utils.escape_html(group.trip_category)}"
+				data-route="${frappe.utils.escape_html(group.route)}"
+				data-operation="${frappe.utils.escape_html(group.operation_type || "")}">
+				${__("Edit")}
+			</button>
+			<button type="button" class="btn btn-xs btn-link text-danger mc-remove-priced"
+				data-trip="${frappe.utils.escape_html(group.trip_category)}"
+				data-route="${frappe.utils.escape_html(group.route)}"
+				data-operation="${frappe.utils.escape_html(group.operation_type || "")}">
+				${__("Remove")}
+			</button>
+		</td>
+	</tr>`;
+}
+
+function render_priced_rates_table(groups, empty_html) {
+	if (!(groups && groups.length)) {
+		return empty_html || "";
+	}
+	const type_heads = CM_CONTAINER_TYPES.map(
+		(type) =>
+			`<th class="text-right" style="padding:10px 12px; font-size:11px; text-transform:uppercase; letter-spacing:0.03em; color:#64748b; border-bottom:1px solid #e2e8f0; white-space:nowrap; background:#f8fafc;">${frappe.utils.escape_html(
+				type,
+			)}</th>`,
+	).join("");
+	return `
+	<div style="overflow:auto; border:1px solid #e2e8f0; border-radius:8px;">
+		<table class="table table-sm mb-0" style="margin:0; background:#ffffff;">
+			<thead>
+				<tr>
+					<th style="padding:10px 12px; font-size:11px; text-transform:uppercase; letter-spacing:0.03em; color:#64748b; border-bottom:1px solid #e2e8f0; background:#f8fafc;">${__(
+						"Path",
+					)}</th>
+					<th style="padding:10px 12px; font-size:11px; text-transform:uppercase; letter-spacing:0.03em; color:#64748b; border-bottom:1px solid #e2e8f0; background:#f8fafc;">${__(
+						"Op",
+					)}</th>
+					<th style="padding:10px 12px; font-size:11px; text-transform:uppercase; letter-spacing:0.03em; color:#64748b; border-bottom:1px solid #e2e8f0; background:#f8fafc;">${__(
+						"Trip",
+					)}</th>
+					<th class="text-right" style="padding:10px 12px; font-size:11px; text-transform:uppercase; letter-spacing:0.03em; color:#64748b; border-bottom:1px solid #e2e8f0; background:#f8fafc;">${__(
+						"km",
+					)}</th>
+					${type_heads}
+					<th style="padding:10px 12px; font-size:11px; text-transform:uppercase; letter-spacing:0.03em; color:#64748b; border-bottom:1px solid #e2e8f0; background:#f8fafc; text-align:right;">${__(
+						"",
+					)}</th>
+				</tr>
+			</thead>
+			<tbody>
+				${groups.map(render_priced_contract_row).join("")}
+			</tbody>
+		</table>
+	</div>`;
+}
+
 function render_container_chargeable_ui(frm) {
 	const field =
 		frm.get_field("custom_monthly_chargeable_html") ||
@@ -3064,97 +3947,12 @@ function render_container_chargeable_ui(frm) {
 
 	init_container_chargeable_rates(frm);
 	frm._container_route_search = frm._container_route_search || "";
-	frm._container_rate_search = frm._container_rate_search || "";
 
-	const all_routes = get_project_transport_route_names(frm);
-	const rates = frm._container_chargeable_rates || [];
-	const selected_keys = new Set(
-		rates.map((row) => container_rate_key(row.route, row.container_type)),
-	);
-
-	const route_cards = all_routes
-		.map((route) => {
-			const type_btns = CM_CONTAINER_TYPES.map((type) => {
-				const taken = selected_keys.has(container_rate_key(route, type));
-				return `
-					<button type="button"
-						class="mc-type-chip ${taken ? "is-active" : ""}"
-						data-route="${frappe.utils.escape_html(route)}"
-						data-type="${type}"
-						title="${taken ? __("Already added - click to remove") : __("Add {0}", [type])}"
-						style="
-							border:1px solid ${taken ? "#14653a" : "#cbd5e1"};
-							background:${taken ? "#ecfdf5" : "#ffffff"};
-							color:${taken ? "#14653a" : "#334155"};
-							font-size:11px;
-							font-weight:700;
-							padding:4px 8px;
-							border-radius:999px;
-							cursor:pointer;
-						">${type}${taken ? " ✓" : ""}</button>`;
-			}).join("");
-			const active_count = CM_CONTAINER_TYPES.filter((t) =>
-				selected_keys.has(container_rate_key(route, t)),
-			).length;
-			return `
-			<div class="mc-route-pick-card p-2 mb-2 rounded" data-route="${frappe.utils.escape_html(
-				route,
-			)}" data-search-text="${frappe.utils.escape_html(route.toLowerCase())}"
-				style="background:#ffffff; border:1px solid ${active_count ? "#86efac" : "#e2e8f0"};">
-				<div class="d-flex justify-content-between align-items-center mb-1" style="gap:8px;">
-					<div style="font-size:12px; font-weight:700; color:#0f172a; line-height:1.3;">
-						${frappe.utils.escape_html(route)}
-					</div>
-					${
-						active_count
-							? `<span class="badge" style="background:#ecfdf5; color:#14653a; border:1px solid #86efac;">${active_count}</span>`
-							: ""
-					}
-				</div>
-				<div class="d-flex flex-wrap" style="gap:6px;">${type_btns}</div>
-			</div>`;
-		})
-		.join("");
-
-	const rate_rows = rates
-		.map((entry, idx) => {
-			const searchable = [entry.route, entry.container_type, String(entry.rate)]
-				.join(" ")
-				.toLowerCase();
-			return `
-			<div class="mc-rate-row d-flex align-items-center flex-wrap mb-2 p-2 rounded" data-rate="${idx}" data-search-text="${frappe.utils.escape_html(
-				searchable,
-			)}" style="background:#f8fafc; border:1px solid #e2e8f0; gap:8px;">
-				<div style="min-width:180px; flex:1 1 180px;">
-					<div class="text-uppercase" style="font-size:10px; color:#64748b; font-weight:700;">${__(
-						"Route",
-					)}</div>
-					<div style="font-size:12px; font-weight:700; color:#0f172a;">${frappe.utils.escape_html(
-						entry.route || "",
-					)}</div>
-				</div>
-				<div style="min-width:72px;">
-					<div class="text-uppercase" style="font-size:10px; color:#64748b; font-weight:700;">${__(
-						"Type",
-					)}</div>
-					<span class="badge" style="background:#e6f2ff; color:#007fff; border:1px solid #b3d9ff; font-weight:700;">${frappe.utils.escape_html(
-						entry.container_type || "-",
-					)}</span>
-				</div>
-				<div style="min-width:110px;">
-					<div class="text-uppercase" style="font-size:10px; color:#64748b; font-weight:700;">${__(
-						"Price",
-					)}</div>
-					<input type="number" step="0.01" min="0" class="form-control form-control-sm mc-flat-rate-price" data-rate="${idx}" value="${
-						flt(entry.rate) || ""
-					}" style="font-weight:700; color:#14653a; max-width:120px;" />
-				</div>
-				<button type="button" class="btn btn-xs btn-outline-danger ml-auto mc-remove-rate" data-rate="${idx}">
-					<i class="fa fa-times"></i>
-				</button>
-			</div>`;
-		})
-		.join("");
+	const groups = group_priced_container_rates(frm);
+	const haulage = groups.filter((g) => g.trip_category !== "Additional Service");
+	const services = groups.filter((g) => g.trip_category === "Additional Service");
+	const priced_total = groups.length;
+	const show_add = !!frm._mc_show_add_rate;
 
 	field.$wrapper.html(`
 		<div style="background-color:#007fff; border:1px solid #0066cc; border-radius:12px; padding:18px; color:#ffffff; margin-top:10px; box-shadow:0 4px 12px rgba(0,127,255,0.2);">
@@ -3164,16 +3962,13 @@ function render_container_chargeable_ui(frm) {
 						<i class="fa fa-cube" style="color:#ffffff;"></i> ${__("Container Movement Contract")}
 					</h6>
 					<small style="color:#e0f2fe; font-weight:500;">
-						${__("One Item for all rates. Click a container type on a route to add it.")}
+						${__("Priced by cities. One Way uses 2 cities; Round Trip uses 3.")}
 					</small>
 				</div>
 				<div class="d-flex align-items-center flex-wrap" style="gap:8px;">
 					<span class="badge" style="background:rgba(255,255,255,0.2); color:#ffffff; padding:6px 10px;">${
-						rates.length
-					} ${__("rates")}</span>
-					<span class="badge" style="background:rgba(255,255,255,0.2); color:#ffffff; padding:6px 10px;">${
-						all_routes.length
-					} ${__("project routes")}</span>
+						priced_total
+					} ${__("priced")}</span>
 					<button type="button" class="btn btn-sm font-weight-bold mc-create-container-waybills"
 						style="background:#16a34a; color:#ffffff; border:none; box-shadow:0 2px 4px rgba(0,0,0,0.18); padding:7px 14px; border-radius:6px;">
 						<i class="fa fa-file-text-o mr-1"></i> ${__("Create Chargeable Waybills")}
@@ -3181,208 +3976,194 @@ function render_container_chargeable_ui(frm) {
 				</div>
 			</div>
 
-			<div class="mb-3 p-3 rounded" style="background:rgba(255,255,255,0.12); border:1px solid rgba(255,255,255,0.25);">
-				<div class="row align-items-end">
-					<div class="col-md-7 mb-2 mb-md-0">
-						<label class="font-weight-bold text-uppercase mb-1" style="font-size:11px; color:#e0f2fe;">${__(
-							"Contract Item",
-						)}</label>
-						<div class="mc-contract-item-link"></div>
-					</div>
-					<div class="col-md-5">
-						<label class="font-weight-bold text-uppercase mb-1" style="font-size:11px; color:#e0f2fe;">${__(
-							"Default Prices",
-						)}</label>
-						<div class="d-flex align-items-center flex-wrap" style="gap:8px;">
-							<button type="button" class="btn btn-sm font-weight-bold mc-edit-default-prices"
-								style="background:#ffffff; color:#007fff; border:none;">
-								<i class="fa fa-sliders mr-1"></i> ${__("Set / Modify")}
-							</button>
-							<span class="small" style="color:#e0f2fe;">${frappe.utils.escape_html(
-								default_rates_summary(frm),
-							)}</span>
-						</div>
+			<div class="mb-3 p-3 rounded" style="background:#ffffff; color:#0f172a; border:1px solid #e2e8f0;">
+				<div class="d-flex justify-content-between align-items-center mb-2 flex-wrap" style="gap:8px;">
+					<div style="font-weight:800; font-size:13px;">${__("Priced Rates")}</div>
+					<div class="d-flex flex-wrap" style="gap:8px;">
+						<input type="text" class="form-control form-control-sm mc-priced-search" style="min-width:220px;" placeholder="${__(
+							"Search by city...",
+						)}" value="${frappe.utils.escape_html(frm._container_route_search || "")}" />
+						<button type="button" class="btn btn-sm btn-primary mc-add-rate">
+							<i class="fa fa-plus mr-1"></i> ${__("Add Rate")}
+						</button>
+						<button type="button" class="btn btn-sm btn-outline-primary mc-add-service">
+							<i class="fa fa-plus mr-1"></i> ${__("Add Service")}
+						</button>
 					</div>
 				</div>
-			</div>
-
-			<div class="row">
-				<div class="col-md-6 mb-3">
-					<div class="p-3 rounded" style="background:#ffffff; color:#0f172a; border:1px solid #e2e8f0; min-height:420px;">
-						<div class="d-flex justify-content-between align-items-center mb-2" style="gap:8px;">
-							<div style="font-weight:800; font-size:13px;">${__("Pick routes")}</div>
-							<span class="text-muted" style="font-size:11px;">${__("Click type to add / remove")}</span>
-						</div>
-						<input type="text" class="form-control form-control-sm mb-2 mc-route-pick-search" placeholder="${__(
-							"Search project routes...",
-						)}" value="${frappe.utils.escape_html(
-							frm._container_route_search || "",
-						)}" />
-						<div class="mc-route-pick-list" style="max-height:340px; overflow:auto;">
-							${
-								route_cards ||
-								`<div class="text-muted small p-2">${__(
-									"No project routes. Add routes on the project first.",
-								)}</div>`
-							}
-							<div class="small text-muted text-center p-2 mc-no-route-pick" style="display:none;">${__(
-								"No routes match the search.",
-							)}</div>
-						</div>
-					</div>
-				</div>
-				<div class="col-md-6 mb-3">
-					<div class="p-3 rounded" style="background:#ffffff; color:#0f172a; border:1px solid #e2e8f0; min-height:420px;">
-						<div class="d-flex justify-content-between align-items-center mb-2 flex-wrap" style="gap:8px;">
-							<div style="font-weight:800; font-size:13px;">${__("Selected rates")}</div>
-							<button type="button" class="btn btn-xs btn-outline-danger mc-clear-all-rates">${__(
-								"Clear All",
-							)}</button>
-						</div>
-						<input type="text" class="form-control form-control-sm mb-2 mc-rate-list-search" placeholder="${__(
-							"Search selected rates...",
-						)}" value="${frappe.utils.escape_html(
-							frm._container_rate_search || "",
-						)}" />
-						<div class="mc-rate-list" style="max-height:340px; overflow:auto;">
-							${
-								rate_rows ||
-								`<div class="text-muted small p-3 text-center" style="border:1.5px dashed #cbd5e1; border-radius:8px;">${__(
-									"No rates yet. Click a container type on a route to add it.",
-								)}</div>`
-							}
-							<div class="small text-muted text-center p-2 mc-no-rate-list" style="display:none;">${__(
-								"No selected rates match the search.",
-							)}</div>
-						</div>
-					</div>
+				${render_add_rate_row_html(frm)}
+				<div class="mc-priced-list" style="max-height:560px; overflow:auto;">
+					${render_priced_rates_table(
+						haulage,
+						`<div class="text-muted small p-3 text-center mb-2" style="border:1.5px dashed #cbd5e1; border-radius:8px;">${__(
+							"No city rates yet. Click Add Rate.",
+						)}</div>`,
+					)}
+					${
+						services.length
+							? `<div class="mt-3 mb-2" style="font-weight:800; font-size:12px; color:#64748b; text-transform:uppercase;">${__(
+									"Additional Services",
+								)}</div>${render_priced_rates_table(services)}`
+							: ""
+					}
+					<div class="small text-muted text-center p-2 mc-no-priced" style="display:none;">${__(
+						"No priced rates match the search.",
+					)}</div>
 				</div>
 			</div>
 		</div>
 	`);
 
 	bind_container_chargeable_ui(frm, field.$wrapper);
-	mount_container_contract_item(frm, field.$wrapper);
-	filter_container_route_picker(field.$wrapper, frm._container_route_search || "");
-	filter_container_rate_list(field.$wrapper, frm._container_rate_search || "");
-}
-
-function filter_container_route_picker($wrap, needle) {
-	needle = (needle || "").trim().toLowerCase();
-	let visible = 0;
-	$wrap.find(".mc-route-pick-card").each(function () {
-		const hay = (($(this).attr("data-search-text") || "") + "").toLowerCase();
-		const show = !needle || hay.includes(needle);
-		$(this).toggle(show);
-		if (show) visible += 1;
-	});
-	const has = $wrap.find(".mc-route-pick-card").length > 0;
-	$wrap.find(".mc-no-route-pick").toggle(has && !!needle && visible === 0);
-}
-
-function filter_container_rate_list($wrap, needle) {
-	needle = (needle || "").trim().toLowerCase();
-	let visible = 0;
-	$wrap.find(".mc-rate-row").each(function () {
-		const hay = (($(this).attr("data-search-text") || "") + "").toLowerCase();
-		const show = !needle || hay.includes(needle);
-		$(this).toggle(show);
-		if (show) visible += 1;
-	});
-	const has = $wrap.find(".mc-rate-row").length > 0;
-	$wrap.find(".mc-no-rate-list").toggle(has && !!needle && visible === 0);
-}
-
-function mount_container_contract_item(frm, $wrap) {
-	const $parent = $wrap.find(".mc-contract-item-link");
-	if (!$parent.length) return;
-	$parent.empty();
-	const control = frappe.ui.form.make_control({
-		parent: $parent.get(0),
-		df: {
-			fieldtype: "Link",
-			options: "Item",
-			fieldname: "mc_contract_item",
-			only_select: 1,
-		},
-		render_input: true,
-	});
-	control.set_value(frm._container_contract_item || "");
-	control.$input.on("change", () => {
-		frm._container_contract_item = control.get_value() || "";
-		persist_container_chargeable_rates(frm);
-	});
-}
-
-function toggle_container_rate(frm, route, container_type) {
-	init_container_chargeable_rates(frm);
-	route = (route || "").trim();
-	container_type = (container_type || "").trim();
-	if (!route || !container_type) return;
-	const idx = container_rate_index(frm, route, container_type);
-	if (idx >= 0) {
-		frm._container_chargeable_rates.splice(idx, 1);
-	} else {
-		frm._container_chargeable_rates.push(
-			normalize_container_rate_row({
-				route,
-				container_type,
-				rate: get_container_default_rate(frm, container_type),
-			}),
-		);
+	filter_priced_contract_cards(field.$wrapper, frm._container_route_search || "");
+	if (show_add) {
+		field.$wrapper.find(".mc-add-rate-panel").show();
+		const controls = field.$wrapper.find(".mc-add-rate-panel").data("mc_city_controls") || {};
+		if (controls.city_1 && controls.city_1.$input) {
+			setTimeout(() => controls.city_1.$input.trigger("focus"), 50);
+		}
 	}
-	persist_container_chargeable_rates(frm);
-	render_container_chargeable_ui(frm);
+}
+
+function route_matches_search(route, needle) {
+	needle = (needle || "").trim().toLowerCase();
+	if (!needle) return true;
+	route = String(route || "")
+		.trim()
+		.toLowerCase();
+	if (!route) return false;
+	if (route.includes(needle)) return true;
+	const tokens = needle.split(/[\s/]+/).filter(Boolean);
+	if (!tokens.length) return true;
+	return tokens.every((token) => route.includes(token));
+}
+
+function filter_priced_contract_cards($wrap, needle) {
+	needle = (needle || "").trim();
+	let visible = 0;
+	$wrap.find(".mc-priced-card").each(function () {
+		const $row = $(this);
+		const route = $row.attr("data-route") || "";
+		const show = route_matches_search(route, needle);
+		$row.css("display", show ? "table-row" : "none");
+		if (show) visible += 1;
+	});
+	const has = $wrap.find(".mc-priced-card").length > 0;
+	$wrap.find(".mc-no-priced").toggle(has && !!needle && visible === 0);
+}
+
+function find_priced_group(frm, trip_category, route, operation_type) {
+	return group_priced_container_rates(frm).find(
+		(g) =>
+			normalize_trip_category(g.trip_category) === normalize_trip_category(trip_category) &&
+			(g.route || "").trim() === (route || "").trim() &&
+			normalize_operation_type(g.operation_type) ===
+				normalize_operation_type(operation_type),
+	);
 }
 
 function bind_container_chargeable_ui(frm, $wrap) {
-	$wrap.find(".mc-edit-default-prices").on("click", () => {
-		open_container_default_prices_editor(frm);
-	});
+	const $panel = $wrap.find(".mc-add-rate-panel");
+	const city_controls = mount_add_rate_city_controls($panel);
 
 	$wrap.find(".mc-create-container-waybills").on("click", () => {
 		open_create_container_chargeable_from_project(frm);
 	});
 
-	$wrap.find(".mc-route-pick-search").on("input", function () {
-		frm._container_route_search = ($(this).val() || "").trim();
-		filter_container_route_picker($wrap, frm._container_route_search);
-	});
-
-	$wrap.find(".mc-rate-list-search").on("input", function () {
-		frm._container_rate_search = ($(this).val() || "").trim();
-		filter_container_rate_list($wrap, frm._container_rate_search);
-	});
-
-	$wrap.find(".mc-type-chip").on("click", function (e) {
+	$wrap.find(".mc-add-rate").on("click", (e) => {
 		e.preventDefault();
-		e.stopPropagation();
-		const route = ($(this).attr("data-route") || "").trim();
-		const type = ($(this).attr("data-type") || "").trim();
-		toggle_container_rate(frm, route, type);
+		frm._mc_show_add_rate = true;
+		$panel.slideDown(120);
+		setTimeout(() => {
+			if (city_controls.city_1 && city_controls.city_1.$input) {
+				city_controls.city_1.$input.trigger("focus");
+			}
+		}, 50);
 	});
 
-	$wrap.find(".mc-flat-rate-price").on("change", function () {
-		const idx = cint($(this).data("rate"));
-		if (!frm._container_chargeable_rates[idx]) return;
-		frm._container_chargeable_rates[idx].rate = flt($(this).val());
-		persist_container_chargeable_rates(frm);
+	$wrap.find(".mc-cancel-add-rate").on("click", (e) => {
+		e.preventDefault();
+		frm._mc_show_add_rate = false;
+		$panel.slideUp(120);
 	});
 
-	$wrap.find(".mc-remove-rate").on("click", function (e) {
-		e.stopPropagation();
-		const idx = cint($(this).data("rate"));
-		frm._container_chargeable_rates.splice(idx, 1);
-		persist_container_chargeable_rates(frm);
-		render_container_chargeable_ui(frm);
+	$panel.find(".mc-add-trip").on("change", () => sync_add_rate_city_visibility($panel));
+
+	$wrap.find(".mc-submit-add-rate").on("click", (e) => {
+		e.preventDefault();
+		submit_add_rate_row(frm, $panel);
 	});
 
-	$wrap.find(".mc-clear-all-rates").on("click", () => {
-		if (!(frm._container_chargeable_rates || []).length) return;
-		frm._container_chargeable_rates = [];
-		persist_container_chargeable_rates(frm);
-		render_container_chargeable_ui(frm);
+	$panel.on("keydown", ".mc-add-price, .mc-add-op, .mc-add-trip, .mc-add-km", (e) => {
+		if (e.key === "Enter") {
+			e.preventDefault();
+			submit_add_rate_row(frm, $panel);
+		}
 	});
+
+	$wrap.find(".mc-add-service").on("click", (e) => {
+		e.preventDefault();
+		open_add_additional_service_dialog(frm);
+	});
+
+	$wrap.find(".mc-edit-priced").on("click", function (e) {
+		e.preventDefault();
+		const group = find_priced_group(
+			frm,
+			$(this).attr("data-trip"),
+			$(this).attr("data-route"),
+			$(this).attr("data-operation"),
+		);
+		if (!group) return;
+		open_container_rate_editor(frm, group);
+	});
+
+	$wrap.find(".mc-remove-priced").on("click", function (e) {
+		e.preventDefault();
+		const trip = $(this).attr("data-trip");
+		const route = $(this).attr("data-route");
+		const operation = $(this).attr("data-operation");
+		frappe.confirm(__("Remove this priced rate?"), () => {
+			remove_container_rate_group(frm, trip, route, operation);
+			render_container_chargeable_ui(frm);
+		});
+	});
+
+	const $search = $wrap.find(".mc-priced-search");
+	const priced_paths = [
+		...new Set(
+			group_priced_container_rates(frm)
+				.map((g) => (g.route || "").trim())
+				.filter(Boolean),
+		),
+	].sort((a, b) => a.localeCompare(b));
+	if ($search.length && window.Awesomplete && priced_paths.length) {
+		if ($search.data("mc_awesomplete")) {
+			$search.data("mc_awesomplete").destroy();
+		}
+		const completer = new Awesomplete($search.get(0), {
+			list: priced_paths,
+			minChars: 0,
+			maxItems: 20,
+			autoFirst: true,
+		});
+		$search.data("mc_awesomplete", completer);
+		$search.on("focus.mcRouteSearch", function () {
+			if (completer && !$search.val()) {
+				completer.evaluate();
+			}
+		});
+		$search.on("awesomplete-selectcomplete", function () {
+			frm._container_route_search = ($search.val() || "").trim();
+			filter_priced_contract_cards($wrap, frm._container_route_search);
+		});
+	}
+	$search
+		.off("input.mcSearch keyup.mcSearch search.mcSearch")
+		.on("input.mcSearch keyup.mcSearch search.mcSearch", function () {
+			frm._container_route_search = ($(this).val() || "").trim();
+			filter_priced_contract_cards($wrap, frm._container_route_search);
+		});
 }
 
 function render_monthly_chargeable_ui(frm) {
@@ -3403,16 +4184,11 @@ function render_monthly_chargeable_ui(frm) {
 		.map((entry, idx) => {
 			const count = (entry.vehicles || []).length;
 			const target = cint(entry.vehicle_qty) || 0;
-			const rate =
-				target > 0 && flt(entry.total_amount) > 0
-					? flt(entry.total_amount) / target
-					: count && flt(entry.total_amount) > 0
-						? flt(entry.total_amount) / count
-						: 0;
+			const rate = flt(entry.rate);
 			const searchable = [
 				entry.name,
-				entry.item,
-				String(entry.total_amount),
+				frm._monthly_contract_item || "",
+				String(rate),
 				String(target),
 				...(entry.vehicles || []),
 			]
@@ -3475,7 +4251,7 @@ function render_monthly_chargeable_ui(frm) {
 				</div>
 
 				<div class="row mb-2">
-					<div class="col-md-3 mb-2">
+					<div class="col-md-4 mb-2">
 						<label class="font-weight-bold text-uppercase mb-1" style="font-size:11px; color:#475569;">${__(
 							"Set Name",
 						)}</label>
@@ -3483,13 +4259,7 @@ function render_monthly_chargeable_ui(frm) {
 							entry.name || "",
 						)}" />
 					</div>
-					<div class="col-md-3 mb-2">
-						<label class="font-weight-bold text-uppercase mb-1" style="font-size:11px; color:#475569;">${__(
-							"Item / Service",
-						)}</label>
-						<div class="mc-item-link" data-set="${idx}"></div>
-					</div>
-					<div class="col-md-2 mb-2">
+					<div class="col-md-4 mb-2">
 						<label class="font-weight-bold text-uppercase mb-1" style="font-size:11px; color:#475569;">${__(
 							"Vehicles Qty",
 						)}</label>
@@ -3497,23 +4267,13 @@ function render_monthly_chargeable_ui(frm) {
 							target || ""
 						}" placeholder="${__("e.g. 10")}" style="font-weight:700;" />
 					</div>
-					<div class="col-md-2 mb-2">
-						<label class="font-weight-bold text-uppercase mb-1" style="font-size:11px; color:#475569;">${__(
-							"Set Total",
-						)}</label>
-						<input type="number" step="0.01" min="0" class="form-control form-control-sm mc-set-total" data-set="${idx}" value="${flt(
-							entry.total_amount,
-						)}" style="font-weight:700; color:#14653a;" />
-					</div>
-					<div class="col-md-2 mb-2">
+					<div class="col-md-4 mb-2">
 						<label class="font-weight-bold text-uppercase mb-1" style="font-size:11px; color:#475569;">${__(
 							"Per Vehicle",
 						)}</label>
-						<input type="text" class="form-control form-control-sm" readonly value="${
-							(target || count) && flt(entry.total_amount) > 0
-								? format_currency(rate)
-								: "-"
-						}" style="font-weight:700; color:#007fff; background:#f8fafc;" />
+						<input type="number" step="0.01" min="0" class="form-control form-control-sm mc-set-rate" data-set="${idx}" value="${
+							rate || ""
+						}" style="font-weight:700; color:#007fff;" />
 					</div>
 				</div>
 
@@ -3552,9 +4312,7 @@ function render_monthly_chargeable_ui(frm) {
 						<i class="fa fa-calendar" style="color:#ffffff;"></i> ${__("Monthly Chargeable Template")}
 					</h6>
 					<small style="color:#e0f2fe; font-weight:500;">
-						${__(
-							"Create sets with a total price. Each set splits evenly across its vehicles. Waybills are created per vehicle.",
-						)}
+						${__("Create sets with a per-vehicle price. Waybills are created per vehicle.")}
 					</small>
 				</div>
 				<div class="d-flex align-items-center flex-wrap" style="gap:8px;">
@@ -3578,13 +4336,22 @@ function render_monthly_chargeable_ui(frm) {
 				</div>
 			</div>
 
+			<div class="mb-3 p-3 rounded" style="background:rgba(255,255,255,0.14); border:1px solid rgba(255,255,255,0.28);">
+				<label class="font-weight-bold text-uppercase mb-1" style="font-size:11px; color:#e0f2fe;">${__(
+					"Item / Service",
+				)} <span style="opacity:0.85; font-weight:500; text-transform:none;">(${__(
+					"applies to all sets",
+				)})</span></label>
+				<div class="mc-global-item-link" style="max-width:420px;"></div>
+			</div>
+
 			<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap" style="gap:10px;">
 				<div class="input-group input-group-sm" style="max-width:420px; flex-grow:1;">
 					<div class="input-group-prepend">
 						<span class="input-group-text" style="background:#ffffff; color:#64748b; border:1px solid #cbd5e1;"><i class="fa fa-search"></i></span>
 					</div>
 					<input type="text" class="form-control form-control-sm mc-set-search" placeholder="${__(
-						"Search sets, items, vehicles...",
+						"Search sets, vehicles...",
 					)}" value="${frappe.utils.escape_html(
 						frm._monthly_set_search || "",
 					)}" style="background:#ffffff; color:#0f172a; border:1px solid #cbd5e1;" />
@@ -3614,7 +4381,7 @@ function render_monthly_chargeable_ui(frm) {
 	`);
 
 	bind_monthly_chargeable_ui(frm, field.$wrapper);
-	mount_monthly_item_links(frm, field.$wrapper);
+	mount_monthly_global_item_link(frm, field.$wrapper);
 	filter_monthly_chargeable_sets(field.$wrapper, frm._monthly_set_search || "");
 }
 
@@ -3631,27 +4398,25 @@ function filter_monthly_chargeable_sets($wrap, needle) {
 	$wrap.find(".mc-no-search-results").toggle(has_cards && !!needle && visible === 0);
 }
 
-function mount_monthly_item_links(frm, $wrap) {
-	$wrap.find(".mc-item-link").each(function () {
-		const $parent = $(this);
-		const idx = cint($parent.data("set"));
-		const entry = frm._monthly_chargeable_sets[idx];
-		$parent.empty();
-		const control = frappe.ui.form.make_control({
-			parent: $parent.get(0),
-			df: {
-				fieldtype: "Link",
-				options: "Item",
-				fieldname: `mc_item_${idx}`,
-				only_select: 1,
-			},
-			render_input: true,
-		});
-		control.set_value(entry.item || "");
-		control.$input.on("change", () => {
-			entry.item = control.get_value() || "";
-			persist_monthly_chargeable_sets(frm);
-		});
+function mount_monthly_global_item_link(frm, $wrap) {
+	const $parent = $wrap.find(".mc-global-item-link");
+	if (!$parent.length) return;
+	$parent.empty();
+	const control = frappe.ui.form.make_control({
+		parent: $parent.get(0),
+		df: {
+			fieldtype: "Link",
+			options: "Item",
+			fieldname: "mc_monthly_item",
+			only_select: 1,
+			placeholder: __("Select Item"),
+		},
+		render_input: true,
+	});
+	control.set_value(frm._monthly_contract_item || "");
+	control.$input.on("change", () => {
+		frm._monthly_contract_item = control.get_value() || "";
+		persist_monthly_chargeable_sets(frm);
 	});
 }
 
@@ -3678,7 +4443,8 @@ function bind_monthly_chargeable_ui(frm, $wrap) {
 			normalize_monthly_set(
 				{
 					name: __("Set {0}", [(frm._monthly_chargeable_sets.length || 0) + 1]),
-					item: "",
+					item: (frm._monthly_contract_item || "").trim(),
+					rate: 0,
 					total_amount: 0,
 					vehicle_qty: 0,
 					vehicles: [],
@@ -3728,9 +4494,11 @@ function bind_monthly_chargeable_ui(frm, $wrap) {
 		persist_monthly_chargeable_sets(frm);
 	});
 
-	$wrap.find(".mc-set-total").on("change", function () {
+	$wrap.find(".mc-set-rate").on("change", function () {
 		const idx = cint($(this).data("set"));
-		frm._monthly_chargeable_sets[idx].total_amount = flt($(this).val());
+		const entry = frm._monthly_chargeable_sets[idx];
+		entry.rate = flt($(this).val());
+		sync_monthly_set_total_from_rate(entry);
 		persist_monthly_chargeable_sets(frm);
 		render_monthly_chargeable_ui(frm);
 	});
@@ -3747,6 +4515,7 @@ function bind_monthly_chargeable_ui(frm, $wrap) {
 				indicator: "orange",
 			});
 		}
+		sync_monthly_set_total_from_rate(entry);
 		persist_monthly_chargeable_sets(frm);
 		render_monthly_chargeable_ui(frm);
 	});
@@ -3856,6 +4625,7 @@ function open_monthly_set_vehicle_picker(frm, set_idx) {
 				return;
 			}
 			entry.vehicles = picked;
+			sync_monthly_set_total_from_rate(entry);
 			dialog.hide();
 			persist_monthly_chargeable_sets(frm);
 			render_monthly_chargeable_ui(frm);
@@ -4011,15 +4781,13 @@ function enforce_monthly_vehicle_picker_limit(dialog, entry) {
 
 function update_monthly_vehicle_picker_summary(dialog, entry) {
 	const picked = read_monthly_vehicle_picker_checked(dialog);
-	const total = flt(entry.total_amount);
 	const limit = cint(entry.vehicle_qty);
-	const divisor = limit > 0 ? limit : picked.length;
-	const rate = divisor && total > 0 ? total / divisor : 0;
+	const rate = flt(entry.rate);
 	dialog.fields_dict.summary.$wrapper.html(`
 		<div class="text-muted" style="margin-top:8px;">
 			${__("Selected")}: <b>${picked.length}${limit ? ` / ${limit}` : ""}</b>
 			&nbsp;|&nbsp;
-			${__("Rate per vehicle")}: <b>${divisor && total > 0 ? format_currency(rate) : "-"}</b>
+			${__("Rate per vehicle")}: <b>${rate > 0 ? format_currency(rate) : "-"}</b>
 		</div>
 	`);
 }
