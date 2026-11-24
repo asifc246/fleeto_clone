@@ -1,0 +1,46 @@
+{
+ "add_total_row": 0,
+ "add_translate_data": 0,
+ "columns": [],
+ "creation": "2026-11-24 09:56:44.654786",
+ "disabled": 0,
+ "docstatus": 0,
+ "doctype": "Report",
+ "filters": [],
+ "idx": 0,
+ "is_standard": "Yes",
+ "letterhead": null,
+ "modified": "2026-11-24 09:56:44.654786",
+ "modified_by": "Administrator",
+ "module": "fleeto",
+ "name": "Container Waybill Tree Report",
+ "owner": "Administrator",
+ "prepared_report": 0,
+ "ref_doctype": "Project Waybill",
+ "report_name": "Container Waybill Tree Report",
+ "report_type": "Script Report",
+ "roles": [
+  {
+   "role": "Fleeto User"
+  },
+  {
+   "role": "Fleeto Manager"
+  },
+  {
+   "role": "Fleeto Manager"
+  },
+  {
+   "role": "Fleeto User"
+  },
+  {
+   "role": "fleeto users dispatcher"
+  },
+  {
+   "role": "fleeto users dispatcher"
+  },
+  {
+   "role": "Fleet Manager"
+  }
+ ],
+ "timeout": 0
+}
