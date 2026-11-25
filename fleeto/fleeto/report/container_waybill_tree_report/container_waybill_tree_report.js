@@ -15,6 +15,18 @@ frappe.query_reports["Container Waybill Tree Report"] = {
             default: "Container Movement"
         },
         {
+            fieldname: "waybill_type",
+            label: __("Waybill Type"),
+            fieldtype: "Select",
+            options: "\nChargeable\nNon-chargeable",
+            default: "Chargeable"
+        },
+        {
+            fieldname: "customer_po",
+            label: __("Customer PO / Order No"),
+            fieldtype: "Data"
+        },
+        {
             fieldname: "from_date",
             label: __("From Date"),
             fieldtype: "Date",

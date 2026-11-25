@@ -12,10 +12,10 @@ def execute(filters=None):
 def get_columns():
     return [
         {
-            "label": _("Container / Entity"),
+            "label": _("Container / Route / Trip"),
             "fieldname": "entity_name",
             "fieldtype": "Data",
-            "width": 260
+            "width": 290
         },
         {
             "label": _("Reference Doc"),
@@ -28,11 +28,11 @@ def get_columns():
             "label": _("Waybill Type"),
             "fieldname": "waybill_type",
             "fieldtype": "Data",
-            "width": 110
+            "width": 120
         },
         {
-            "label": _("Status / Activity"),
-            "fieldname": "status",
+            "label": _("Waybill Status"),
+            "fieldname": "waybill_status",
             "fieldtype": "Data",
             "width": 120
         },
@@ -43,16 +43,17 @@ def get_columns():
             "width": 100
         },
         {
-            "label": _("Vehicle / Driver"),
-            "fieldname": "vehicle_driver",
-            "fieldtype": "Data",
-            "width": 160
+            "label": _("Vehicle"),
+            "fieldname": "vehicle",
+            "fieldtype": "Link",
+            "options": "Vehicle",
+            "width": 130
         },
         {
             "label": _("Route (From -> To)"),
             "fieldname": "route",
             "fieldtype": "Data",
-            "width": 230
+            "width": 260
         },
         {
             "label": _("Distance (KM)"),
@@ -96,13 +97,18 @@ def get_data(filters):
     if not filters:
         filters = {}
 
-    conditions = [
-        "pw.docstatus < 2",
-        "pw.waybill_type = 'Chargeable'"
-    ]
+    conditions = ["pw.docstatus < 2"]
     values = {}
 
-    # فلتر نظام النقل DocType (Transportation System)
+    if filters.get("waybill_type"):
+        conditions.append("pw.waybill_type = %(waybill_type)s")
+        values["waybill_type"] = filters.get("waybill_type")
+
+    # فلتر Customer PO / Order Number
+    if filters.get("customer_po"):
+        conditions.append("pw.customer_po LIKE %(customer_po)s")
+        values["customer_po"] = f"%{filters.get('customer_po').strip()}%"
+
     if filters.get("transportation_system"):
         conditions.append("proj.custom_transportation_system = %(transportation_system)s")
         values["transportation_system"] = filters.get("transportation_system")
@@ -125,12 +131,11 @@ def get_data(filters):
 
     where_clause = " AND ".join(conditions)
 
-    # 1. استعلام بوالص الشحن الـ Chargeable
-    chargeable_waybills = frappe.db.sql(f"""
+    primary_waybills = frappe.db.sql(f"""
         SELECT 
             pw.name, pw.posting_date, pw.customer, pw.project, pw.status, 
             pw.vehicle, pw.driver_name, pw.loading_location, pw.delivery_location, 
-            pw.waybill_type, pw.total_trip_km,
+            pw.waybill_type, pw.total_trip_km, pw.customer_po,
             IFNULL(pw.diesel_final, IFNULL(pw.total_diesel_cost, 0)) as diesel_amt,
             IFNULL(pw.trip_money_final, IFNULL(pw.total_trip_amount, 0)) as trip_money_amt,
             IFNULL((
@@ -146,7 +151,7 @@ def get_data(filters):
 
     data = []
 
-    for cwb in chargeable_waybills:
+    for cwb in primary_waybills:
         cwb_node_id = cwb.name
         cwb_diesel = flt(cwb.diesel_amt)
         cwb_trip_money = flt(cwb.trip_money_amt)
@@ -154,7 +159,7 @@ def get_data(filters):
         cwb_expenses = cwb_diesel + cwb_trip_money
         cwb_profit = cwb_revenue - cwb_expenses
 
-        # سطر البوليصة المفوترة (Root - Level 0)
+        # المستوى 0: البوليصة الأساسية
         data.append({
             "node_id": cwb_node_id,
             "parent_node": None,
@@ -162,9 +167,9 @@ def get_data(filters):
             "reference_doc": cwb.name,
             "reference_doctype": "Project Waybill",
             "waybill_type": cwb.waybill_type,
-            "status": cwb.status,
+            "waybill_status": cwb.status,
             "posting_date": cwb.posting_date,
-            "vehicle_driver": f"{cwb.vehicle or ''} / {cwb.driver_name or ''}".strip(" /"),
+            "vehicle": None,
             "route": f"{cwb.loading_location or ''} -> {cwb.delivery_location or ''}".strip(" ->"),
             "distance_km": flt(cwb.total_trip_km),
             "revenue": cwb_revenue,
@@ -175,7 +180,6 @@ def get_data(filters):
             "indent": 0
         })
 
-        # جلب الحاويات المسجلة في البوليصة
         container_cond = ""
         c_params = {"parent": cwb.name}
         if filters.get("container_number"):
@@ -195,23 +199,22 @@ def get_data(filters):
             cont_num = cont.container_number or cont.name
             cont_node_id = f"{cwb_node_id}__{cont_num}"
 
-            # توزيع إيراد ومصروف البوليصة الرئيسية بالتساوي على الحاويات إن وجدت أكثر من حاوية
             cont_share_revenue = cwb_revenue / cont_count
             cont_share_diesel = cwb_diesel / cont_count
             cont_share_trip_money = cwb_trip_money / cont_count
 
-            # جلب البوالص المرتبطة بنفس الحاوية (Non-chargeable أو التابعة للمشروع)
             related_wbs = []
             if cont.container_number:
                 related_wbs = frappe.db.sql("""
                     SELECT DISTINCT
-                        pw.name, pw.posting_date, pw.status, pw.vehicle, pw.driver_name,
+                        pw.name, pw.posting_date, pw.status, pw.vehicle,
                         pw.loading_location, pw.delivery_location, pw.waybill_type, pw.total_trip_km,
                         IFNULL(pw.diesel_final, IFNULL(pw.total_diesel_cost, 0)) as diesel_amt,
                         IFNULL(pw.trip_money_final, IFNULL(pw.total_trip_amount, 0)) as trip_money_amt
                     FROM `tabProject Waybill` pw
                     INNER JOIN `tabWaybill Container` wc ON wc.parent = pw.name
                     WHERE pw.docstatus < 2
+                      AND pw.waybill_type = 'Non-chargeable'
                       AND (wc.container_number = %(cno)s OR pw.connected_waybill = %(cwb)s)
                       AND pw.name != %(cwb)s
                     ORDER BY pw.posting_date ASC, pw.creation ASC
@@ -225,17 +228,17 @@ def get_data(filters):
             total_cont_expenses = total_cont_diesel + total_cont_trip_money
             total_cont_profit = cont_share_revenue - total_cont_expenses
 
-            # سطر الحاوية (Level 1)
+            cont_label = f"{cont_num} ({cont.container_type})" if cont.container_type else cont_num
             data.append({
                 "node_id": cont_node_id,
                 "parent_node": cwb_node_id,
-                "entity_name": cont_num,
-                "reference_doc": cont.name,
-                "reference_doctype": "Waybill Container",
+                "entity_name": cont_label,
+                "reference_doc": None,
+                "reference_doctype": None,
                 "waybill_type": None,
-                "status": f"Type: {cont.container_type or '-'}",
+                "waybill_status": None,
                 "posting_date": None,
-                "vehicle_driver": f"Seal: {cont.container_seal or '-'}",
+                "vehicle": None,
                 "route": "",
                 "distance_km": 0,
                 "revenue": cont_share_revenue,
@@ -246,28 +249,125 @@ def get_data(filters):
                 "indent": 1
             })
 
-            # أرجل ومسار البوليصة المفوترة للحاوية (Level 2)
-            add_route_legs(cwb, cont_node_id, data, indent_level=2)
+            legs = frappe.db.sql("""
+                SELECT 
+                    idx, route_name, loading, off_loading, km, 
+                    activity, IFNULL(diesel_amount, 0) as diesel_amount, 
+                    IFNULL(trip_amount, 0) as trip_amount
+                FROM `tabRoute Details`
+                WHERE parent = %s
+                ORDER BY idx ASC
+            """, (cwb.name,), as_dict=True)
 
-            # البوالص الأخرى المرتبطة بنفس الحاوية (Level 2 Sub-Waybills)
-            for rwb in related_wbs:
-                rwb_node_id = f"{cont_node_id}__{rwb.name}"
-                r_diesel = flt(rwb.diesel_amt)
-                r_trip = flt(rwb.trip_money_amt)
+            assigned_wbs = set()
+
+            if legs:
+                for leg in legs:
+                    leg_label = f"Leg-{leg.idx}: {leg.activity}" if leg.activity else f"Leg-{leg.idx}"
+                    leg_node_id = f"{cont_node_id}__leg_{leg.idx}"
+                    d_amt = flt(leg.diesel_amount)
+                    t_amt = flt(leg.trip_amount)
+
+                    data.append({
+                        "node_id": leg_node_id,
+                        "parent_node": cont_node_id,
+                        "entity_name": leg_label,
+                        "reference_doc": None,
+                        "reference_doctype": None,
+                        "waybill_type": None,
+                        "waybill_status": None,
+                        "posting_date": None,
+                        "vehicle": None,
+                        "route": f"{leg.loading or '-'} -> {leg.off_loading or '-'}",
+                        "distance_km": flt(leg.km),
+                        "revenue": 0,
+                        "total_diesel": d_amt,
+                        "total_trip_money": t_amt,
+                        "total_expenses": d_amt + t_amt,
+                        "net_profit": -(d_amt + t_amt),
+                        "indent": 2
+                    })
+
+                    matched_wb = None
+                    for rwb in related_wbs:
+                        if rwb.name in assigned_wbs:
+                            continue
+
+                        rwb_match = frappe.db.sql("""
+                            SELECT 1 FROM `tabRoute Details`
+                            WHERE parent = %s AND (
+                                activity = %s 
+                                OR (loading = %s AND off_loading = %s)
+                            ) LIMIT 1
+                        """, (rwb.name, leg.activity, leg.loading, leg.off_loading))
+
+                        if rwb_match or (rwb.loading_location == leg.loading and rwb.delivery_location == leg.off_loading):
+                            matched_wb = rwb
+                            assigned_wbs.add(rwb.name)
+                            break
+
+                    if matched_wb:
+                        r_diesel = flt(matched_wb.diesel_amt)
+                        r_trip = flt(matched_wb.trip_money_amt)
+                        r_exp = r_diesel + r_trip
+
+                        data.append({
+                            "node_id": f"{leg_node_id}__{matched_wb.name}",
+                            "parent_node": leg_node_id,
+                            "entity_name": matched_wb.name,
+                            "reference_doc": matched_wb.name,
+                            "reference_doctype": "Project Waybill",
+                            "waybill_type": matched_wb.waybill_type,
+                            "waybill_status": matched_wb.status,
+                            "posting_date": matched_wb.posting_date,
+                            "vehicle": matched_wb.vehicle,
+                            "route": f"{matched_wb.loading_location or '-'} -> {matched_wb.delivery_location or '-'}",
+                            "distance_km": flt(matched_wb.total_trip_km),
+                            "revenue": 0,
+                            "total_diesel": r_diesel,
+                            "total_trip_money": r_trip,
+                            "total_expenses": r_exp,
+                            "net_profit": -r_exp,
+                            "indent": 3
+                        })
+                    else:
+                        data.append({
+                            "node_id": f"{leg_node_id}__unassigned",
+                            "parent_node": leg_node_id,
+                            "entity_name": _("لم يكتمل / Not Executed"),
+                            "reference_doc": None,
+                            "reference_doctype": None,
+                            "waybill_type": None,
+                            "waybill_status": _("Pending Execution"),
+                            "posting_date": None,
+                            "vehicle": None,
+                            "route": "-",
+                            "distance_km": 0,
+                            "revenue": 0,
+                            "total_diesel": 0,
+                            "total_trip_money": 0,
+                            "total_expenses": 0,
+                            "net_profit": 0,
+                            "indent": 3
+                        })
+
+            remaining_wbs = [r for r in related_wbs if r.name not in assigned_wbs]
+            for rem_wb in remaining_wbs:
+                r_diesel = flt(rem_wb.diesel_amt)
+                r_trip = flt(rem_wb.trip_money_amt)
                 r_exp = r_diesel + r_trip
-
                 data.append({
-                    "node_id": rwb_node_id,
+                    "node_id": f"{cont_node_id}__{rem_wb.name}",
                     "parent_node": cont_node_id,
-                    "entity_name": rwb.name,
-                    "reference_doc": rwb.name,
+                    "entity_name": rem_wb.name,
+                    "reference_doc": rem_wb.name,
                     "reference_doctype": "Project Waybill",
-                    "waybill_type": rwb.waybill_type,
-                    "status": rwb.status,
-                    "posting_date": rwb.posting_date,
-                    "vehicle_driver": f"{rwb.vehicle or ''} / {rwb.driver_name or ''}".strip(" /"),
-                    "route": f"{rwb.loading_location or '-'} -> {rwb.delivery_location or '-'}",
-                    "distance_km": flt(rwb.total_trip_km),
+                    "waybill_type": rem_wb.waybill_type,
+                    "waybill_status": rem_wb.status,
+                    "posting_date": rem_wb.posting_date,
+                    "vehicle": rem_wb.vehicle,
+                    "route": f"{rem_wb.loading_location or '-'} -> {rem_wb.delivery_location or '-'}",
+                    "distance_km": flt(rem_wb.total_trip_km),
                     "revenue": 0,
                     "total_diesel": r_diesel,
                     "total_trip_money": r_trip,
@@ -276,79 +376,7 @@ def get_data(filters):
                     "indent": 2
                 })
 
-                # أرجل ومسار البوليصة التابعة (Level 3)
-                add_route_legs(rwb, rwb_node_id, data, indent_level=3)
-
     return data
-
-def add_route_legs(wb, parent_node_id, data_list, indent_level):
-    wb_name = wb.get("name") if isinstance(wb, dict) else wb.name
-    wb_status = wb.get("status") if isinstance(wb, dict) else wb.status
-    wb_posting_date = wb.get("posting_date") if isinstance(wb, dict) else wb.posting_date
-    wb_vehicle = wb.get("vehicle") if isinstance(wb, dict) else getattr(wb, "vehicle", "-")
-    wb_loading = wb.get("loading_location") if isinstance(wb, dict) else getattr(wb, "loading_location", "")
-    wb_delivery = wb.get("delivery_location") if isinstance(wb, dict) else getattr(wb, "delivery_location", "")
-    wb_km = flt(wb.get("total_trip_km") if isinstance(wb, dict) else getattr(wb, "total_trip_km", 0))
-    wb_diesel = flt(wb.get("diesel_amt") if isinstance(wb, dict) else getattr(wb, "diesel_amt", 0))
-    wb_trip = flt(wb.get("trip_money_amt") if isinstance(wb, dict) else getattr(wb, "trip_money_amt", 0))
-
-    legs = frappe.db.sql("""
-        SELECT 
-            idx, route_name, loading, off_loading, km, 
-            activity, IFNULL(diesel_amount, 0) as diesel_amount, 
-            IFNULL(trip_amount, 0) as trip_amount
-        FROM `tabRoute Details`
-        WHERE parent = %s
-        ORDER BY idx ASC
-    """, (wb_name,), as_dict=True)
-
-    if legs:
-        for leg in legs:
-            leg_label = f"Leg-{leg.idx}" if not leg.activity else f"Leg-{leg.idx} ({leg.activity})"
-            leg_node_id = f"{parent_node_id}__leg_{leg.idx}"
-            d_amt = flt(leg.diesel_amount)
-            t_amt = flt(leg.trip_amount)
-
-            data_list.append({
-                "node_id": leg_node_id,
-                "parent_node": parent_node_id,
-                "entity_name": leg_label,
-                "reference_doc": None,
-                "reference_doctype": None,
-                "waybill_type": None,
-                "status": leg.activity or "Completed",
-                "posting_date": None,
-                "vehicle_driver": leg.route_name or "",
-                "route": f"{leg.loading or '-'} -> {leg.off_loading or '-'}",
-                "distance_km": flt(leg.km),
-                "revenue": 0,
-                "total_diesel": d_amt,
-                "total_trip_money": t_amt,
-                "total_expenses": d_amt + t_amt,
-                "net_profit": -(d_amt + t_amt),
-                "indent": indent_level
-            })
-    else:
-        if wb_loading or wb_delivery:
-            data_list.append({
-                "node_id": f"{parent_node_id}__direct",
-                "parent_node": parent_node_id,
-                "entity_name": "Direct Leg",
-                "reference_doc": None,
-                "reference_doctype": None,
-                "waybill_type": None,
-                "status": wb_status,
-                "posting_date": wb_posting_date,
-                "vehicle_driver": wb_vehicle or "-",
-                "route": f"{wb_loading or '-'} -> {wb_delivery or '-'}",
-                "distance_km": wb_km,
-                "revenue": 0,
-                "total_diesel": wb_diesel,
-                "total_trip_money": wb_trip,
-                "total_expenses": wb_diesel + wb_trip,
-                "net_profit": -(wb_diesel + wb_trip),
-                "indent": indent_level
-            })
 
 def flt(val):
     try:
