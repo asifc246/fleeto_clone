@@ -32,6 +32,11 @@ DIESEL_EXPENSE_TYPE = "Diesel"
 # (used by the Excel column picker so hidden columns can still be exported)
 ALL_OPTIONAL_COLUMNS = {"show_material_columns": 1, "show_revenue_lolo": 1}
 
+# Excel number formats for date / time columns of the export
+EXCEL_DATE_FORMAT = "dd-mm-yyyy"
+EXCEL_TIME_FORMAT = "hh:mm:ss"
+EXCEL_DATETIME_FORMAT = "dd-mm-yyyy hh:mm:ss"
+
 
 def can_view_dashboard():
 	"""Dashboard cards are hidden for everyone except the role set in
@@ -1264,6 +1269,15 @@ def export_styled_excel(filters=None, columns=None):
 			align, fmt = right_align, "#,##0.00"
 		elif ftype == "Int":
 			align, fmt = center_align, "#,##0"
+		elif ftype == "Date":
+			# the style array copied onto each cell replaces openpyxl's automatic date format,
+			# so without an explicit format Excel shows the raw serial number (e.g. 46344)
+			align, fmt = left_align, EXCEL_DATE_FORMAT
+		elif ftype == "Time":
+			# MySQL TIME comes back as timedelta = fraction of a day (e.g. 0.6159...)
+			align, fmt = left_align, EXCEL_TIME_FORMAT
+		elif ftype == "Datetime":
+			align, fmt = left_align, EXCEL_DATETIME_FORMAT
 		else:
 			align, fmt = left_align, None
 		regular_styles.append(make_style(align=align, fmt=fmt))

@@ -1088,13 +1088,13 @@ function refresh_route_rates_for_operation_type(frm) {
 	if (frm.doc.docstatus !== 0) {
 		return;
 	}
-	if (frm.doc.booking_number && (frm._booking_routes || []).length) {
-		return;
-	}
+	const has_booking_routes = frm.doc.booking_number && (frm._booking_routes || []).length;
+
 	(frm.doc.route_details || []).forEach((row) => {
-		if (row.route_master) {
-			process_route_master_change(frm, row.doctype, row.name);
-		}
+		if (!row.route_master) return;
+		// Booking rows keep the booking's rates; Damage rows are rated from the Project
+		if (has_booking_routes && !is_damage_activity(row.activity)) return;
+		process_route_master_change(frm, row.doctype, row.name);
 	});
 }
 
@@ -1110,8 +1110,13 @@ function process_route_master_change(frm, cdt, cdn, on_done) {
 		return;
 	}
 
-	// ---- A) Waybill is linked to a Booking: take everything from Sales Order > custom_route_details ----
-	if (frm.doc.booking_number && (frm._booking_routes || []).length) {
+	// ---- A) Booking linked: take everything from Sales Order > custom_route_details ----
+	// Damage activities skip this and use the Project's routes (section B)
+	if (
+		frm.doc.booking_number &&
+		(frm._booking_routes || []).length &&
+		!is_damage_activity(row.activity)
+	) {
 		const src = pick_booking_route_row(frm, row);
 		if (!src) {
 			reject_route_selection(
@@ -1131,7 +1136,7 @@ function process_route_master_change(frm, cdt, cdn, on_done) {
 		return;
 	}
 
-	// ---- B) No booking: Project / Customer logic ----
+	// ---- B) Project / Customer logic (also used for Damage activities on a booking) ----
 	if (!frm.doc.project && !frm.doc.customer) {
 		reject_route_selection(
 			frm,
@@ -4143,10 +4148,15 @@ function clear_invalid_project_routes(frm) {
 }
 
 function set_fleet_queries(frm) {
-	frm.set_query("route_master", "route_details", () => {
-		// Booking linked -> only routes from Sales Order > custom_route_details
+	// For child-table links Frappe passes (parentDoc, cdt, cdn): read the ROW from locals
+	frm.set_query("route_master", "route_details", (doc, cdt, cdn) => {
+		const row = (cdt && cdn && locals[cdt] && locals[cdt][cdn]) || {};
 		const booking_routes = frm._booking_routes || [];
-		if (frm.doc.booking_number && booking_routes.length) {
+		const is_damage = is_damage_activity(row.activity);
+
+		// Booking linked -> only routes from Sales Order > custom_route_details,
+		// EXCEPT Damage activities, which use the Project's route list
+		if (frm.doc.booking_number && booking_routes.length && !is_damage) {
 			const names = [...new Set(booking_routes.map((r) => r.project_route).filter(Boolean))];
 			return { filters: { name: ["in", names] } };
 		}
@@ -4170,7 +4180,7 @@ function set_fleet_queries(frm) {
 			filters: {
 				project: frm.doc.project || "",
 				customer: frm.doc.project ? "" : frm.doc.customer || "",
-				operation_type: frm.doc.operation_type || "",
+				// operation_type: frm.doc.operation_type || "",
 			},
 		};
 	});
@@ -7275,4 +7285,9 @@ function confirm_container_change(frm, cdt, cdn) {
 			revert_container_row(frm, cdt, cdn, snap);
 		}
 	);
+}
+
+// Any "Damage ..." activity (Collection / Delivery / Return / Repair)
+function is_damage_activity(activity) {
+	return (activity || "").trim().startsWith("Damage");
 }
