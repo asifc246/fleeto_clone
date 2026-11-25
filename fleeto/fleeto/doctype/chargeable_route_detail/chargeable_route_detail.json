@@ -1,0 +1,88 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-11-25 18:40:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "source_waybill",
+  "route",
+  "route_type",
+  "activity",
+  "loading",
+  "off_loading"
+ ],
+ "fields": [
+  {
+   "allow_on_submit": 1,
+   "columns": 2,
+   "fieldname": "source_waybill",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Source Waybill",
+   "options": "Project Waybill",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "columns": 2,
+   "fieldname": "route",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Route",
+   "options": "Transport Route",
+   "reqd": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "columns": 1,
+   "fieldname": "route_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Route Type",
+   "options": "\nOneWay\nRoundTrip\nBackLoad"
+  },
+  {
+   "allow_on_submit": 1,
+   "columns": 2,
+   "fieldname": "activity",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Activity",
+   "options": "\nEmpty Collection\nEmpty Delivery\nFull Receive\nFull Collection\nFull Delivery\nPort Shuttling\nPull Out\nDamage Collection\nDamage Delivery\nDamage Return\nDamage Repair\nLive Loading\nInbound\nOutbound\nDirect"
+  },
+  {
+   "allow_on_submit": 1,
+   "columns": 2,
+   "fieldname": "loading",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Loading"
+  },
+  {
+   "allow_on_submit": 1,
+   "columns": 2,
+   "fieldname": "off_loading",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Off Loading"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-11-25 18:40:00.000000",
+ "modified_by": "Administrator",
+ "module": "fleeto",
+ "name": "Chargeable Route Detail",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [],
+ "quick_entry": 1,
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

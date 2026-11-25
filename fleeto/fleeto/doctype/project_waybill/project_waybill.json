@@ -40,6 +40,7 @@
   "start",
   "end",
   "monthly_items",
+  "chargeable_route_details",
   "section_break_fleet",
   "driver",
   "driver_name",
@@ -1084,6 +1085,13 @@
    "fieldtype": "Table",
    "label": "Monthly Items",
    "options": "Waybill Monthly Item"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "chargeable_route_details",
+   "fieldtype": "Table",
+   "label": "Chargeable Routes",
+   "options": "Chargeable Route Detail"
   }
  ],
  "grid_page_length": 50,

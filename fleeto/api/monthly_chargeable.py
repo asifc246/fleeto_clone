@@ -627,10 +627,12 @@ def _booking_container_row(so_doc, container_number: str) -> dict | None:
 	return None
 
 
-def _has_open_container_chargeable(
+def _has_container_chargeable(
 	project: str,
 	booking_number: str,
 	container_number: str,
+	*,
+	open_only: bool = True,
 	route: str | None = None,
 ) -> str | None:
 	params = {
@@ -650,6 +652,12 @@ def _has_open_container_chargeable(
 			)
 		"""
 		params["route"] = route
+	status_clause = "AND IFNULL(pwb.status, '') NOT IN ('Canceled', 'Cancel')"
+	if open_only:
+		status_clause = (
+			"AND IFNULL(pwb.status, '') NOT IN "
+			"('Canceled', 'Cancel', 'Delivered', 'Completed', 'Closed')"
+		)
 	rows = frappe.db.sql(
 		f"""
 		SELECT pwb.name
@@ -660,7 +668,7 @@ def _has_open_container_chargeable(
 			AND pwb.booking_number = %(booking)s
 			AND pwb.docstatus < 2
 			AND pwb.waybill_type = 'Chargeable'
-			AND IFNULL(pwb.status, '') NOT IN ('Canceled', 'Cancel', 'Delivered', 'Completed', 'Closed')
+			{status_clause}
 			AND UPPER(IFNULL(wmi.container_number, '')) = %(container)s
 			{route_clause}
 		ORDER BY pwb.creation DESC
@@ -671,12 +679,298 @@ def _has_open_container_chargeable(
 	return rows[0][0] if rows else None
 
 
-def _booking_route_snapshot(so_doc, project_doc, route: str) -> dict:
-	route = (route or "").strip()
-	route_snap = _fleet_route_snapshot(project_doc, route)
-	booking_route = _booking_route_row(so_doc, route)
+def _has_open_container_chargeable(
+	project: str,
+	booking_number: str,
+	container_number: str,
+	route: str | None = None,
+) -> str | None:
+	return _has_container_chargeable(
+		project,
+		booking_number,
+		container_number,
+		open_only=True,
+		route=route,
+	)
+
+
+def _find_open_container_chargeable_on_project(
+	project: str,
+	container_number: str,
+	*,
+	exclude: str | None = None,
+) -> dict | None:
+	project = (project or "").strip()
+	container = (container_number or "").strip().upper()
+	if not project or not container:
+		return None
+	rows = frappe.db.sql(
+		"""
+		SELECT pwb.name, pwb.booking_number, pwb.status, pwb.docstatus
+		FROM `tabProject Waybill` pwb
+		INNER JOIN `tabWaybill Monthly Item` wmi
+			ON wmi.parent = pwb.name AND wmi.parenttype = 'Project Waybill'
+		INNER JOIN `tabProject` p ON p.name = pwb.project
+		WHERE pwb.project = %(project)s
+			AND pwb.docstatus < 2
+			AND pwb.waybill_type = 'Chargeable'
+			AND IFNULL(p.custom_transportation_system, '') = 'Container Movement'
+			AND IFNULL(pwb.status, '') NOT IN
+				('Canceled', 'Cancel', 'Delivered', 'Completed', 'Closed')
+			AND UPPER(IFNULL(wmi.container_number, '')) = %(container)s
+			AND (%(exclude)s = '' OR pwb.name != %(exclude)s)
+		ORDER BY pwb.creation DESC
+		LIMIT 1
+		""",
+		{
+			"project": project,
+			"container": container,
+			"exclude": (exclude or "").strip(),
+		},
+		as_dict=True,
+	)
+	return rows[0] if rows else None
+
+
+CHARGEABLE_ROUTE_TABLE = "chargeable_route_details"
+
+
+def _route_detail_key(row) -> str:
+	route = (row.get("route") or row.get("route_master") or "").strip().upper()
+	return "|".join(
+		[
+			route,
+			(row.get("activity") or "").strip().upper(),
+			(row.get("loading") or "").strip().upper(),
+			(row.get("off_loading") or "").strip().upper(),
+		]
+	)
+
+
+def _refresh_waybill_route_totals(doc) -> None:
+	routes = doc.get("route_details") or []
+	if routes:
+		first = routes[0]
+		last = routes[-1]
+		if doc.meta.has_field("loading_location"):
+			doc.loading_location = first.get("loading") or ""
+		if doc.meta.has_field("delivery_location"):
+			doc.delivery_location = last.get("off_loading") or ""
+		if doc.meta.has_field("total_trip_km"):
+			doc.total_trip_km = sum(flt(row.get("km")) for row in routes)
+		if doc.meta.has_field("total_diesel_cost"):
+			doc.total_diesel_cost = sum(flt(row.get("diesel_amount")) for row in routes)
+		if doc.meta.has_field("total_trip_amount"):
+			doc.total_trip_amount = sum(flt(row.get("trip_amount")) for row in routes)
+		if doc.meta.has_field("legs"):
+			doc.legs = len(routes)
+	else:
+		if doc.meta.has_field("total_trip_km"):
+			doc.total_trip_km = 0
+		if doc.meta.has_field("legs"):
+			doc.legs = 0
+
+
+def _has_chargeable_route_table(doc=None) -> bool:
+	if doc is not None and hasattr(doc, "meta"):
+		return bool(doc.meta.has_field(CHARGEABLE_ROUTE_TABLE))
+	return bool(frappe.get_meta("Project Waybill").has_field(CHARGEABLE_ROUTE_TABLE))
+
+
+def _trip_waybills_used_by_chargeables(*, exclude_chargeable: str | None = None) -> set[str]:
+	if not frappe.db.exists("DocType", "Chargeable Route Detail"):
+		return set()
+	rows = frappe.db.sql(
+		"""
+		SELECT DISTINCT crd.source_waybill
+		FROM `tabChargeable Route Detail` crd
+		INNER JOIN `tabProject Waybill` pwb
+			ON pwb.name = crd.parent AND crd.parenttype = 'Project Waybill'
+		WHERE pwb.waybill_type = 'Chargeable'
+			AND pwb.docstatus < 2
+			AND IFNULL(pwb.status, '') NOT IN ('Canceled', 'Cancel')
+			AND IFNULL(crd.source_waybill, '') != ''
+			AND (%(exclude)s = '' OR pwb.name != %(exclude)s)
+		""",
+		{"exclude": (exclude_chargeable or "").strip()},
+		as_dict=True,
+	)
+	return {
+		(row.get("source_waybill") or "").strip()
+		for row in rows
+		if (row.get("source_waybill") or "").strip()
+	}
+
+
+def _chargeable_route_payload(snap: dict) -> dict:
+	route = (snap.get("route") or snap.get("route_master") or "").strip()
+	return {
+		"route": route,
+		"route_type": (snap.get("route_type") or "").strip(),
+		"activity": (snap.get("activity") or "").strip(),
+		"loading": (snap.get("loading") or "").strip(),
+		"off_loading": (snap.get("off_loading") or "").strip(),
+		"source_waybill": (snap.get("source_waybill") or "").strip(),
+	}
+
+
+def _merge_route_snaps_into_waybill(doc, route_snaps: list[dict]) -> int:
+	if not _has_chargeable_route_table(doc):
+		frappe.throw(
+			_("Chargeable Routes table is missing. Run migrate, then try again."),
+			title=_("Schema Missing"),
+		)
+	existing = {_route_detail_key(row) for row in (doc.get(CHARGEABLE_ROUTE_TABLE) or [])}
+	added = 0
+	for snap in route_snaps or []:
+		payload = _chargeable_route_payload(snap)
+		key = _route_detail_key(payload)
+		if not payload.get("route") or key in existing:
+			continue
+		doc.append(CHARGEABLE_ROUTE_TABLE, payload)
+		existing.add(key)
+		added += 1
+	return added
+
+
+def _snapshot_from_waybill_route_row(row) -> dict:
+	route = (row.get("route_master") or row.get("route") or "").strip()
+	source = (row.get("waybill") or row.get("source_waybill") or "").strip()
+	return {
+		"route": route,
+		"route_master": route,
+		"route_type": (row.get("route_type") or "").strip(),
+		"activity": (row.get("activity") or "").strip(),
+		"loading": (row.get("loading") or "").strip(),
+		"off_loading": (row.get("off_loading") or "").strip(),
+		"source_waybill": source,
+	}
+
+
+def _trip_waybill_route_snapshots_for_container(
+	project: str,
+	container_number: str,
+	*,
+	booking_number: str | None = None,
+	exclude_chargeable: str | None = None,
+) -> list[dict]:
+	project = (project or "").strip()
+	container = (container_number or "").strip().upper()
+	if not project or not container:
+		return []
+
+	params = {
+		"project": project,
+		"container": container,
+		"booking": (booking_number or "").strip(),
+	}
+	booking_clause = ""
+	if params["booking"]:
+		booking_clause = "AND IFNULL(pwb.booking_number, '') = %(booking)s"
+
+	used = _trip_waybills_used_by_chargeables(exclude_chargeable=exclude_chargeable)
+	used_clause = ""
+	if used:
+		params["used_waybills"] = list(used)
+		used_clause = "AND pwb.name NOT IN %(used_waybills)s"
+
+	rows = frappe.db.sql(
+		f"""
+		SELECT
+			rd.route_master,
+			rd.loading,
+			rd.off_loading,
+			rd.route_type,
+			rd.activity,
+			pwb.name AS waybill,
+			pwb.creation AS waybill_creation,
+			rd.idx AS route_idx
+		FROM `tabProject Waybill` pwb
+		INNER JOIN `tabWaybill Container` wc
+			ON wc.parent = pwb.name AND wc.parenttype = 'Project Waybill'
+		INNER JOIN `tabRoute Details` rd
+			ON rd.parent = pwb.name AND rd.parenttype = 'Project Waybill'
+		WHERE pwb.project = %(project)s
+			AND pwb.docstatus = 1
+			AND IFNULL(pwb.waybill_type, '') != 'Chargeable'
+			AND UPPER(IFNULL(wc.container_number, '')) = %(container)s
+			AND IFNULL(rd.route_master, '') != ''
+			{booking_clause}
+			{used_clause}
+		ORDER BY pwb.creation ASC, rd.idx ASC
+		""",
+		params,
+		as_dict=True,
+	)
+
+	snaps: list[dict] = []
+	seen: set[str] = set()
+	for row in rows:
+		snap = _snapshot_from_waybill_route_row(row)
+		key = _route_detail_key(snap)
+		if key in seen:
+			continue
+		seen.add(key)
+		snaps.append(snap)
+	return snaps
+
+
+def _apply_container_path_price(doc, container_number: str, matched_rate: dict | None) -> bool:
+	if not matched_rate:
+		return False
+	container_number = (container_number or "").strip()
+	wanted = container_number.upper()
+	item = (matched_rate.get("item") or "").strip()
+	rate = flt(matched_rate.get("rate"))
+	container_type = _norm_container_type(matched_rate.get("container_type") or "") or ""
+	updated = False
+	for row in doc.get("monthly_items") or []:
+		number = (row.get("container_number") or "").strip()
+		if number.upper() != wanted:
+			continue
+		row.item = item
+		row.rate = rate
+		if container_type:
+			row.container_type = container_type
+		updated = True
+	if not updated:
+		doc.append(
+			"monthly_items",
+			{
+				"item": item,
+				"rate": rate,
+				"container_number": container_number,
+				"container_type": container_type,
+			},
+		)
+		updated = True
+	return updated
+
+
+def _booking_has_chargeable_for_containers(
+	project: str,
+	booking_number: str,
+	container_numbers: list[str],
+) -> bool:
+	for container_number in container_numbers or []:
+		if _has_container_chargeable(
+			project,
+			booking_number,
+			container_number,
+			open_only=False,
+		):
+			return True
+	return False
+
+
+def _snapshot_from_booking_route_row(project_doc, booking_route) -> dict:
+	route = (
+		(booking_route.get("project_route") or booking_route.get("route_master") or "").strip()
+		if booking_route
+		else ""
+	)
+	route_snap = _fleet_route_snapshot(project_doc, route) if route else {"route_master": ""}
 	if not booking_route:
-		route_snap["route_master"] = route
 		return route_snap
 	return {
 		"route_master": route,
@@ -696,6 +990,85 @@ def _booking_route_snapshot(so_doc, project_doc, route: str) -> dict:
 		"revenue": flt(route_snap.get("revenue")),
 		"lolo": flt(route_snap.get("lolo")),
 	}
+
+
+def _booking_route_snapshot(so_doc, project_doc, route: str) -> dict:
+	route = (route or "").strip()
+	booking_route = _booking_route_row(so_doc, route)
+	if not booking_route:
+		route_snap = _fleet_route_snapshot(project_doc, route)
+		route_snap["route_master"] = route
+		return route_snap
+	return _snapshot_from_booking_route_row(project_doc, booking_route)
+
+
+def _parse_route_row_names(routes) -> list[str]:
+	if routes is None or routes == "":
+		return []
+	if isinstance(routes, str):
+		try:
+			parsed = json.loads(routes)
+			if isinstance(parsed, list):
+				routes = parsed
+			else:
+				routes = [p.strip() for p in routes.split(",") if p.strip()]
+		except Exception:
+			routes = [p.strip() for p in routes.split(",") if p.strip()]
+	out: list[str] = []
+	seen: set[str] = set()
+	for value in routes or []:
+		name = (value or "").strip() if isinstance(value, str) else (str(value or "")).strip()
+		if not name or name in seen:
+			continue
+		seen.add(name)
+		out.append(name)
+	return out
+
+
+def _selected_booking_route_snapshots(so_doc, project_doc, route_row_names: list[str]) -> list[dict]:
+	wanted = {(n or "").strip() for n in (route_row_names or []) if (n or "").strip()}
+	if not wanted:
+		return []
+	snaps: list[dict] = []
+	found: set[str] = set()
+	for row in so_doc.get("custom_route_details") or []:
+		row_name = (row.get("name") or "").strip()
+		if not row_name or row_name not in wanted:
+			continue
+		route = (row.get("project_route") or row.get("route_master") or "").strip()
+		if not route:
+			continue
+		snaps.append(_snapshot_from_booking_route_row(project_doc, row))
+		found.add(row_name)
+	missing = wanted - found
+	if missing:
+		frappe.throw(
+			_("Route selection not found on this booking: {0}").format(", ".join(sorted(missing))),
+			title=_("Invalid Routes"),
+		)
+	return snaps
+
+
+def _booking_route_rows_for_ui(so_doc) -> list[dict]:
+	rows = []
+	for idx, row in enumerate(so_doc.get("custom_route_details") or []):
+		route = (row.get("project_route") or row.get("route_master") or "").strip()
+		if not route:
+			continue
+		rows.append(
+			{
+				"name": (row.get("name") or "").strip() or f"row-{idx}",
+				"project_route": route,
+				"route_name": (row.get("route_name") or "").strip(),
+				"activity": (row.get("activity") or "").strip(),
+				"loading": (row.get("loading") or "").strip(),
+				"off_loading": (row.get("off_loading") or "").strip(),
+				"diesel_amount": flt(row.get("diesel_amount")),
+				"trip_amount": flt(row.get("trip_amount")),
+				"km": flt(row.get("km")),
+			}
+		)
+	return rows
 
 
 def _fleet_route_snapshot(project_doc, route: str) -> dict:
@@ -1518,7 +1891,7 @@ def get_container_chargeable_create_context(
 		}
 	)
 	containers = []
-	for row in so.get("custom_containers") or []:
+	for idx, row in enumerate(so.get("custom_containers") or []):
 		number = (row.get("container_number") or row.get("container_no") or "").strip()
 		if not number:
 			continue
@@ -1533,8 +1906,10 @@ def get_container_chargeable_create_context(
 				operation_type=selected_op,
 				trip_category=selected_trip,
 			)
+		open_row = _find_open_container_chargeable_on_project(project, number)
 		containers.append(
 			{
+				"name": (row.get("name") or "").strip() or f"container-{idx}",
 				"container_number": number,
 				"container_type": container_type,
 				"container_weight": cint(row.get("container_weight") or 1000),
@@ -1542,8 +1917,12 @@ def get_container_chargeable_create_context(
 				"has_rate": bool(matched),
 				"matched_rate": flt(matched.get("rate")) if matched else 0,
 				"matched_route": (matched.get("route") or "").strip() if matched else "",
+				"open_chargeable": (open_row or {}).get("name") or "",
+				"open_chargeable_booking": (open_row or {}).get("booking_number") or "",
 			}
 		)
+
+	booking_route_rows = _booking_route_rows_for_ui(so)
 
 	return {
 		"sales_order": sales_order,
@@ -1556,6 +1935,7 @@ def get_container_chargeable_create_context(
 		"rated_routes": rated_routes,
 		"rated_types": rated_types,
 		"booking_routes": booking_routes,
+		"booking_route_rows": booking_route_rows,
 		"containers": containers,
 		"container_item": _container_contract_item(raw),
 		"rates": container_rates,
@@ -1628,6 +2008,8 @@ def create_container_chargeable_waybills(
 	submit: int | str | None = 0,
 	trip_category: str | None = None,
 	operation_type: str | None = None,
+	update_path_price: int | str | None = 0,
+	**_kwargs,
 ):
 	sales_order = (sales_order or "").strip()
 	if not sales_order:
@@ -1652,6 +2034,11 @@ def create_container_chargeable_waybills(
 		frappe.throw(
 			_("Create Container Chargeable Waybills is only for Container Movement projects."),
 			title=_("Unsupported Transportation System"),
+		)
+	if not _has_chargeable_route_table():
+		frappe.throw(
+			_("Chargeable Routes table is missing. Run migrate, then try again."),
+			title=_("Schema Missing"),
 		)
 
 	project_doc = frappe.get_doc("Project", project)
@@ -1680,11 +2067,6 @@ def create_container_chargeable_waybills(
 	selected_trip = match_opt.get("trip_category") or selected_trip or DEFAULT_TRIP_CATEGORY
 	selected_op = match_opt.get("operation_type") or selected_op
 
-	booking_routes = _booking_route_names(so)
-	for route_name in booking_routes:
-		if not frappe.db.exists("Transport Route", route_name):
-			frappe.throw(_("Transport Route {0} was not found.").format(route_name))
-
 	customer = (so.customer or project_doc.customer or "").strip()
 	company = (so.company or project_doc.company or "").strip()
 	if not customer:
@@ -1696,14 +2078,11 @@ def create_container_chargeable_waybills(
 	if not selected:
 		frappe.throw(_("Select at least one container."))
 
-	route_snaps = (
-		[_booking_route_snapshot(so, project_doc, name) for name in booking_routes]
-		if booking_routes
-		else []
-	)
 	created: list[str] = []
+	updated: list[dict] = []
 	skipped: list[dict] = []
 	do_submit = int(submit or 0)
+	do_update_price = int(update_path_price or 0)
 
 	for container_number in selected:
 		booking_container = _booking_container_row(so, container_number)
@@ -1746,9 +2125,40 @@ def create_container_chargeable_waybills(
 			)
 			continue
 
-		open_name = _has_open_container_chargeable(project, sales_order, container_number)
+		container_no = (
+			booking_container.get("container_number")
+			or booking_container.get("container_no")
+			or container_number
+		).strip()
+
+		open_row = _find_open_container_chargeable_on_project(project, container_no)
+		open_name = (open_row.get("name") or "").strip() if open_row else ""
+		route_snaps = _trip_waybill_route_snapshots_for_container(
+			project,
+			container_no,
+			booking_number=sales_order,
+			exclude_chargeable=open_name or None,
+		)
+
 		if open_name:
-			skipped.append({"container": container_number, "reason": "open", "waybill": open_name})
+			doc = frappe.get_doc("Project Waybill", open_name)
+			added = _merge_route_snaps_into_waybill(doc, route_snaps)
+			price_changed = False
+			if do_update_price and matched:
+				price_payload = dict(matched)
+				price_payload["container_type"] = container_type
+				price_changed = _apply_container_path_price(doc, container_no, price_payload)
+			doc.flags.ignore_mandatory = True
+			doc.save()
+			updated.append(
+				{
+					"container": container_no,
+					"waybill": doc.name,
+					"booking": (open_row.get("booking_number") or "").strip(),
+					"routes_added": added,
+					"path_price_updated": price_changed,
+				}
+			)
 			continue
 
 		doc = frappe.new_doc("Project Waybill")
@@ -1768,27 +2178,7 @@ def create_container_chargeable_waybills(
 			op = (so.get("custom_operation_type") or "").strip()
 			doc.operation_type = op.upper() if op else None
 
-		container_no = (
-			booking_container.get("container_number")
-			or booking_container.get("container_no")
-			or container_number
-		).strip()
-
-		for route_snap in route_snaps:
-			doc.append("route_details", dict(route_snap))
-
-		if route_snaps:
-			first_snap = route_snaps[0]
-			last_snap = route_snaps[-1]
-			doc.loading_location = first_snap.get("loading") or ""
-			doc.delivery_location = last_snap.get("off_loading") or ""
-			doc.total_trip_km = sum(flt(row.get("km")) for row in route_snaps)
-			doc.total_diesel_cost = sum(flt(row.get("diesel_amount")) for row in route_snaps)
-			doc.total_trip_amount = sum(flt(row.get("trip_amount")) for row in route_snaps)
-			doc.legs = len(route_snaps)
-		else:
-			doc.total_trip_km = flt((matched or {}).get("km"))
-			doc.legs = 0
+		_merge_route_snaps_into_waybill(doc, route_snaps)
 
 		for rate_row in matched_rates:
 			doc.append(
@@ -1810,12 +2200,13 @@ def create_container_chargeable_waybills(
 
 	return {
 		"created": created,
+		"updated": updated,
 		"skipped": skipped,
-		"routes": booking_routes,
 		"route": city_path,
 		"trip_category": selected_trip,
 		"operation_type": selected_op,
 		"submitted": bool(do_submit),
+		"update_path_price": bool(do_update_price),
 	}
 
 
@@ -1926,6 +2317,8 @@ def _find_sibling_bookings_for_containers(
 
 	siblings = []
 	for booking, entry in by_booking.items():
+		if _booking_has_chargeable_for_containers(project, booking, entry.get("containers") or []):
+			continue
 		so = frappe.get_doc("Sales Order", booking)
 		entry["operation_type"] = _booking_operation_type(so) or entry["operation_type"]
 		entry["routes"] = _booking_route_preview(so)
@@ -1968,6 +2361,59 @@ def _apply_booking_routes_to_waybill(doc, so_doc, project_doc) -> list[dict]:
 	return route_snaps
 
 
+def _trip_route_preview_for_containers(
+	project: str,
+	containers: list[str],
+	*,
+	exclude_chargeable: str | None = None,
+) -> list[dict]:
+	preview = []
+	seen = set()
+	for container in containers or []:
+		for snap in _trip_waybill_route_snapshots_for_container(
+			project,
+			container,
+			exclude_chargeable=exclude_chargeable,
+		):
+			key = _route_detail_key(snap)
+			if key in seen:
+				continue
+			seen.add(key)
+			preview.append(
+				{
+					"route": snap.get("route") or "",
+					"route_name": snap.get("route") or "",
+					"route_type": snap.get("route_type") or "",
+					"activity": snap.get("activity") or "",
+					"loading": snap.get("loading") or "",
+					"off_loading": snap.get("off_loading") or "",
+					"container": container,
+					"source_waybill": snap.get("source_waybill") or "",
+				}
+			)
+	return preview
+
+
+def _chargeable_routes_preview(doc) -> list[dict]:
+	rows = []
+	for row in doc.get(CHARGEABLE_ROUTE_TABLE) or []:
+		route = (row.get("route") or "").strip()
+		if not route:
+			continue
+		rows.append(
+			{
+				"route": route,
+				"route_name": route,
+				"route_type": (row.get("route_type") or "").strip(),
+				"activity": (row.get("activity") or "").strip(),
+				"loading": (row.get("loading") or "").strip(),
+				"off_loading": (row.get("off_loading") or "").strip(),
+				"source_waybill": (row.get("source_waybill") or "").strip(),
+			}
+		)
+	return rows
+
+
 @frappe.whitelist()
 def get_cm_chargeable_route_check(waybill: str | None = None):
 	waybill = (waybill or "").strip()
@@ -1978,12 +2424,11 @@ def get_cm_chargeable_route_check(waybill: str | None = None):
 
 	doc = frappe.get_doc("Project Waybill", waybill)
 	_assert_cm_chargeable_waybill(doc)
-
-	booking = (doc.get("booking_number") or "").strip()
-	if not booking:
-		frappe.throw(_("Set Booking Number on this waybill first."))
-	if not frappe.db.exists("Sales Order", booking):
-		frappe.throw(_("Booking {0} was not found.").format(booking))
+	if not _has_chargeable_route_table(doc):
+		frappe.throw(
+			_("Chargeable Routes table is missing. Run migrate, then try again."),
+			title=_("Schema Missing"),
+		)
 
 	containers = _waybill_monthly_container_numbers(doc)
 	if not containers:
@@ -1993,17 +2438,25 @@ def get_cm_chargeable_route_check(waybill: str | None = None):
 		)
 
 	project = (doc.get("project") or "").strip()
-	so = frappe.get_doc("Sales Order", booking)
-	siblings = _find_sibling_bookings_for_containers(project, containers, booking)
+	booking = (doc.get("booking_number") or "").strip()
+	trip_routes = _trip_route_preview_for_containers(
+		project,
+		containers,
+		exclude_chargeable=doc.name,
+	)
+	current_routes = _chargeable_routes_preview(doc)
+	current_keys = {_route_detail_key(row) for row in current_routes}
+	missing = [row for row in trip_routes if _route_detail_key(row) not in current_keys]
 
 	return {
 		"waybill": doc.name,
 		"project": project,
 		"booking": booking,
-		"booking_operation_type": _booking_operation_type(so),
 		"containers": containers,
-		"current_routes": _booking_route_preview(so),
-		"siblings": siblings,
+		"current_routes": current_routes,
+		"trip_routes": trip_routes,
+		"missing_routes": missing,
+		"siblings": [],
 	}
 
 
@@ -2017,12 +2470,11 @@ def update_cm_chargeable_routes_from_booking(waybill: str | None = None):
 
 	doc = frappe.get_doc("Project Waybill", waybill)
 	_assert_cm_chargeable_waybill(doc)
-
-	booking = (doc.get("booking_number") or "").strip()
-	if not booking:
-		frappe.throw(_("Set Booking Number on this waybill first."))
-	if not frappe.db.exists("Sales Order", booking):
-		frappe.throw(_("Booking {0} was not found.").format(booking))
+	if not _has_chargeable_route_table(doc):
+		frappe.throw(
+			_("Chargeable Routes table is missing. Run migrate, then try again."),
+			title=_("Schema Missing"),
+		)
 
 	containers = _waybill_monthly_container_numbers(doc)
 	if not containers:
@@ -2032,26 +2484,54 @@ def update_cm_chargeable_routes_from_booking(waybill: str | None = None):
 		)
 
 	project = (doc.get("project") or "").strip()
-	siblings = _find_sibling_bookings_for_containers(project, containers, booking)
-	if not siblings:
+	all_snaps: list[dict] = []
+	seen: set[str] = set()
+	for container in containers:
+		for snap in _trip_waybill_route_snapshots_for_container(
+			project,
+			container,
+			exclude_chargeable=doc.name,
+		):
+			key = _route_detail_key(snap)
+			if key in seen:
+				continue
+			seen.add(key)
+			all_snaps.append(snap)
+
+	if not all_snaps:
 		frappe.throw(
 			_(
-				"No other same-project booking shares container(s) {0}. There are no more routes to update for this container."
+				"No available submitted trip Project Waybill routes for container(s) {0} "
+				"(unused by another chargeable)."
 			).format(", ".join(containers)),
 			title=_("No Update Needed"),
 		)
 
-	so = frappe.get_doc("Sales Order", booking)
-	project_doc = frappe.get_doc("Project", project) if project else frappe._dict()
-	route_snaps = _apply_booking_routes_to_waybill(doc, so, project_doc)
+	added = _merge_route_snaps_into_waybill(doc, all_snaps)
+	if not added:
+		frappe.throw(
+			_("Chargeable Routes already include all available trip waybill routes for these containers."),
+			title=_("No Update Needed"),
+		)
 
 	doc.flags.ignore_mandatory = True
 	doc.save()
 
 	return {
 		"waybill": doc.name,
-		"booking": booking,
-		"route_count": len(route_snaps),
-		"routes": _booking_route_preview(so),
-		"siblings": siblings,
+		"booking": (doc.get("booking_number") or "").strip(),
+		"route_count": added,
+		"routes": [
+			{
+				"route": snap.get("route") or "",
+				"route_name": snap.get("route") or "",
+				"route_type": snap.get("route_type") or "",
+				"activity": snap.get("activity") or "",
+				"loading": snap.get("loading") or "",
+				"off_loading": snap.get("off_loading") or "",
+				"source_waybill": snap.get("source_waybill") or "",
+			}
+			for snap in all_snaps
+		],
+		"siblings": [],
 	}
