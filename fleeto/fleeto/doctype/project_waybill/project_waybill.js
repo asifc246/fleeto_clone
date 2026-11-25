@@ -133,6 +133,7 @@ frappe.ui.form.on("Project Waybill", {
 		build_route_snapshot(frm);
 
 		setup_trip_expense_actions(frm);
+		setup_cm_chargeable_route_actions(frm);
 		set_fleet_queries(frm);
 		setup_way_bill_status_ui(frm);
 		setup_waybill_cancel_ui(frm);
@@ -247,6 +248,7 @@ frappe.ui.form.on("Project Waybill", {
 		lock_posted_trip_money_adjustments(frm);
 		build_trip_money_adjustment_snapshot(frm);
 		setup_trip_money_adjustment_buttons(frm);
+		set_diesel_tab_visibility(frm);
 		load_project_expense_perm_settings(frm);
 	},
 
@@ -544,6 +546,7 @@ frappe.ui.form.on("Project Waybill", {
 
 		set_fleet_queries(frm);
 		setup_trip_expense_actions(frm);
+		setup_cm_chargeable_route_actions(frm);
 	},
 
 	project(frm) {
@@ -1623,13 +1626,51 @@ function get_diesel_tab_node(frm) {
 	return diesel_tab.wrapper.jquery ? diesel_tab.wrapper.get(0) : diesel_tab.wrapper;
 }
 
+function is_chargeable_waybill(frm) {
+	return (frm.doc.waybill_type || "").trim() === "Chargeable";
+}
+
+function get_diesel_tab(frm) {
+	return (frm.layout?.tabs || []).find((tab) => tab.df?.fieldname === "diesel_adjustment_tab");
+}
+
+function set_diesel_tab_visibility(frm) {
+	const hide = is_chargeable_waybill(frm);
+	const diesel_tab = get_diesel_tab(frm);
+	const df =
+		diesel_tab?.df ||
+		frappe.meta.get_docfield("Project Waybill", "diesel_adjustment_tab", frm.doc?.name);
+	if (df) {
+		df.hidden = hide ? 1 : 0;
+	}
+	if (diesel_tab) {
+		if (hide && typeof diesel_tab.is_active === "function" && diesel_tab.is_active()) {
+			const other = (frm.layout?.tabs || []).find((tab) => tab !== diesel_tab && !tab.hidden);
+			if (other && typeof other.set_active === "function") {
+				other.set_active();
+			}
+		}
+		if (typeof diesel_tab.refresh === "function") {
+			diesel_tab.refresh();
+		} else if (typeof diesel_tab.toggle === "function") {
+			diesel_tab.toggle(!hide);
+		}
+	}
+	$(frm.wrapper)
+		.find('.form-tabs [data-fieldname="diesel_adjustment_tab"]')
+		.closest(".nav-item")
+		.toggleClass("hide", hide)
+		.toggleClass("show", !hide);
+}
+
 function setup_diesel_tab_ui(frm) {
+	set_diesel_tab_visibility(frm);
+	if (is_chargeable_waybill(frm)) return;
+
 	const tab_node = get_diesel_tab_node(frm);
 	if (!tab_node) return;
 
-	const diesel_tab = (frm.layout?.tabs || []).find(
-		(tab) => tab.df.fieldname === "diesel_adjustment_tab",
-	);
+	const diesel_tab = get_diesel_tab(frm);
 	const tab_label = __("Trip and Diesel");
 	if (diesel_tab) {
 		diesel_tab.df.label = tab_label;
@@ -2024,6 +2065,7 @@ function clear_chargeable_waybill_menu_buttons(frm) {
 	const viewLabel = __("View Trip Expenses");
 	const claimsLabel = __("Expense Claims");
 	const movementLabel = __("Container Movement");
+	const checkRoutesLabel = __("Check / Update Routes");
 	frm.remove_custom_button(createLabel, __("Create"));
 	frm.remove_custom_button(createLabel);
 	frm.remove_custom_button(__("EIR"), __("Create"));
@@ -2038,6 +2080,139 @@ function clear_chargeable_waybill_menu_buttons(frm) {
 	frm.remove_custom_button(__("Unlock Tables"), __("Actions"));
 	frm.remove_custom_button(__("Mark Diesel Paid"), __("Pay"));
 	frm.remove_custom_button(__("Mark Diesel Paid"));
+	frm.remove_custom_button(checkRoutesLabel, __("Actions"));
+	frm.remove_custom_button(checkRoutesLabel);
+}
+
+function setup_cm_chargeable_route_actions(frm) {
+	const checkRoutesLabel = __("Check / Update Routes");
+	frm.remove_custom_button(checkRoutesLabel, __("Actions"));
+	frm.remove_custom_button(checkRoutesLabel);
+	if (frm.is_new() || frm.doc.docstatus === 2) return;
+	if (!is_container_movement_chargeable_waybill(frm)) return;
+
+	frm.add_custom_button(checkRoutesLabel, () => open_cm_chargeable_route_check_dialog(frm), __(
+		"Actions",
+	));
+}
+
+function format_cm_route_preview_rows(routes) {
+	const rows = routes || [];
+	if (!rows.length) {
+		return `<div class="text-muted">${__("No routes on this booking.")}</div>`;
+	}
+	return `<ul class="mb-0 pl-3">${rows
+		.map((row) => {
+			const route = frappe.utils.escape_html(row.route_name || row.route || "-");
+			const activity = frappe.utils.escape_html(row.activity || "-");
+			const loading = frappe.utils.escape_html(row.loading || "-");
+			const off = frappe.utils.escape_html(row.off_loading || "-");
+			return `<li><b>${route}</b> · ${activity} · ${loading} → ${off}</li>`;
+		})
+		.join("")}</ul>`;
+}
+
+function open_cm_chargeable_route_check_dialog(frm) {
+	if (frm.is_new() || frm.is_dirty()) {
+		frappe.msgprint(__("Save the Project Waybill first."));
+		return;
+	}
+	frappe.call({
+		method: "fleeto.api.monthly_chargeable.get_cm_chargeable_route_check",
+		args: { waybill: frm.doc.name },
+		freeze: true,
+		freeze_message: __("Checking bookings..."),
+		callback(r) {
+			const ctx = r.message || {};
+			const siblings = ctx.siblings || [];
+			const containers = (ctx.containers || [])
+				.map((c) => frappe.utils.escape_html(c))
+				.join(", ");
+
+			if (!siblings.length) {
+				frappe.msgprint({
+					title: __("Check / Update Routes"),
+					indicator: "blue",
+					message: __(
+						"No other same-project booking shares container(s) {0}. There are no more routes to update for this container.",
+						[containers || "-"],
+					),
+				});
+				return;
+			}
+
+			const booking_op = frappe.utils.escape_html(
+				ctx.booking_operation_type || __("Any"),
+			);
+			const sibling_html = siblings
+				.map((sib) => {
+					const op = frappe.utils.escape_html(sib.operation_type || __("Any"));
+					const shared = (sib.containers || [])
+						.map((c) => frappe.utils.escape_html(c))
+						.join(", ");
+					return `<div class="mb-2 p-2 rounded" style="background:#fff7ed; border:1px solid #fdba74;">
+						<div><b>${frappe.utils.escape_html(sib.booking || "")}</b> · ${op}</div>
+						<div class="text-muted small">${__("Shared containers")}: ${shared}</div>
+						${format_cm_route_preview_rows(sib.routes)}
+					</div>`;
+				})
+				.join("");
+
+			const dialog = new frappe.ui.Dialog({
+				title: __("Check / Update Routes"),
+				size: "large",
+				fields: [
+					{
+						fieldname: "summary",
+						fieldtype: "HTML",
+					},
+				],
+				primary_action_label: __("Update Routes"),
+				primary_action() {
+					dialog.hide();
+					frappe.call({
+						method: "fleeto.api.monthly_chargeable.update_cm_chargeable_routes_from_booking",
+						args: { waybill: frm.doc.name },
+						freeze: true,
+						freeze_message: __("Updating routes from booking..."),
+						callback(res) {
+							const result = res.message || {};
+							frm.reload_doc().then(() => {
+								frappe.show_alert({
+									message: __(
+										"Updated {0} route(s) from booking {1}.",
+										[
+											cint(result.route_count),
+											result.booking || ctx.booking || "",
+										],
+									),
+									indicator: "green",
+								});
+							});
+						},
+					});
+				},
+			});
+			dialog.fields_dict.summary.$wrapper.html(`
+				<div class="mb-3">
+					<div><b>${__("Containers")}:</b> ${containers || "-"}</div>
+					<div><b>${__("Linked booking")}:</b> ${frappe.utils.escape_html(
+						ctx.booking || "",
+					)} · ${booking_op}</div>
+				</div>
+				<div class="mb-2 font-weight-bold">${__("Routes on linked booking")}</div>
+				<div class="mb-3 p-2 rounded" style="background:#f8fafc; border:1px solid #e2e8f0;">
+					${format_cm_route_preview_rows(ctx.current_routes)}
+				</div>
+				<div class="mb-2 font-weight-bold">${__("Other bookings (same project + container)")}</div>
+				${sibling_html}
+				<div class="text-muted small mt-2">${__(
+					"Update replaces Route Details from the linked booking only. Booking Number and pricing are not changed.",
+				)}</div>
+			`);
+			dialog.show();
+		},
+	});
 }
 
 function setup_trip_expense_actions(frm) {
@@ -6601,7 +6776,9 @@ function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
 		const is_cm_chargeable =
 			(system || "").trim() === "Container Movement" &&
 			(frm.doc.waybill_type || "").trim() === "Chargeable";
+		set_diesel_tab_visibility(frm);
 		const project_hidden = frm._fleeto_project_hidden_waybill_fields || {};
+		const is_chargeable = is_chargeable_waybill(frm);
 		["vehicle", "driver", "truck_driver_assign", "transporter", "outsource_transport"].forEach(
 			(fieldname) => {
 				if (!frm.fields_dict[fieldname]) return;
@@ -6611,7 +6788,9 @@ function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
 					return;
 				}
 				const meta = frappe.meta.get_docfield("Project Waybill", fieldname) || {};
-				frm.set_df_property(fieldname, "reqd", cint(meta.reqd));
+				const fleet_optional =
+					is_chargeable && (fieldname === "vehicle" || fieldname === "driver");
+				frm.set_df_property(fieldname, "reqd", fleet_optional ? 0 : cint(meta.reqd));
 				frm.set_df_property(
 					fieldname,
 					"hidden",
@@ -6674,9 +6853,39 @@ function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
 			);
 			frm.set_df_property(fieldname, "hidden", project_hidden[fieldname] ? 1 : meta_hidden);
 		});
+
+		["containers", "container_qty"].forEach((fieldname) => {
+			if (!frm.fields_dict[fieldname]) return;
+			if (is_cm_chargeable) {
+				frm.set_df_property(fieldname, "hidden", 1);
+				return;
+			}
+			const meta_hidden = cint(
+				frappe.meta.get_docfield("Project Waybill", fieldname)?.hidden,
+			);
+			frm.set_df_property(fieldname, "hidden", project_hidden[fieldname] ? 1 : meta_hidden);
+		});
+
+		if (frm.fields_dict.monthly_items) {
+			frm.set_df_property(
+				"monthly_items",
+				"label",
+				is_cm_chargeable ? __("Pricing for Container Movements") : __("Monthly Items"),
+			);
+			const grid = frm.fields_dict.monthly_items.grid;
+			if (grid && typeof grid.update_docfield_property === "function") {
+				["container_number", "container_type"].forEach((fn) => {
+					grid.update_docfield_property(fn, "hidden", is_cm_chargeable ? 0 : 1);
+					grid.update_docfield_property(fn, "in_list_view", is_cm_chargeable ? 1 : 0);
+				});
+				grid.refresh();
+			}
+		}
+
 		if (typeof set_fleet_queries === "function") {
 			set_fleet_queries(frm);
 		}
+		setup_cm_chargeable_route_actions(frm);
 	};
 
 	if (
@@ -6699,6 +6908,7 @@ function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
 
 function apply_project_field_visibility(frm) {
 	reset_all_fields_visibility(frm);
+	set_diesel_tab_visibility(frm);
 
 	if (!frm.doc.project) {
 		frm._fleeto_transportation_system = "";
