@@ -109,6 +109,26 @@ def get_data(filters):
         conditions.append("pw.customer_po LIKE %(customer_po)s")
         values["customer_po"] = f"%{filters.get('customer_po').strip()}%"
 
+    # فحص وجود الحاوية في containers أو monthly_items
+    has_container_filter = bool(filters.get("container_number") and filters.get("container_number").strip())
+    if has_container_filter:
+        conditions.append("""
+            (
+                EXISTS (
+                    SELECT 1 FROM `tabWaybill Container` wc 
+                    WHERE wc.parent = pw.name 
+                      AND (wc.container_number LIKE %(cno)s OR wc.name LIKE %(cno)s)
+                )
+                OR
+                EXISTS (
+                    SELECT 1 FROM `tabWaybill Monthly Item` mi 
+                    WHERE mi.parent = pw.name 
+                      AND (mi.container_number LIKE %(cno)s OR mi.name LIKE %(cno)s)
+                )
+            )
+        """)
+        values["cno"] = f"%{filters.get('container_number').strip()}%"
+
     if filters.get("transportation_system"):
         conditions.append("proj.custom_transportation_system = %(transportation_system)s")
         values["transportation_system"] = filters.get("transportation_system")
@@ -159,6 +179,46 @@ def get_data(filters):
         cwb_expenses = cwb_diesel + cwb_trip_money
         cwb_profit = cwb_revenue - cwb_expenses
 
+        # استعلام يدمج الحاويات من Waybill Container و Waybill Monthly Item
+        c_filter_sql = ""
+        c_params = {"parent": cwb.name}
+        if has_container_filter:
+            c_filter_sql = " AND container_number LIKE %(cno)s"
+            c_params["cno"] = f"%{filters.get('container_number').strip()}%"
+
+        containers = frappe.db.sql(f"""
+            SELECT 
+                container_number,
+                MAX(container_type) as container_type,
+                MAX(container_seal) as container_seal,
+                SUM(item_rate) as item_rate
+            FROM (
+                SELECT 
+                    container_number, 
+                    container_type, 
+                    container_seal,
+                    0 as item_rate
+                FROM `tabWaybill Container`
+                WHERE parent = %(parent)s AND IFNULL(container_number, '') != ''
+
+                UNION ALL
+
+                SELECT 
+                    container_number, 
+                    container_type, 
+                    '' as container_seal,
+                    IFNULL(rate, 0) as item_rate
+                FROM `tabWaybill Monthly Item`
+                WHERE parent = %(parent)s AND IFNULL(container_number, '') != ''
+            ) unified_containers
+            WHERE 1=1 {c_filter_sql}
+            GROUP BY container_number
+        """, c_params, as_dict=True)
+
+        # التخطي فقط لو كان هناك فلتر للحاوية ولم توجد في أي من الجدولين
+        if has_container_filter and not containers:
+            continue
+
         # المستوى 0: البوليصة الأساسية
         data.append({
             "node_id": cwb_node_id,
@@ -180,45 +240,70 @@ def get_data(filters):
             "indent": 0
         })
 
-        container_cond = ""
-        c_params = {"parent": cwb.name}
-        if filters.get("container_number"):
-            container_cond = " AND (container_number LIKE %(cno)s OR name LIKE %(cno)s)"
-            c_params["cno"] = f"%{filters.get('container_number')}%"
-
-        containers = frappe.db.sql(f"""
-            SELECT name, container_number, container_type, container_seal
-            FROM `tabWaybill Container`
-            WHERE parent = %(parent)s {container_cond}
-            ORDER BY idx ASC
-        """, c_params, as_dict=True)
-
         cont_count = len(containers) or 1
 
+        # في حال كانت البوليصة عامة وبدون حاويات مسجلة
+        if not containers:
+            legs = frappe.db.sql("""
+                SELECT 
+                    idx, route_name, loading, off_loading, km, 
+                    activity, IFNULL(diesel_amount, 0) as diesel_amount, 
+                    IFNULL(trip_amount, 0) as trip_amount
+                FROM `tabRoute Details`
+                WHERE parent = %s
+                ORDER BY idx ASC
+            """, (cwb.name,), as_dict=True)
+
+            for leg in legs:
+                leg_label = f"Leg-{leg.idx}: {leg.activity}" if leg.activity else f"Leg-{leg.idx}"
+                d_amt = flt(leg.diesel_amount)
+                t_amt = flt(leg.trip_amount)
+                data.append({
+                    "node_id": f"{cwb_node_id}__direct_leg_{leg.idx}",
+                    "parent_node": cwb_node_id,
+                    "entity_name": leg_label,
+                    "reference_doc": None,
+                    "reference_doctype": None,
+                    "waybill_type": None,
+                    "waybill_status": None,
+                    "posting_date": None,
+                    "vehicle": None,
+                    "route": f"{leg.loading or '-'} -> {leg.off_loading or '-'}",
+                    "distance_km": flt(leg.km),
+                    "revenue": 0,
+                    "total_diesel": d_amt,
+                    "total_trip_money": t_amt,
+                    "total_expenses": d_amt + t_amt,
+                    "net_profit": -(d_amt + t_amt),
+                    "indent": 1
+                })
+            continue
+
         for cont in containers:
-            cont_num = cont.container_number or cont.name
+            cont_num = cont.container_number
             cont_node_id = f"{cwb_node_id}__{cont_num}"
 
-            cont_share_revenue = cwb_revenue / cont_count
+            # إيراد الحاوية: إن وجد في monthly_items يؤخذ منها، وإلا يقسم إجمالي البوليصة
+            cont_share_revenue = flt(cont.item_rate) if flt(cont.item_rate) > 0 else (cwb_revenue / cont_count)
             cont_share_diesel = cwb_diesel / cont_count
             cont_share_trip_money = cwb_trip_money / cont_count
 
-            related_wbs = []
-            if cont.container_number:
-                related_wbs = frappe.db.sql("""
-                    SELECT DISTINCT
-                        pw.name, pw.posting_date, pw.status, pw.vehicle,
-                        pw.loading_location, pw.delivery_location, pw.waybill_type, pw.total_trip_km,
-                        IFNULL(pw.diesel_final, IFNULL(pw.total_diesel_cost, 0)) as diesel_amt,
-                        IFNULL(pw.trip_money_final, IFNULL(pw.total_trip_amount, 0)) as trip_money_amt
-                    FROM `tabProject Waybill` pw
-                    INNER JOIN `tabWaybill Container` wc ON wc.parent = pw.name
-                    WHERE pw.docstatus < 2
-                      AND pw.waybill_type = 'Non-chargeable'
-                      AND (wc.container_number = %(cno)s OR pw.connected_waybill = %(cwb)s)
-                      AND pw.name != %(cwb)s
-                    ORDER BY pw.posting_date ASC, pw.creation ASC
-                """, {"cno": cont.container_number, "cwb": cwb.name}, as_dict=True)
+            # جلب البوالص الـ Non-chargeable المرتبطة بنفس الحاوية من أي جدول
+            related_wbs = frappe.db.sql("""
+                SELECT DISTINCT
+                    pw.name, pw.posting_date, pw.status, pw.vehicle,
+                    pw.loading_location, pw.delivery_location, pw.waybill_type, pw.total_trip_km,
+                    IFNULL(pw.diesel_final, IFNULL(pw.total_diesel_cost, 0)) as diesel_amt,
+                    IFNULL(pw.trip_money_final, IFNULL(pw.total_trip_amount, 0)) as trip_money_amt
+                FROM `tabProject Waybill` pw
+                LEFT JOIN `tabWaybill Container` wc ON wc.parent = pw.name
+                LEFT JOIN `tabWaybill Monthly Item` mi ON mi.parent = pw.name
+                WHERE pw.docstatus < 2
+                  AND pw.waybill_type = 'Non-chargeable'
+                  AND (wc.container_number = %(cno)s OR mi.container_number = %(cno)s OR pw.connected_waybill = %(cwb)s)
+                  AND pw.name != %(cwb)s
+                ORDER BY pw.posting_date ASC, pw.creation ASC
+            """, {"cno": cont_num, "cwb": cwb.name}, as_dict=True)
 
             extra_diesel = sum(flt(r.diesel_amt) for r in related_wbs)
             extra_trip_money = sum(flt(r.trip_money_amt) for r in related_wbs)
