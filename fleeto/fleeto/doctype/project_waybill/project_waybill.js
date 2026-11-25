@@ -7127,6 +7127,18 @@ function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
 			frm.set_df_property(fieldname, "hidden", project_hidden[fieldname] ? 1 : meta_hidden);
 		});
 
+		["invoicing_status", "sales_invoice"].forEach((fieldname) => {
+			if (!frm.fields_dict[fieldname]) return;
+			if (is_monthly || is_cm_chargeable) {
+				frm.set_df_property(fieldname, "hidden", 0);
+				return;
+			}
+			const meta_hidden = cint(
+				frappe.meta.get_docfield("Project Waybill", fieldname)?.hidden,
+			);
+			frm.set_df_property(fieldname, "hidden", project_hidden[fieldname] ? 1 : meta_hidden);
+		});
+
 		if (frm.fields_dict.monthly_items) {
 			set_monthly_items_table_label(frm, is_cm_chargeable);
 			apply_monthly_items_container_column_visibility(frm, is_cm_chargeable);

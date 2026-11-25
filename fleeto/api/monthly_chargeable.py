@@ -2664,13 +2664,26 @@ def create_chargeable_waybill_sales_invoice(
 	wb_label = f"{doc.name} ({booking})" if booking else doc.name
 	sales_order = booking if booking and frappe.db.exists("Sales Order", booking) else ""
 	vehicle = (doc.get("vehicle") or "").strip()
+	is_monthly = is_monthly_chargeable_waybill(doc)
 
 	from fleeto.api.trip_expense import _get_vehicle_dimension_field
 
 	vehicle_field = _get_vehicle_dimension_field()
+	if is_monthly and not vehicle:
+		frappe.throw(
+			_("Vehicle is required on Monthly Chargeable waybill {0} before invoicing.").format(
+				doc.name
+			),
+			title=_("Missing Vehicle"),
+		)
 	if vehicle and not vehicle_field:
 		frappe.throw(
 			_("Accounting Dimension for Vehicle is not configured."),
+			title=_("Missing Accounting Dimension"),
+		)
+	if vehicle and vehicle_field and not frappe.get_meta("Sales Invoice Item").has_field(vehicle_field):
+		frappe.throw(
+			_("Sales Invoice Item is missing accounting dimension field {0}.").format(vehicle_field),
 			title=_("Missing Accounting Dimension"),
 		)
 
@@ -2701,6 +2714,12 @@ def create_chargeable_waybill_sales_invoice(
 
 	si.set_missing_values()
 	si.calculate_taxes_and_totals()
+	if vehicle and vehicle_field:
+		if si.meta.has_field(vehicle_field):
+			si.set(vehicle_field, vehicle)
+		for row in si.get("items") or []:
+			if frappe.get_meta("Sales Invoice Item").has_field(vehicle_field):
+				row.set(vehicle_field, vehicle)
 	si.insert()
 
 	if doc.meta.has_field("sales_invoice"):
