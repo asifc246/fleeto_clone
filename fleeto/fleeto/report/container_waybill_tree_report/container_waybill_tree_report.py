@@ -109,7 +109,6 @@ def get_data(filters):
         conditions.append("pw.customer_po LIKE %(customer_po)s")
         values["customer_po"] = f"%{filters.get('customer_po').strip()}%"
 
-    # فحص وجود الحاوية في containers أو monthly_items
     has_container_filter = bool(filters.get("container_number") and filters.get("container_number").strip())
     if has_container_filter:
         conditions.append("""
@@ -176,10 +175,8 @@ def get_data(filters):
         cwb_diesel = flt(cwb.diesel_amt)
         cwb_trip_money = flt(cwb.trip_money_amt)
         cwb_revenue = flt(cwb.total_revenue)
-        cwb_expenses = cwb_diesel + cwb_trip_money
-        cwb_profit = cwb_revenue - cwb_expenses
 
-        # استعلام يدمج الحاويات من Waybill Container و Waybill Monthly Item
+        # استعلام دمج الحاويات من الجداول التابعة
         c_filter_sql = ""
         c_params = {"parent": cwb.name}
         if has_container_filter:
@@ -215,11 +212,40 @@ def get_data(filters):
             GROUP BY container_number
         """, c_params, as_dict=True)
 
-        # التخطي فقط لو كان هناك فلتر للحاوية ولم توجد في أي من الجدولين
         if has_container_filter and not containers:
             continue
 
-        # المستوى 0: البوليصة الأساسية
+        # جمع مصاريف البوالص غير المفوترة المرتبطة بكافة حاويات هذه البوليصة لحساب ربح الرأس
+        all_related_expenses = 0
+        container_data_cache = {}
+
+        for cont in containers:
+            c_num = cont.container_number
+            related_wbs = frappe.db.sql("""
+                SELECT DISTINCT
+                    pw.name, pw.posting_date, pw.status, pw.vehicle,
+                    pw.loading_location, pw.delivery_location, pw.waybill_type, pw.total_trip_km,
+                    IFNULL(pw.diesel_final, IFNULL(pw.total_diesel_cost, 0)) as diesel_amt,
+                    IFNULL(pw.trip_money_final, IFNULL(pw.total_trip_amount, 0)) as trip_money_amt
+                FROM `tabProject Waybill` pw
+                LEFT JOIN `tabWaybill Container` wc ON wc.parent = pw.name
+                LEFT JOIN `tabWaybill Monthly Item` mi ON mi.parent = pw.name
+                WHERE pw.docstatus < 2
+                  AND pw.waybill_type = 'Non-chargeable'
+                  AND (wc.container_number = %(cno)s OR mi.container_number = %(cno)s OR pw.connected_waybill = %(cwb)s)
+                  AND pw.name != %(cwb)s
+                ORDER BY pw.posting_date ASC, pw.creation ASC
+            """, {"cno": c_num, "cwb": cwb.name}, as_dict=True)
+
+            container_data_cache[c_num] = related_wbs
+            for r in related_wbs:
+                all_related_expenses += flt(r.diesel_amt) + flt(r.trip_money_amt)
+
+        # صافي الربح يحسب فقط للبوليصة الـ Chargeable
+        cwb_total_expenses = cwb_diesel + cwb_trip_money + all_related_expenses
+        cwb_profit = (cwb_revenue - cwb_total_expenses) if cwb.waybill_type == "Chargeable" else None
+
+        # المستوى 0: البوليصة الأساسية (يظهر فيها Net Profit فقط إذا كانت Chargeable)
         data.append({
             "node_id": cwb_node_id,
             "parent_node": None,
@@ -235,14 +261,13 @@ def get_data(filters):
             "revenue": cwb_revenue,
             "total_diesel": cwb_diesel,
             "total_trip_money": cwb_trip_money,
-            "total_expenses": cwb_expenses,
-            "net_profit": cwb_profit,
+            "total_expenses": cwb_diesel + cwb_trip_money,
+            "net_profit": cwb_profit,  # يظهر هنا فقط
             "indent": 0
         })
 
         cont_count = len(containers) or 1
 
-        # في حال كانت البوليصة عامة وبدون حاويات مسجلة
         if not containers:
             legs = frappe.db.sql("""
                 SELECT 
@@ -274,7 +299,7 @@ def get_data(filters):
                     "total_diesel": d_amt,
                     "total_trip_money": t_amt,
                     "total_expenses": d_amt + t_amt,
-                    "net_profit": -(d_amt + t_amt),
+                    "net_profit": None,  # بدون صافي ربح
                     "indent": 1
                 })
             continue
@@ -283,37 +308,20 @@ def get_data(filters):
             cont_num = cont.container_number
             cont_node_id = f"{cwb_node_id}__{cont_num}"
 
-            # إيراد الحاوية: إن وجد في monthly_items يؤخذ منها، وإلا يقسم إجمالي البوليصة
-            cont_share_revenue = flt(cont.item_rate) if flt(cont.item_rate) > 0 else (cwb_revenue / cont_count)
             cont_share_diesel = cwb_diesel / cont_count
             cont_share_trip_money = cwb_trip_money / cont_count
 
-            # جلب البوالص الـ Non-chargeable المرتبطة بنفس الحاوية من أي جدول
-            related_wbs = frappe.db.sql("""
-                SELECT DISTINCT
-                    pw.name, pw.posting_date, pw.status, pw.vehicle,
-                    pw.loading_location, pw.delivery_location, pw.waybill_type, pw.total_trip_km,
-                    IFNULL(pw.diesel_final, IFNULL(pw.total_diesel_cost, 0)) as diesel_amt,
-                    IFNULL(pw.trip_money_final, IFNULL(pw.total_trip_amount, 0)) as trip_money_amt
-                FROM `tabProject Waybill` pw
-                LEFT JOIN `tabWaybill Container` wc ON wc.parent = pw.name
-                LEFT JOIN `tabWaybill Monthly Item` mi ON mi.parent = pw.name
-                WHERE pw.docstatus < 2
-                  AND pw.waybill_type = 'Non-chargeable'
-                  AND (wc.container_number = %(cno)s OR mi.container_number = %(cno)s OR pw.connected_waybill = %(cwb)s)
-                  AND pw.name != %(cwb)s
-                ORDER BY pw.posting_date ASC, pw.creation ASC
-            """, {"cno": cont_num, "cwb": cwb.name}, as_dict=True)
-
+            related_wbs = container_data_cache.get(cont_num, [])
             extra_diesel = sum(flt(r.diesel_amt) for r in related_wbs)
             extra_trip_money = sum(flt(r.trip_money_amt) for r in related_wbs)
 
             total_cont_diesel = cont_share_diesel + extra_diesel
             total_cont_trip_money = cont_share_trip_money + extra_trip_money
             total_cont_expenses = total_cont_diesel + total_cont_trip_money
-            total_cont_profit = cont_share_revenue - total_cont_expenses
 
             cont_label = f"{cont_num} ({cont.container_type})" if cont.container_type else cont_num
+            
+            # المستوى 1: الحاوية (عبارة عن مصاريف فقط - لا ربح)
             data.append({
                 "node_id": cont_node_id,
                 "parent_node": cwb_node_id,
@@ -326,11 +334,11 @@ def get_data(filters):
                 "vehicle": None,
                 "route": "",
                 "distance_km": 0,
-                "revenue": cont_share_revenue,
+                "revenue": 0,  # تفريغ الإيراد ليكون فقط في الرأس
                 "total_diesel": total_cont_diesel,
                 "total_trip_money": total_cont_trip_money,
                 "total_expenses": total_cont_expenses,
-                "net_profit": total_cont_profit,
+                "net_profit": None,  # بدون صافي ربح
                 "indent": 1
             })
 
@@ -353,6 +361,7 @@ def get_data(filters):
                     d_amt = flt(leg.diesel_amount)
                     t_amt = flt(leg.trip_amount)
 
+                    # المستوى 2: الخطوة المخططة
                     data.append({
                         "node_id": leg_node_id,
                         "parent_node": cont_node_id,
@@ -369,7 +378,7 @@ def get_data(filters):
                         "total_diesel": d_amt,
                         "total_trip_money": t_amt,
                         "total_expenses": d_amt + t_amt,
-                        "net_profit": -(d_amt + t_amt),
+                        "net_profit": None,  # مصاريف فقط
                         "indent": 2
                     })
 
@@ -396,6 +405,7 @@ def get_data(filters):
                         r_trip = flt(matched_wb.trip_money_amt)
                         r_exp = r_diesel + r_trip
 
+                        # المستوى 3: البوليصة المنفذة Non-chargeable (مصاريف فقط)
                         data.append({
                             "node_id": f"{leg_node_id}__{matched_wb.name}",
                             "parent_node": leg_node_id,
@@ -412,7 +422,7 @@ def get_data(filters):
                             "total_diesel": r_diesel,
                             "total_trip_money": r_trip,
                             "total_expenses": r_exp,
-                            "net_profit": -r_exp,
+                            "net_profit": None,  # مصاريف فقط
                             "indent": 3
                         })
                     else:
@@ -432,7 +442,7 @@ def get_data(filters):
                             "total_diesel": 0,
                             "total_trip_money": 0,
                             "total_expenses": 0,
-                            "net_profit": 0,
+                            "net_profit": None,
                             "indent": 3
                         })
 
@@ -457,7 +467,7 @@ def get_data(filters):
                     "total_diesel": r_diesel,
                     "total_trip_money": r_trip,
                     "total_expenses": r_exp,
-                    "net_profit": -r_exp,
+                    "net_profit": None,  # مصاريف فقط
                     "indent": 2
                 })
 
