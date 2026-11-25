@@ -51,12 +51,148 @@ fleeto.way_bill.set_form_indicator = function (frm) {
 	}
 };
 
+function fleeto_format_chargeable_invoice_preview(ctx) {
+	const eligible = ctx.eligible || [];
+	const skipped = ctx.skipped || [];
+	const items = ctx.items || [];
+	const skipped_html = skipped.length
+		? `<div class="mb-2 font-weight-bold text-danger">${__(
+				"Will not be included (already invoiced / invalid)",
+			)}</div>
+			<ul class="mb-3 pl-3">${skipped
+				.map((row) => {
+					const wb = frappe.utils.escape_html(row.waybill || "-");
+					const reason = frappe.utils.escape_html(row.reason || "-");
+					const si = (row.sales_invoice || "").trim();
+					const si_txt = si
+						? ` · ${__("Invoice")} ${frappe.utils.escape_html(si)}`
+						: "";
+					return `<li><b>${wb}</b> - ${reason}${si_txt}</li>`;
+				})
+				.join("")}</ul>`
+		: "";
+	const eligible_html = eligible.length
+		? `<div class="mb-2 font-weight-bold">${__("Included waybills")} (${
+				eligible.length
+			})</div>
+			<ul class="mb-3 pl-3">${eligible
+				.map((row) => {
+					const wb = frappe.utils.escape_html(row.waybill || "-");
+					const vehicle = (row.vehicle || "").trim();
+					const vehicle_txt = vehicle
+						? ` · ${frappe.utils.escape_html(vehicle)}`
+						: "";
+					return `<li><b>${wb}</b>${vehicle_txt}</li>`;
+				})
+				.join("")}</ul>`
+		: `<div class="mb-3 text-muted">${__("No eligible waybills.")}</div>`;
+	const items_html = items.length
+		? `<div class="mb-2 font-weight-bold">${__("Invoice items")}</div>
+			<ul class="mb-0 pl-3">${items
+				.map((row) => {
+					const item = frappe.utils.escape_html(row.item_code || "-");
+					const qty = cint(row.qty) || flt(row.qty) || 0;
+					const rate = flt(row.rate);
+					const wbs = frappe.utils.escape_html(row.custom_waybills || "");
+					return `<li><b>${item}</b> × ${qty} @ ${rate}${
+						wbs ? ` · ${wbs}` : ""
+					}</li>`;
+				})
+				.join("")}</ul>`
+		: "";
+	return `
+		<div class="mb-2"><b>${__("Type")}:</b> ${frappe.utils.escape_html(
+			ctx.chargeable_type || "-",
+		)}</div>
+		<div class="mb-3"><b>${__("Customer")}:</b> ${frappe.utils.escape_html(
+			ctx.customer || "-",
+		)}</div>
+		${eligible_html}
+		${skipped_html}
+		${items_html}
+	`;
+}
+
+function fleeto_open_chargeable_list_invoice_dialog(listview, waybills) {
+	frappe.call({
+		method: "fleeto.api.monthly_chargeable.preview_chargeable_waybill_sales_invoice",
+		args: { waybills },
+		freeze: true,
+		freeze_message: __("Checking selected chargeable waybills..."),
+		callback(r) {
+			const ctx = r.message || {};
+			const eligible = ctx.eligible || [];
+			const dialog = new frappe.ui.Dialog({
+				title: __("Create Invoice"),
+				size: "large",
+				fields: [{ fieldname: "summary", fieldtype: "HTML" }],
+				primary_action_label: eligible.length
+					? __("Create Draft Invoice")
+					: __("Close"),
+				primary_action() {
+					if (!eligible.length) {
+						dialog.hide();
+						return;
+					}
+					dialog.hide();
+					frappe.call({
+						method:
+							"fleeto.api.monthly_chargeable.create_chargeable_waybill_sales_invoice",
+						args: { waybills },
+						freeze: true,
+						freeze_message: __("Creating draft Sales Invoice..."),
+						callback(res) {
+							const result = res.message || {};
+							const invoice = (result.sales_invoice || "").trim();
+							const skipped = result.skipped || [];
+							const parts = [
+								__("Draft Sales Invoice {0} created for {1} waybill(s).", [
+									invoice || "-",
+									(result.waybills || []).length,
+								]),
+							];
+							if (skipped.length) {
+								parts.push(
+									__("Skipped {0} already-invoiced/invalid waybill(s).", [
+										skipped.length,
+									]),
+								);
+							}
+							frappe.show_alert({
+								message: parts.join(" "),
+								indicator: "green",
+							});
+							listview.refresh();
+							if (invoice) {
+								frappe.set_route("Form", "Sales Invoice", invoice);
+							}
+						},
+					});
+				},
+			});
+			dialog.fields_dict.summary.$wrapper.html(
+				fleeto_format_chargeable_invoice_preview(ctx),
+			);
+			dialog.show();
+		},
+	});
+}
+
 frappe.listview_settings["Project Waybill"] = {
-	add_fields: ["status"],
+	add_fields: ["status", "waybill_type", "sales_invoice", "invoicing_status", "project"],
 	get_indicator(doc) {
 		return fleeto.way_bill.get_status_indicator(doc);
 	},
 	onload(listview) {
+		listview.page.add_action_item(__("Create Invoice"), () => {
+			const selected = (listview.get_checked_items() || []).map((doc) => doc.name);
+			if (!selected.length) {
+				frappe.msgprint(__("Select at least one Project Waybill."));
+				return;
+			}
+			fleeto_open_chargeable_list_invoice_dialog(listview, selected);
+		});
+
 		let $filter_area = listview.page.wrapper.find(".standard-filter-section");
 		if (!$filter_area.length) {
 			$filter_area = listview.page.page_form;

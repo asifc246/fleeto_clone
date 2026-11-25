@@ -26,6 +26,7 @@ from fleeto.api.project_waybill import (
 	is_container_movement_chargeable_waybill,
 	is_monthly_chargeable_waybill,
 	is_terminal_way_bill_status,
+	uses_open_closed_waybill_status,
 	validate_monthly_chargeable_vehicle_open,
 	validate_way_bill_status_transition,
 )
@@ -123,6 +124,7 @@ class ProjectWaybill(Document):
 	def before_update_after_submit(self):
 		if (self.get("waybill_type") or "").strip() == "Chargeable":
 			self.flags.ignore_mandatory = True
+		self._assert_closed_chargeable_not_edited()
 		self._validate_container_renames_against_eir()
 		self._validate_row_limits()
 		self._sync_pod_audit_fields()
@@ -148,6 +150,27 @@ class ProjectWaybill(Document):
 			assert_monthly_chargeable_dates(self.get("start"), self.get("end"))
 		apply_way_bill_status_timestamps(self)
 		self.sync_containers_to_sales_order()
+
+	def _assert_closed_chargeable_not_edited(self):
+		if int(self.docstatus or 0) != 1:
+			return
+		if (self.get("waybill_type") or "").strip() != "Chargeable":
+			return
+		if not uses_open_closed_waybill_status(self):
+			return
+		previous = self.get_doc_before_save()
+		if not previous:
+			return
+		prev_status = (previous.get("status") or "").strip()
+		new_status = (self.get("status") or "").strip()
+		if prev_status != "Closed":
+			return
+		if new_status in {"Canceled", "Cancel"}:
+			return
+		frappe.throw(
+			_("Closed chargeable Project Waybills cannot be edited."),
+			title=_("Closed"),
+		)
 
 	def _sync_diesel_adjustment_trip_expenses(self):
 		if self.flags.get("skip_diesel_adjustment_sync") or self.flags.get("skip_expense_adjustment"):

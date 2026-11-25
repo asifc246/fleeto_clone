@@ -1,6 +1,6 @@
 import frappe
 from frappe import _
-from frappe.utils import cint, now_datetime
+from frappe.utils import cint, getdate, now_datetime, nowdate
 
 WAY_BILL_STATUS_ORDER = ("Create", "Loading", "Leave", "Arrive", "Delivered")
 MONTHLY_WAY_BILL_STATUS_ORDER = ("Open", "Closed")
@@ -269,6 +269,26 @@ def validate_way_bill_status_transition(way_bill) -> None:
 		frappe.throw(message, title=_("Invalid Status Transition"))
 
 
+def apply_container_movement_closing_date(way_bill, previous_status: str | None = None) -> None:
+	if not is_container_movement_chargeable_waybill(way_bill):
+		return
+	if not getattr(way_bill, "meta", None) or not way_bill.meta.has_field("end"):
+		return
+
+	if previous_status is None:
+		previous = way_bill.get_doc_before_save()
+		if not previous:
+			return
+		previous_status = previous.status
+
+	previous_status = _normalize_way_bill_status(previous_status, way_bill)
+	new_status = _normalize_way_bill_status(way_bill.status, way_bill)
+	if new_status != "Closed" or previous_status == "Closed":
+		return
+
+	way_bill.end = getdate(nowdate())
+
+
 def apply_way_bill_status_timestamps(way_bill, previous_status: str | None = None) -> None:
 	if int(getattr(way_bill, "docstatus", 0) or 0) != 1:
 		return
@@ -285,6 +305,8 @@ def apply_way_bill_status_timestamps(way_bill, previous_status: str | None = Non
 	new_status = _normalize_way_bill_status(way_bill.status)
 	if previous_status == new_status:
 		return
+
+	apply_container_movement_closing_date(way_bill, previous_status=previous_status)
 
 	fieldname = WAY_BILL_STATUS_TIMESTAMP_FIELDS.get(new_status)
 	if not fieldname or getattr(way_bill, fieldname, None):
@@ -390,6 +412,7 @@ def advance_way_bill_status(
 		way_bill.reload()
 
 	way_bill.status = requested_status
+	apply_container_movement_closing_date(way_bill, previous_status=current_status)
 	apply_way_bill_status_timestamps(way_bill, previous_status=current_status)
 	way_bill.save()
 

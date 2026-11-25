@@ -2470,6 +2470,11 @@ def update_cm_chargeable_routes_from_booking(waybill: str | None = None):
 
 	doc = frappe.get_doc("Project Waybill", waybill)
 	_assert_cm_chargeable_waybill(doc)
+	if (doc.get("status") or "").strip() == "Closed":
+		frappe.throw(
+			_("Closed chargeable Project Waybills cannot be edited."),
+			title=_("Closed"),
+		)
 	if not _has_chargeable_route_table(doc):
 		frappe.throw(
 			_("nonChargeable Routes table is missing. Run migrate, then try again."),
@@ -2537,43 +2542,85 @@ def update_cm_chargeable_routes_from_booking(waybill: str | None = None):
 	}
 
 
-def _assert_chargeable_invoiceable(doc) -> None:
+def _normalize_waybill_name_list(waybills) -> list[str]:
+	if isinstance(waybills, str):
+		try:
+			waybills = json.loads(waybills)
+		except Exception:
+			waybills = [w.strip() for w in waybills.split(",") if w.strip()]
+	names = []
+	seen = set()
+	for name in waybills or []:
+		name = (name or "").strip()
+		if not name or name in seen:
+			continue
+		seen.add(name)
+		names.append(name)
+	return names
+
+
+def _chargeable_kind(doc) -> str:
+	if is_monthly_chargeable_waybill(doc):
+		return "Monthly Basic"
+	if is_container_movement_chargeable_waybill(doc):
+		return "Container Movement"
+	return ""
+
+
+def _chargeable_skip_reason(doc) -> str | None:
+	if not frappe.db.exists("Project Waybill", doc.name if hasattr(doc, "name") else doc):
+		return _("not found")
 	if cint(doc.docstatus) != 1:
-		frappe.throw(_("Submit the Project Waybill before creating an invoice."))
+		return _("not submitted")
 	if (doc.get("waybill_type") or "").strip() != "Chargeable":
-		frappe.throw(
-			_("Create Invoice is only for Chargeable Project Waybills."),
-			title=_("Not Chargeable"),
-		)
+		return _("not chargeable")
 	status = (doc.get("status") or "").strip()
-	if status != "Closed":
-		frappe.throw(
-			_("Close the Project Waybill before creating an invoice."),
-			title=_("Not Closed"),
-		)
 	if status in {"Canceled", "Cancel"}:
-		frappe.throw(_("Canceled Project Waybills cannot be invoiced."))
+		return _("canceled")
+	if status != "Closed":
+		return _("not closed")
 	if (doc.get("invoicing_status") or "").strip() == "Invoiced":
-		frappe.throw(
-			_("Project Waybill {0} is already invoiced.").format(doc.name),
-			title=_("Already Invoiced"),
-		)
+		return _("already invoiced")
 	existing_si = (doc.get("sales_invoice") or "").strip()
 	if existing_si and frappe.db.exists("Sales Invoice", existing_si):
 		si_status = frappe.db.get_value("Sales Invoice", existing_si, "docstatus")
 		if cint(si_status) < 2:
-			frappe.throw(
-				_("Sales Invoice {0} is already linked to this waybill.").format(existing_si),
-				title=_("Invoice Exists"),
-			)
+			return _("already linked to {0}").format(existing_si)
 	if not (doc.get("customer") or "").strip():
-		frappe.throw(_("Customer is required to create a Sales Invoice."))
+		return _("missing customer")
 	if not (doc.get("company") or "").strip():
-		frappe.throw(_("Company is required to create a Sales Invoice."))
+		return _("missing company")
+	kind = _chargeable_kind(doc)
+	if not kind:
+		return _("unsupported chargeable type")
+	if kind == "Monthly Basic" and not (doc.get("vehicle") or "").strip():
+		return _("missing vehicle")
+	has_price = False
+	for row in doc.get("monthly_items") or []:
+		if (row.get("item") or "").strip() and flt(row.get("rate")) > 0:
+			has_price = True
+			break
+	if not has_price:
+		return _("no priced items")
+	return None
 
 
-def _chargeable_invoice_item_rows(doc) -> list[dict]:
+def _assert_chargeable_invoiceable(doc) -> None:
+	reason = _chargeable_skip_reason(doc)
+	if not reason:
+		return
+	frappe.throw(
+		_("Project Waybill {0}: {1}.").format(doc.name, reason),
+		title=_("Cannot Invoice"),
+	)
+
+
+def _chargeable_invoice_item_rows(doc, *, require_rows: bool = True) -> list[dict]:
 	rows = []
+	booking = (doc.get("booking_number") or "").strip()
+	wb_label = f"{doc.name} ({booking})" if booking else doc.name
+	sales_order = booking if booking and frappe.db.exists("Sales Order", booking) else ""
+	vehicle = (doc.get("vehicle") or "").strip()
 	for row in doc.get("monthly_items") or []:
 		item = (row.get("item") or "").strip()
 		rate = flt(row.get("rate"))
@@ -2596,14 +2643,94 @@ def _chargeable_invoice_item_rows(doc) -> list[dict]:
 				"rate": rate,
 				"uom": uom,
 				"description": description,
+				"custom_waybills": wb_label,
+				"sales_order": sales_order,
+				"vehicle": vehicle,
+				"waybill": doc.name,
 			}
 		)
-	if not rows:
+	if require_rows and not rows:
 		frappe.throw(
 			_("Add priced items on Pricing / Monthly Items before creating an invoice."),
 			title=_("No Invoice Items"),
 		)
 	return rows
+
+
+def _merge_chargeable_invoice_item_rows(docs: list) -> list[dict]:
+	merged: dict[tuple, dict] = {}
+	order: list[tuple] = []
+	for doc in docs:
+		for row in _chargeable_invoice_item_rows(doc, require_rows=True):
+			key = (
+				row["item_code"],
+				flt(row["rate"]),
+				(row.get("vehicle") or "").strip(),
+				(row.get("sales_order") or "").strip(),
+			)
+			if key not in merged:
+				merged[key] = {
+					"item_code": row["item_code"],
+					"qty": flt(row["qty"]),
+					"rate": flt(row["rate"]),
+					"uom": row["uom"],
+					"description": row["description"],
+					"custom_waybills": row["custom_waybills"],
+					"sales_order": row.get("sales_order") or "",
+					"vehicle": row.get("vehicle") or "",
+					"waybills": [row["waybill"]],
+				}
+				order.append(key)
+				continue
+			entry = merged[key]
+			entry["qty"] = flt(entry["qty"]) + flt(row["qty"])
+			labels = [p.strip() for p in (entry.get("custom_waybills") or "").split(",") if p.strip()]
+			if row["custom_waybills"] not in labels:
+				labels.append(row["custom_waybills"])
+			entry["custom_waybills"] = ", ".join(labels)
+			if row["waybill"] not in entry["waybills"]:
+				entry["waybills"].append(row["waybill"])
+	return [merged[key] for key in order]
+
+
+def _classify_chargeable_invoice_waybills(names: list[str]) -> dict:
+	eligible = []
+	skipped = []
+	kinds = set()
+	customers = set()
+	companies = set()
+	projects = set()
+
+	for name in names:
+		if not frappe.db.exists("Project Waybill", name):
+			skipped.append({"waybill": name, "reason": _("not found")})
+			continue
+		doc = frappe.get_doc("Project Waybill", name)
+		reason = _chargeable_skip_reason(doc)
+		if reason:
+			skipped.append(
+				{
+					"waybill": doc.name,
+					"reason": reason,
+					"sales_invoice": (doc.get("sales_invoice") or "").strip(),
+				}
+			)
+			continue
+		kind = _chargeable_kind(doc)
+		kinds.add(kind)
+		customers.add((doc.get("customer") or "").strip())
+		companies.add((doc.get("company") or "").strip())
+		projects.add((doc.get("project") or "").strip())
+		eligible.append(doc)
+
+	return {
+		"eligible": eligible,
+		"skipped": skipped,
+		"kinds": kinds,
+		"customers": customers,
+		"companies": companies,
+		"projects": projects,
+	}
 
 
 def _merge_available_cm_routes_into_chargeable(doc) -> int:
@@ -2632,69 +2759,146 @@ def _merge_available_cm_routes_into_chargeable(doc) -> int:
 
 
 @frappe.whitelist()
+def preview_chargeable_waybill_sales_invoice(waybills=None, waybill: str | None = None):
+	names = _normalize_waybill_name_list(waybills)
+	if waybill:
+		name = (waybill or "").strip()
+		if name and name not in names:
+			names.append(name)
+	if not names:
+		frappe.throw(_("Select at least one Project Waybill."))
+
+	classified = _classify_chargeable_invoice_waybills(names)
+	eligible = classified["eligible"]
+	skipped = classified["skipped"]
+	kinds = classified["kinds"]
+
+	if len(kinds) > 1:
+		frappe.throw(
+			_("Select only one chargeable type (Monthly Basic or Container Movement)."),
+			title=_("Mixed Types"),
+		)
+	if len(classified["customers"] - {""}) > 1:
+		frappe.throw(
+			_("Selected chargeable waybills belong to multiple customers."),
+			title=_("Customer Mismatch"),
+		)
+	if len(classified["companies"] - {""}) > 1:
+		frappe.throw(
+			_("Selected chargeable waybills belong to multiple companies."),
+			title=_("Company Mismatch"),
+		)
+
+	item_preview = []
+	if eligible:
+		for row in _merge_chargeable_invoice_item_rows(eligible):
+			item_preview.append(
+				{
+					"item_code": row["item_code"],
+					"qty": row["qty"],
+					"rate": row["rate"],
+					"custom_waybills": row["custom_waybills"],
+					"vehicle": row.get("vehicle") or "",
+					"sales_order": row.get("sales_order") or "",
+				}
+			)
+
+	return {
+		"chargeable_type": next(iter(kinds)) if kinds else "",
+		"eligible": [{"waybill": d.name, "vehicle": (d.get("vehicle") or "").strip()} for d in eligible],
+		"skipped": skipped,
+		"items": item_preview,
+		"customer": next(iter(classified["customers"] - {""}), ""),
+		"company": next(iter(classified["companies"] - {""}), ""),
+		"project": next(iter(classified["projects"] - {""}), ""),
+	}
+
+
+@frappe.whitelist()
 def create_chargeable_waybill_sales_invoice(
 	waybill: str | None = None,
+	waybills=None,
 	merge_routes: int | str | None = 0,
 ):
-	waybill = (waybill or "").strip()
-	if not waybill:
+	names = _normalize_waybill_name_list(waybills)
+	if waybill:
+		name = (waybill or "").strip()
+		if name and name not in names:
+			names.insert(0, name)
+	if not names:
 		frappe.throw(_("Project Waybill is required."))
-	if not frappe.db.exists("Project Waybill", waybill):
-		frappe.throw(_("Project Waybill {0} was not found.").format(waybill))
 
-	doc = frappe.get_doc("Project Waybill", waybill)
-	_assert_chargeable_invoiceable(doc)
+	classified = _classify_chargeable_invoice_waybills(names)
+	eligible = classified["eligible"]
+	skipped = classified["skipped"]
+	kinds = classified["kinds"]
+
+	if len(kinds) > 1:
+		frappe.throw(
+			_("Select only one chargeable type (Monthly Basic or Container Movement)."),
+			title=_("Mixed Types"),
+		)
+	if len(classified["customers"] - {""}) > 1:
+		frappe.throw(
+			_("Selected chargeable waybills belong to multiple customers."),
+			title=_("Customer Mismatch"),
+		)
+	if len(classified["companies"] - {""}) > 1:
+		frappe.throw(
+			_("Selected chargeable waybills belong to multiple companies."),
+			title=_("Company Mismatch"),
+		)
+	if not eligible:
+		frappe.throw(
+			_("No eligible chargeable waybills to invoice. Already invoiced or invalid rows were skipped."),
+			title=_("Nothing To Invoice"),
+		)
 
 	routes_merged = 0
-	if cint(merge_routes):
-		transport = ""
-		project = (doc.get("project") or "").strip()
-		if project and frappe.get_meta("Project").has_field("custom_transportation_system"):
-			transport = (
-				frappe.db.get_value("Project", project, "custom_transportation_system") or ""
-			).strip()
-		if transport == "Container Movement":
+	if cint(merge_routes) and len(eligible) == 1:
+		doc = eligible[0]
+		if (doc.get("status") or "").strip() == "Closed":
+			frappe.throw(
+				_("Closed chargeable Project Waybills cannot be edited (route merge blocked)."),
+				title=_("Closed"),
+			)
+		if _chargeable_kind(doc) == "Container Movement":
 			routes_merged = _merge_available_cm_routes_into_chargeable(doc)
 			if routes_merged:
 				doc.flags.ignore_mandatory = True
 				doc.save()
+				eligible[0] = frappe.get_doc("Project Waybill", doc.name)
 
-	item_rows = _chargeable_invoice_item_rows(doc)
-	booking = (doc.get("booking_number") or "").strip()
-	wb_label = f"{doc.name} ({booking})" if booking else doc.name
-	sales_order = booking if booking and frappe.db.exists("Sales Order", booking) else ""
-	vehicle = (doc.get("vehicle") or "").strip()
-	is_monthly = is_monthly_chargeable_waybill(doc)
-
+	item_rows = _merge_chargeable_invoice_item_rows(eligible)
 	from fleeto.api.trip_expense import _get_vehicle_dimension_field
 
 	vehicle_field = _get_vehicle_dimension_field()
-	if is_monthly and not vehicle:
-		frappe.throw(
-			_("Vehicle is required on Monthly Chargeable waybill {0} before invoicing.").format(
-				doc.name
-			),
-			title=_("Missing Vehicle"),
-		)
-	if vehicle and not vehicle_field:
-		frappe.throw(
-			_("Accounting Dimension for Vehicle is not configured."),
-			title=_("Missing Accounting Dimension"),
-		)
-	if vehicle and vehicle_field and not frappe.get_meta("Sales Invoice Item").has_field(vehicle_field):
-		frappe.throw(
-			_("Sales Invoice Item is missing accounting dimension field {0}.").format(vehicle_field),
-			title=_("Missing Accounting Dimension"),
-		)
+	vehicles = {(d.get("vehicle") or "").strip() for d in eligible if (d.get("vehicle") or "").strip()}
+	if any(_chargeable_kind(d) == "Monthly Basic" for d in eligible):
+		if not vehicle_field:
+			frappe.throw(
+				_("Accounting Dimension for Vehicle is not configured."),
+				title=_("Missing Accounting Dimension"),
+			)
+		if vehicle_field and not frappe.get_meta("Sales Invoice Item").has_field(vehicle_field):
+			frappe.throw(
+				_("Sales Invoice Item is missing accounting dimension field {0}.").format(
+					vehicle_field
+				),
+				title=_("Missing Accounting Dimension"),
+			)
 
+	first = eligible[0]
 	si = frappe.new_doc("Sales Invoice")
-	si.customer = (doc.get("customer") or "").strip()
-	si.company = (doc.get("company") or "").strip()
-	if doc.get("project"):
-		si.project = doc.get("project")
+	si.customer = (first.get("customer") or "").strip()
+	si.company = (first.get("company") or "").strip()
+	project = next(iter(classified["projects"] - {""}), "")
+	if project:
+		si.project = project
 	si.posting_date = nowdate()
-	if vehicle and vehicle_field and si.meta.has_field(vehicle_field):
-		si.set(vehicle_field, vehicle)
+	header_vehicle = next(iter(vehicles)) if len(vehicles) == 1 else ""
+	if header_vehicle and vehicle_field and si.meta.has_field(vehicle_field):
+		si.set(vehicle_field, header_vehicle)
 
 	for row in item_rows:
 		item_row = {
@@ -2704,37 +2908,47 @@ def create_chargeable_waybill_sales_invoice(
 			"price_list_rate": row["rate"],
 			"uom": row["uom"],
 			"description": row["description"],
-			"custom_waybills": wb_label,
+			"custom_waybills": row["custom_waybills"],
 		}
-		if sales_order:
-			item_row["sales_order"] = sales_order
-		if vehicle and vehicle_field:
-			item_row[vehicle_field] = vehicle
+		if row.get("sales_order"):
+			item_row["sales_order"] = row["sales_order"]
+		row_vehicle = (row.get("vehicle") or "").strip()
+		if row_vehicle and vehicle_field:
+			item_row[vehicle_field] = row_vehicle
 		si.append("items", item_row)
 
 	si.set_missing_values()
 	si.calculate_taxes_and_totals()
-	if vehicle and vehicle_field:
-		if si.meta.has_field(vehicle_field):
-			si.set(vehicle_field, vehicle)
-		for row in si.get("items") or []:
-			if frappe.get_meta("Sales Invoice Item").has_field(vehicle_field):
-				row.set(vehicle_field, vehicle)
+	if vehicle_field:
+		if header_vehicle and si.meta.has_field(vehicle_field):
+			si.set(vehicle_field, header_vehicle)
+		item_meta = frappe.get_meta("Sales Invoice Item")
+		for idx, row in enumerate(si.get("items") or []):
+			row_vehicle = (item_rows[idx].get("vehicle") or "").strip() if idx < len(item_rows) else ""
+			if row_vehicle and item_meta.has_field(vehicle_field):
+				row.set(vehicle_field, row_vehicle)
 	si.insert()
 
-	if doc.meta.has_field("sales_invoice"):
-		frappe.db.set_value(
-			"Project Waybill",
-			doc.name,
-			"sales_invoice",
-			si.name,
-			update_modified=True,
-		)
+	linked = []
+	for doc in eligible:
+		if doc.meta.has_field("sales_invoice"):
+			frappe.db.set_value(
+				"Project Waybill",
+				doc.name,
+				"sales_invoice",
+				si.name,
+				update_modified=True,
+			)
+		linked.append(doc.name)
 
 	return {
 		"sales_invoice": si.name,
-		"waybill": doc.name,
+		"waybills": linked,
+		"waybill": linked[0] if linked else "",
+		"skipped": skipped,
 		"routes_merged": routes_merged,
 		"item_count": len(item_rows),
+		"chargeable_type": next(iter(kinds)) if kinds else "",
 	}
+
 

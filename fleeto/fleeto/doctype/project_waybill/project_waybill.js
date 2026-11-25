@@ -135,6 +135,7 @@ frappe.ui.form.on("Project Waybill", {
 		setup_trip_expense_actions(frm);
 		setup_cm_chargeable_route_actions(frm);
 		setup_chargeable_invoice_actions(frm);
+		apply_closed_chargeable_edit_lock(frm);
 		set_fleet_queries(frm);
 		setup_way_bill_status_ui(frm);
 		setup_waybill_cancel_ui(frm);
@@ -2122,6 +2123,7 @@ function run_create_chargeable_sales_invoice(frm, merge_routes) {
 		method: "fleeto.api.monthly_chargeable.create_chargeable_waybill_sales_invoice",
 		args: {
 			waybill: frm.doc.name,
+			waybills: [frm.doc.name],
 			merge_routes: cint(merge_routes) ? 1 : 0,
 		},
 		freeze: true,
@@ -2141,6 +2143,14 @@ function run_create_chargeable_sales_invoice(frm, merge_routes) {
 						invoice || "-",
 					]),
 				);
+				const skipped = result.skipped || [];
+				if (skipped.length) {
+					parts.push(
+						__("Skipped {0} already-invoiced/invalid waybill(s).", [
+							skipped.length,
+						]),
+					);
+				}
 				frappe.show_alert({
 					message: parts.join(" "),
 					indicator: "green",
@@ -2203,6 +2213,11 @@ function start_chargeable_create_invoice(frm) {
 		return;
 	}
 
+	if (is_closed_open_closed_chargeable(frm)) {
+		run_create_chargeable_sales_invoice(frm, 0);
+		return;
+	}
+
 	if (!is_container_movement_chargeable_waybill(frm)) {
 		run_create_chargeable_sales_invoice(frm, 0);
 		return;
@@ -2236,12 +2251,61 @@ function setup_chargeable_invoice_actions(frm) {
 	}
 }
 
+function is_closed_open_closed_chargeable(frm) {
+	return (
+		uses_open_closed_waybill_status(frm) &&
+		cint(frm.doc.docstatus) === 1 &&
+		(frm.doc.status || "").trim() === "Closed"
+	);
+}
+
+function apply_closed_chargeable_edit_lock(frm) {
+	if (!frm || frm.is_new()) return;
+	if (!uses_open_closed_waybill_status(frm)) return;
+	if (cint(frm.doc.docstatus) !== 1) return;
+
+	if (!is_closed_open_closed_chargeable(frm)) {
+		frm.enable_save();
+		return;
+	}
+
+	frm.disable_save();
+	[
+		"monthly_items",
+		"chargeable_route_details",
+		"start",
+		"end",
+		"booking_number",
+		"customer_po",
+		"remarks",
+		"vehicle",
+		"driver",
+		"transporter",
+		"outsource_transport",
+	].forEach((fieldname) => {
+		if (!frm.fields_dict[fieldname]) return;
+		frm.set_df_property(fieldname, "read_only", 1);
+		const grid = frm.fields_dict[fieldname].grid;
+		if (!grid) return;
+		grid.cannot_add_rows = true;
+		grid.cannot_delete_rows = true;
+		if (typeof grid.update_docfield_property === "function") {
+			(grid.docfields || []).forEach((df) => {
+				if (!df || !df.fieldname) return;
+				grid.update_docfield_property(df.fieldname, "read_only", 1);
+			});
+		}
+		grid.refresh();
+	});
+}
+
 function setup_cm_chargeable_route_actions(frm) {
 	const checkRoutesLabel = __("Check / Update Routes");
 	frm.remove_custom_button(checkRoutesLabel, __("Actions"));
 	frm.remove_custom_button(checkRoutesLabel);
 	if (frm.is_new() || frm.doc.docstatus === 2) return;
 	if (!is_container_movement_chargeable_waybill(frm)) return;
+	if (is_closed_open_closed_chargeable(frm)) return;
 
 	frm.add_custom_button(checkRoutesLabel, () => open_cm_chargeable_route_check_dialog(frm));
 	style_cm_route_check_button(frm, false);
@@ -7051,14 +7115,14 @@ function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
 			}
 			if (fieldname === "start" || fieldname === "end") {
 				if (is_cm_chargeable && !is_monthly) {
-					const meta_hidden = cint(
-						frappe.meta.get_docfield("Project Waybill", fieldname)?.hidden,
-					);
 					frm.set_df_property(
 						fieldname,
 						"hidden",
-						project_hidden[fieldname] ? 1 : meta_hidden,
+						project_hidden[fieldname] ? 1 : 0,
 					);
+					if (fieldname === "end" && is_closed_open_closed_chargeable(frm)) {
+						frm.set_df_property(fieldname, "read_only", 1);
+					}
 					return;
 				}
 			}
@@ -7152,6 +7216,7 @@ function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
 		}
 		setup_cm_chargeable_route_actions(frm);
 		setup_chargeable_invoice_actions(frm);
+		apply_closed_chargeable_edit_lock(frm);
 	};
 
 	if (
