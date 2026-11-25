@@ -19,6 +19,7 @@ from frappe.utils import (
 	nowdate,
 )
 
+from fleeto.api.monthly_chargeable import assert_monthly_chargeable_dates
 from fleeto.api.project_route import get_project_route_billing_amounts
 from fleeto.api.project_waybill import (
 	apply_way_bill_status_timestamps,
@@ -61,17 +62,20 @@ from fleeto.api.waybill_cancel import (
 
 class ProjectWaybill(Document):
 	def before_validate(self):
+		is_chargeable = (self.get("waybill_type") or "").strip() == "Chargeable"
 		if is_container_movement_chargeable_waybill(self):
 			self.vehicle = None
 			self.driver = None
 			self.truck_driver_assign = None
 			self.transporter = None
 			self.outsource_transport = 0
-			self.flags.ignore_mandatory = True
 			if not (self.get("customer") or "").strip():
 				frappe.throw(_("Customer is required."), title=_("Missing Fields"))
 			if not (self.get("company") or "").strip():
 				frappe.throw(_("Company is required."), title=_("Missing Fields"))
+		if is_chargeable:
+			self.flags.ignore_mandatory = True
+
 
 	def validate(self):
 		self._set_default_company()
@@ -100,6 +104,8 @@ class ProjectWaybill(Document):
 			self._validate_truck_driver_assign()
 		validate_way_bill_status_transition(self)
 		validate_monthly_chargeable_vehicle_open(self)
+		if is_monthly_chargeable_waybill(self):
+			assert_monthly_chargeable_dates(self.get("start"), self.get("end"))
 		apply_way_bill_status_timestamps(self)
 		self.sync_containers_to_sales_order()
 		self.calculate_weight_and_truck_qty()
@@ -136,6 +142,8 @@ class ProjectWaybill(Document):
 		self._set_trip_money_balance_fields()
 		validate_way_bill_status_transition(self)
 		validate_monthly_chargeable_vehicle_open(self)
+		if is_monthly_chargeable_waybill(self):
+			assert_monthly_chargeable_dates(self.get("start"), self.get("end"))
 		apply_way_bill_status_timestamps(self)
 		self.sync_containers_to_sales_order()
 
@@ -1297,6 +1305,8 @@ class ProjectWaybill(Document):
 			self.route_branch_details = []
 
 	def _validate_containers(self):
+		if is_container_movement_chargeable_waybill(self):
+			return
 		qty = cint(self.container_qty)
 		if qty < 0:
 			frappe.throw(_("Container Qty cannot be negative."))
@@ -1319,7 +1329,7 @@ class ProjectWaybill(Document):
 		max_routes = limits["route_max_rows"]
 
 		# ---- Containers ----
-		rows = self.get("containers") or []
+		rows = [] if is_container_movement_chargeable_waybill(self) else (self.get("containers") or [])
 		if rows and container_limits:
 			types = {(r.get("container_type") or "20DC").strip().upper() for r in rows}
 			applicable = {t: container_limits[t] for t in types if t in container_limits}
@@ -1363,6 +1373,8 @@ class ProjectWaybill(Document):
 				)
 
 	def _validate_duplicate_route_activities(self):
+		if is_container_movement_chargeable_waybill(self):
+			return
 		booking_no = self.get("booking_number")
 		routes = self.get("route_details") or []
 		containers = [
@@ -1842,6 +1854,8 @@ class ProjectWaybill(Document):
 		- New container numbers fill an empty SO slot (matched by type, then weight).
 		- Containers already on the SO get their seal updated if it changed.
 		"""
+		if is_container_movement_chargeable_waybill(self):
+			return
 		if not self.booking_number:
 			return
 

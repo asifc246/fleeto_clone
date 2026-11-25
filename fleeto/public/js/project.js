@@ -4841,6 +4841,12 @@ function open_create_monthly_chargeable_waybills_dialog(frm, opts) {
 				return;
 			}
 
+			const month_last = frappe.datetime.month_end();
+			let start_default = ctx.booking_date || frappe.datetime.month_start();
+			if (start_default > month_last) {
+				start_default = frappe.datetime.month_start();
+			}
+
 			const dialog = new frappe.ui.Dialog({
 				title: opts.set_name
 					? __("Create Chargeable — {0}", [opts.set_name])
@@ -4851,14 +4857,15 @@ function open_create_monthly_chargeable_waybills_dialog(frm, opts) {
 						label: __("Start"),
 						fieldtype: "Date",
 						reqd: 1,
-						default: frappe.datetime.month_start(),
+						default: start_default,
 					},
 					{
 						fieldname: "end",
 						label: __("End"),
 						fieldtype: "Date",
 						reqd: 1,
-						default: frappe.datetime.month_end(),
+						default: month_last,
+						description: __("Cannot be after the last day of the current month."),
 					},
 					{
 						fieldname: "vehicles",
@@ -4887,6 +4894,20 @@ function open_create_monthly_chargeable_waybills_dialog(frm, opts) {
 					}
 					if (!selected.length) {
 						frappe.msgprint(__("Select at least one vehicle."));
+						return;
+					}
+					const month_last = frappe.datetime.month_end();
+					if (values.end && values.end > month_last) {
+						frappe.msgprint(
+							__(
+								"Monthly Chargeable End date cannot be after {0} (end of current month).",
+								[frappe.datetime.str_to_user(month_last)],
+							),
+						);
+						return;
+					}
+					if (values.start && values.end && values.end < values.start) {
+						frappe.msgprint(__("End date cannot be before Start date."));
 						return;
 					}
 					dialog.hide();

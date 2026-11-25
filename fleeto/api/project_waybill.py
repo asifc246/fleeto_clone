@@ -94,10 +94,7 @@ def validate_monthly_chargeable_vehicle_open(way_bill) -> None:
 
 	vehicle = (getattr(way_bill, "vehicle", None) or "").strip()
 	if not vehicle:
-		frappe.throw(
-			_("Vehicle is required for Monthly Chargeable waybills."),
-			title=_("Vehicle Required"),
-		)
+		return
 
 	project = (getattr(way_bill, "project", None) or "").strip()
 	assigned = set(get_project_custom_assigned_truck_vehicles(project))

@@ -2,12 +2,30 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, getdate
+from frappe.utils import cint, flt, get_last_day, getdate, nowdate
 
 from fleeto.api.project_waybill import (
 	get_project_custom_assigned_truck_vehicles,
+	is_container_movement_chargeable_waybill,
 	is_monthly_chargeable_waybill,
 )
+
+
+def assert_monthly_chargeable_dates(start, end) -> None:
+	if not start or not end:
+		return
+	start_date = getdate(start)
+	end_date = getdate(end)
+	if end_date < start_date:
+		frappe.throw(_("End date cannot be before Start date."))
+	month_last = get_last_day(nowdate())
+	if end_date > getdate(month_last):
+		frappe.throw(
+			_("Monthly Chargeable End date cannot be after {0} (end of current month).").format(
+				frappe.format(month_last, {"fieldtype": "Date"})
+			),
+			title=_("Invalid End Date"),
+		)
 
 
 def _project_transport_system(project: str) -> str:
@@ -597,14 +615,14 @@ def _has_open_container_chargeable(
 		f"""
 		SELECT pwb.name
 		FROM `tabProject Waybill` pwb
-		INNER JOIN `tabWaybill Container` wc
-			ON wc.parent = pwb.name AND wc.parenttype = 'Project Waybill'
+		INNER JOIN `tabWaybill Monthly Item` wmi
+			ON wmi.parent = pwb.name AND wmi.parenttype = 'Project Waybill'
 		WHERE pwb.project = %(project)s
 			AND pwb.booking_number = %(booking)s
 			AND pwb.docstatus < 2
 			AND pwb.waybill_type = 'Chargeable'
 			AND IFNULL(pwb.status, '') NOT IN ('Canceled', 'Cancel', 'Delivered', 'Completed', 'Closed')
-			AND UPPER(IFNULL(wc.container_number, '')) = %(container)s
+			AND UPPER(IFNULL(wmi.container_number, '')) = %(container)s
 			{route_clause}
 		ORDER BY pwb.creation DESC
 		LIMIT 1
@@ -833,7 +851,45 @@ def get_monthly_chargeable_create_context(project: str | None = None):
 		"template_row_count": len(_template_rows(project_doc)),
 		"customer": project_doc.customer,
 		"company": project_doc.company,
+		"booking_date": _earliest_project_booking_date(project),
 	}
+
+
+def _sales_order_booking_date(so_doc) -> str:
+	if so_doc.meta.has_field("custom_booking_date") and so_doc.get("custom_booking_date"):
+		return str(getdate(so_doc.get("custom_booking_date")))
+	if so_doc.get("transaction_date"):
+		return str(getdate(so_doc.get("transaction_date")))
+	return str(getdate(nowdate()))
+
+
+def _earliest_project_booking_date(project: str) -> str:
+	project = (project or "").strip()
+	if not project:
+		return ""
+	project_clause = "`tabSales Order`.project = %(project)s"
+	if frappe.get_meta("Sales Order").has_field("custom_booking_project"):
+		project_clause = (
+			"(`tabSales Order`.project = %(project)s "
+			"OR IFNULL(`tabSales Order`.custom_booking_project, '') = %(project)s)"
+		)
+	booking_expr = "`tabSales Order`.transaction_date"
+	if frappe.get_meta("Sales Order").has_field("custom_booking_date"):
+		booking_expr = (
+			"DATE(IFNULL(`tabSales Order`.custom_booking_date, `tabSales Order`.transaction_date))"
+		)
+	rows = frappe.db.sql(
+		f"""
+		SELECT MIN({booking_expr}) AS booking_date
+		FROM `tabSales Order`
+		WHERE `tabSales Order`.docstatus < 2
+			AND {project_clause}
+		""",
+		{"project": project},
+	)
+	if rows and rows[0][0]:
+		return str(getdate(rows[0][0]))
+	return ""
 
 
 def _vehicles_priced_for_item(project_doc, item: str) -> set[str]:
@@ -974,10 +1030,7 @@ def create_monthly_chargeable_waybills(
 
 	if not start or not end:
 		frappe.throw(_("Start and End dates are required."))
-	start_date = getdate(start)
-	end_date = getdate(end)
-	if end_date < start_date:
-		frappe.throw(_("End date cannot be before Start date."))
+	assert_monthly_chargeable_dates(start, end)
 
 	project_doc = frappe.get_doc("Project", project)
 	customer = (project_doc.customer or "").strip()
@@ -1567,27 +1620,21 @@ def create_container_chargeable_waybills(
 		doc.waybill_type = "Chargeable"
 		doc.status = "Open"
 		doc.booking_number = sales_order
-		doc.posting_date = so.transaction_date or frappe.utils.nowdate()
+		booking_date = _sales_order_booking_date(so)
+		doc.posting_date = booking_date
+		if doc.meta.has_field("start"):
+			doc.start = booking_date
 		if so.meta.has_field("custom_order_number_or_cro_number") and doc.meta.has_field("customer_po"):
 			doc.customer_po = so.get("custom_order_number_or_cro_number") or ""
 		if so.meta.has_field("custom_operation_type") and doc.meta.has_field("operation_type"):
 			op = (so.get("custom_operation_type") or "").strip()
 			doc.operation_type = op.upper() if op else None
 
-		doc.append(
-			"containers",
-			{
-				"container_number": (
-					booking_container.get("container_number")
-					or booking_container.get("container_no")
-					or container_number
-				).strip(),
-				"container_type": container_type,
-				"container_weight": cint(booking_container.get("container_weight") or 1000),
-				"container_seal": booking_container.get("container_seal") or "",
-			},
-		)
-		doc.container_qty = 1
+		container_no = (
+			booking_container.get("container_number")
+			or booking_container.get("container_no")
+			or container_number
+		).strip()
 
 		for route_snap in route_snaps:
 			doc.append("route_details", dict(route_snap))
@@ -1602,13 +1649,18 @@ def create_container_chargeable_waybills(
 			doc.total_trip_amount = sum(flt(row.get("trip_amount")) for row in route_snaps)
 			doc.legs = len(route_snaps)
 		else:
-			doc.total_trip_km = flt(match_opt.get("km"))
+			doc.total_trip_km = flt((matched or {}).get("km"))
 			doc.legs = 0
 
 		for rate_row in matched_rates:
 			doc.append(
 				"monthly_items",
-				{"item": rate_row["item"], "rate": flt(rate_row["rate"])},
+				{
+					"item": rate_row["item"],
+					"rate": flt(rate_row["rate"]),
+					"container_number": container_no,
+					"container_type": container_type,
+				},
 			)
 
 		doc.flags.ignore_mandatory = True
@@ -1626,4 +1678,242 @@ def create_container_chargeable_waybills(
 		"trip_category": selected_trip,
 		"operation_type": selected_op,
 		"submitted": bool(do_submit),
+	}
+
+
+def _assert_cm_chargeable_waybill(doc) -> None:
+	if not is_container_movement_chargeable_waybill(doc):
+		frappe.throw(
+			_("Check / Update Routes is only for Container Movement chargeable waybills."),
+			title=_("Unsupported Waybill"),
+		)
+
+
+def _waybill_monthly_container_numbers(doc) -> list[str]:
+	out: list[str] = []
+	seen: set[str] = set()
+	for row in doc.get("monthly_items") or []:
+		number = (row.get("container_number") or "").strip()
+		key = number.upper()
+		if not number or key in seen:
+			continue
+		seen.add(key)
+		out.append(number)
+	return out
+
+
+def _booking_route_preview(so_doc) -> list[dict]:
+	preview = []
+	for row in so_doc.get("custom_route_details") or []:
+		route = (row.get("project_route") or row.get("route_master") or "").strip()
+		if not route:
+			continue
+		preview.append(
+			{
+				"route": route,
+				"route_name": (row.get("route_name") or "").strip(),
+				"activity": (row.get("activity") or "").strip(),
+				"loading": (row.get("loading") or "").strip(),
+				"off_loading": (row.get("off_loading") or "").strip(),
+			}
+		)
+	return preview
+
+
+def _booking_operation_type(so_doc) -> str:
+	if so_doc.meta.has_field("custom_operation_type"):
+		return _norm_operation_type(so_doc.get("custom_operation_type") or "")
+	return ""
+
+
+def _find_sibling_bookings_for_containers(
+	project: str,
+	containers: list[str],
+	exclude_booking: str,
+) -> list[dict]:
+	project = (project or "").strip()
+	exclude_booking = (exclude_booking or "").strip()
+	wanted = {(c or "").strip().upper() for c in containers if (c or "").strip()}
+	if not project or not wanted:
+		return []
+
+	project_clause = "`tabSales Order`.project = %(project)s"
+	if frappe.get_meta("Sales Order").has_field("custom_booking_project"):
+		project_clause = (
+			"(`tabSales Order`.project = %(project)s "
+			"OR IFNULL(`tabSales Order`.custom_booking_project, '') = %(project)s)"
+		)
+
+	op_select = "'' AS operation_type"
+	if frappe.get_meta("Sales Order").has_field("custom_operation_type"):
+		op_select = "IFNULL(`tabSales Order`.custom_operation_type, '') AS operation_type"
+
+	rows = frappe.db.sql(
+		f"""
+		SELECT
+			`tabSales Order`.name AS booking,
+			{op_select},
+			IFNULL(`tabBooking Container`.container_number, '') AS container_number
+		FROM `tabSales Order`
+		INNER JOIN `tabBooking Container`
+			ON `tabBooking Container`.parent = `tabSales Order`.name
+			AND `tabBooking Container`.parenttype = 'Sales Order'
+		WHERE `tabSales Order`.docstatus < 2
+			AND {project_clause}
+			AND `tabSales Order`.name != %(exclude)s
+		""",
+		{"project": project, "exclude": exclude_booking or ""},
+		as_dict=True,
+	)
+
+	by_booking: dict[str, dict] = {}
+	for row in rows:
+		number = (row.get("container_number") or "").strip()
+		if not number or number.upper() not in wanted:
+			continue
+		booking = (row.get("booking") or "").strip()
+		if not booking:
+			continue
+		entry = by_booking.setdefault(
+			booking,
+			{
+				"booking": booking,
+				"operation_type": _norm_operation_type(row.get("operation_type") or ""),
+				"containers": [],
+				"routes": [],
+			},
+		)
+		if number not in entry["containers"]:
+			entry["containers"].append(number)
+
+	siblings = []
+	for booking, entry in by_booking.items():
+		so = frappe.get_doc("Sales Order", booking)
+		entry["operation_type"] = _booking_operation_type(so) or entry["operation_type"]
+		entry["routes"] = _booking_route_preview(so)
+		siblings.append(entry)
+	siblings.sort(key=lambda row: row.get("booking") or "")
+	return siblings
+
+
+def _apply_booking_routes_to_waybill(doc, so_doc, project_doc) -> list[dict]:
+	booking_routes = _booking_route_names(so_doc)
+	route_snaps = (
+		[_booking_route_snapshot(so_doc, project_doc, name) for name in booking_routes]
+		if booking_routes
+		else []
+	)
+	doc.set("route_details", [])
+	for snap in route_snaps:
+		doc.append("route_details", dict(snap))
+
+	if route_snaps:
+		first_snap = route_snaps[0]
+		last_snap = route_snaps[-1]
+		if doc.meta.has_field("loading_location"):
+			doc.loading_location = first_snap.get("loading") or ""
+		if doc.meta.has_field("delivery_location"):
+			doc.delivery_location = last_snap.get("off_loading") or ""
+		if doc.meta.has_field("total_trip_km"):
+			doc.total_trip_km = sum(flt(row.get("km")) for row in route_snaps)
+		if doc.meta.has_field("total_diesel_cost"):
+			doc.total_diesel_cost = sum(flt(row.get("diesel_amount")) for row in route_snaps)
+		if doc.meta.has_field("total_trip_amount"):
+			doc.total_trip_amount = sum(flt(row.get("trip_amount")) for row in route_snaps)
+		if doc.meta.has_field("legs"):
+			doc.legs = len(route_snaps)
+	else:
+		if doc.meta.has_field("total_trip_km"):
+			doc.total_trip_km = 0
+		if doc.meta.has_field("legs"):
+			doc.legs = 0
+	return route_snaps
+
+
+@frappe.whitelist()
+def get_cm_chargeable_route_check(waybill: str | None = None):
+	waybill = (waybill or "").strip()
+	if not waybill:
+		frappe.throw(_("Project Waybill is required."))
+	if not frappe.db.exists("Project Waybill", waybill):
+		frappe.throw(_("Project Waybill {0} was not found.").format(waybill))
+
+	doc = frappe.get_doc("Project Waybill", waybill)
+	_assert_cm_chargeable_waybill(doc)
+
+	booking = (doc.get("booking_number") or "").strip()
+	if not booking:
+		frappe.throw(_("Set Booking Number on this waybill first."))
+	if not frappe.db.exists("Sales Order", booking):
+		frappe.throw(_("Booking {0} was not found.").format(booking))
+
+	containers = _waybill_monthly_container_numbers(doc)
+	if not containers:
+		frappe.throw(
+			_("Add container number(s) on Pricing for Container Movements first."),
+			title=_("Missing Container"),
+		)
+
+	project = (doc.get("project") or "").strip()
+	so = frappe.get_doc("Sales Order", booking)
+	siblings = _find_sibling_bookings_for_containers(project, containers, booking)
+
+	return {
+		"waybill": doc.name,
+		"project": project,
+		"booking": booking,
+		"booking_operation_type": _booking_operation_type(so),
+		"containers": containers,
+		"current_routes": _booking_route_preview(so),
+		"siblings": siblings,
+	}
+
+
+@frappe.whitelist()
+def update_cm_chargeable_routes_from_booking(waybill: str | None = None):
+	waybill = (waybill or "").strip()
+	if not waybill:
+		frappe.throw(_("Project Waybill is required."))
+	if not frappe.db.exists("Project Waybill", waybill):
+		frappe.throw(_("Project Waybill {0} was not found.").format(waybill))
+
+	doc = frappe.get_doc("Project Waybill", waybill)
+	_assert_cm_chargeable_waybill(doc)
+
+	booking = (doc.get("booking_number") or "").strip()
+	if not booking:
+		frappe.throw(_("Set Booking Number on this waybill first."))
+	if not frappe.db.exists("Sales Order", booking):
+		frappe.throw(_("Booking {0} was not found.").format(booking))
+
+	containers = _waybill_monthly_container_numbers(doc)
+	if not containers:
+		frappe.throw(
+			_("Add container number(s) on Pricing for Container Movements first."),
+			title=_("Missing Container"),
+		)
+
+	project = (doc.get("project") or "").strip()
+	siblings = _find_sibling_bookings_for_containers(project, containers, booking)
+	if not siblings:
+		frappe.throw(
+			_(
+				"No other same-project booking shares container(s) {0}. There are no more routes to update for this container."
+			).format(", ".join(containers)),
+			title=_("No Update Needed"),
+		)
+
+	so = frappe.get_doc("Sales Order", booking)
+	project_doc = frappe.get_doc("Project", project) if project else frappe._dict()
+	route_snaps = _apply_booking_routes_to_waybill(doc, so, project_doc)
+
+	doc.flags.ignore_mandatory = True
+	doc.save()
+
+	return {
+		"waybill": doc.name,
+		"booking": booking,
+		"route_count": len(route_snaps),
+		"routes": _booking_route_preview(so),
+		"siblings": siblings,
 	}
