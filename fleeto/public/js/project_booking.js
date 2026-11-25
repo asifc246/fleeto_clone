@@ -3449,12 +3449,15 @@ function load_container_chargeable_for_city_path(frm, base_ctx, city_opt) {
             const ctx = r.message || base_ctx || {};
             const containers = ctx.containers || [];
             const rated_types = ctx.rated_types || [];
-            open_container_chargeable_method_dialog(frm, ctx, containers, rated_types, city_opt);
+            open_container_chargeable_method_dialog(frm, ctx, city_opt);
         },
     });
 }
 
-function open_container_chargeable_method_dialog(frm, ctx, containers, rated_types, city_opt) {
+function open_container_chargeable_method_dialog(frm, ctx, city_opt) {
+    const containers = ctx.containers || [];
+    const rated_types = ctx.rated_types || [];
+    const booking_route_rows = ctx.booking_route_rows || [];
     const priced_label = rated_types.length ? rated_types.join(", ") : __("None");
     const ready_count = containers.filter((c) => c.has_rate).length;
     const path_bits = [
@@ -3504,7 +3507,9 @@ function open_container_chargeable_method_dialog(frm, ctx, containers, rated_typ
                                     ${__("Selective Process")}
                                 </div>
                                 <div class="pwb-card-desc">
-                                    ${__("Choose specific containers to create chargeable waybills.")}
+                                    ${__(
+                                        "Choose containers for this city path. Routes sync from submitted trip Project Waybills.",
+                                    )}
                                 </div>
                             </div>
                             <span class="pwb-tag pwb-tag-primary">${__("Recommended")}</span>
@@ -3517,7 +3522,9 @@ function open_container_chargeable_method_dialog(frm, ctx, containers, rated_typ
                                     ${__("Create All")}
                                 </div>
                                 <div class="pwb-card-desc">
-                                    ${__("Create chargeable waybills for every container with a matching contract rate.")}
+                                    ${__(
+                                        "Create chargeable waybills for every container with a matching contract rate. Routes sync from submitted trip Project Waybills.",
+                                    )}
                                 </div>
                             </div>
                             <span class="pwb-tag pwb-tag-secondary">${__("Bulk")}</span>
@@ -3538,9 +3545,8 @@ function open_container_chargeable_method_dialog(frm, ctx, containers, rated_typ
                 "selective";
             choice_dialog.hide();
             if (mode === "all") {
-                const ready = containers
-                    .filter((c) => c.has_rate)
-                    .map((c) => c.container_number);
+                const ready_rows = containers.filter((c) => c.has_rate);
+                const ready = ready_rows.map((c) => c.container_number);
                 if (!ready.length) {
                     frappe.msgprint(
                         __(
@@ -3549,10 +3555,17 @@ function open_container_chargeable_method_dialog(frm, ctx, containers, rated_typ
                     );
                     return;
                 }
-                run_container_chargeable_create(frm, ready, 0, city_opt);
+                const open_updates = ready_rows
+                    .filter((c) => (c.open_chargeable || "").trim())
+                    .map((c) => ({
+                        container: c.container_number,
+                        waybill: (c.open_chargeable || "").trim(),
+                        booking: (c.open_chargeable_booking || "").trim(),
+                    }));
+                confirm_container_chargeable_create(frm, ready, 0, city_opt, open_updates);
                 return;
             }
-            open_container_chargeable_select_dialog(frm, containers, rated_types, city_opt);
+            open_container_chargeable_select_dialog(frm, ctx, city_opt);
         },
     });
 
@@ -3563,7 +3576,9 @@ function open_container_chargeable_method_dialog(frm, ctx, containers, rated_typ
     choice_dialog.show();
 }
 
-function open_container_chargeable_select_dialog(frm, containers, rated_types, city_opt) {
+function open_container_chargeable_select_dialog(frm, ctx, city_opt) {
+    const containers = ctx.containers || [];
+    const rated_types = ctx.rated_types || [];
     const path_bits = [
         city_opt && city_opt.route,
         city_opt && city_opt.trip_category,
@@ -3571,21 +3586,32 @@ function open_container_chargeable_select_dialog(frm, containers, rated_types, c
     ]
         .filter(Boolean)
         .join(" · ");
+
     const cards = containers
         .map((c) => {
             const ready = !!c.has_rate;
-            const rate_txt = ready
-                ? __("Rate {0}", [flt(c.matched_rate)])
-                : __("No rate for {0}", [c.container_type || "-"]);
+            const open_wb = (c.open_chargeable || "").trim();
+            const open_booking = (c.open_chargeable_booking || "").trim();
+            const open_note = open_wb
+                ? `<div class="text-warning small mt-1">${__("Open chargeable {0}{1} - will update", [
+                        open_wb,
+                        open_booking ? ` (${open_booking})` : "",
+                    ])}</div>`
+                : "";
             return `
             <div class="pwb-container-card ${ready ? "" : "is-norate"}" data-container="${frappe.utils.escape_html(
                 c.container_number,
-            )}" data-has-rate="${ready ? 1 : 0}">
+            )}" data-has-rate="${ready ? 1 : 0}" data-open-chargeable="${frappe.utils.escape_html(
+                open_wb,
+            )}" data-open-booking="${frappe.utils.escape_html(open_booking)}">
                 <div class="cc-title">${frappe.utils.escape_html(c.container_number)}</div>
                 <div class="cc-meta">${__("Type")}: ${frappe.utils.escape_html(c.container_type || "-")}</div>
-                <div class="cc-meta ${ready ? "text-success" : "text-danger"}">${frappe.utils.escape_html(
-                    rate_txt,
-                )}</div>
+                <div class="cc-meta ${ready ? "text-success" : "text-danger"}">${
+                    ready
+                        ? __("Rate {0}", [flt(c.matched_rate)])
+                        : __("No rate for {0}", [c.container_type || "-"])
+                }</div>
+                ${open_note}
             </div>`;
         })
         .join("");
@@ -3608,16 +3634,25 @@ function open_container_chargeable_select_dialog(frm, containers, rated_types, c
                             "City path",
                         )}</div>
                         <div style="font-weight:800; color:#0f172a;">${frappe.utils.escape_html(path_bits)}</div>
+                        <div class="text-muted small mt-1">${__(
+                            "Pick containers only. Routes sync from submitted trip Project Waybills for each container. Contract priced: {0}",
+                            [(rated_types || []).join(", ") || "-"],
+                        )}</div>
                     </div>
                     <div class="d-flex justify-content-between align-items-center mb-2">
                         <div class="text-muted small">${__(
-                            "Click containers to select. One chargeable waybill is created per container. Contract priced: {0}",
-                            [(rated_types || []).join(", ") || "-"],
+                            "One chargeable waybill per container (or update open chargeable).",
                         )}</div>
                         <div>
-                            <button type="button" class="btn btn-xs btn-default cc-select-ready">${__("Select Ready")}</button>
-                            <button type="button" class="btn btn-xs btn-default cc-select-all">${__("Select All")}</button>
-                            <button type="button" class="btn btn-xs btn-default cc-clear">${__("Clear")}</button>
+                            <button type="button" class="btn btn-xs btn-default cc-select-ready">${__(
+                                "Select Ready",
+                            )}</button>
+                            <button type="button" class="btn btn-xs btn-default cc-select-all">${__(
+                                "Select All",
+                            )}</button>
+                            <button type="button" class="btn btn-xs btn-default cc-clear">${__(
+                                "Clear",
+                            )}</button>
                         </div>
                     </div>
                     <div class="pwb-container-grid">${cards}</div>
@@ -3634,21 +3669,37 @@ function open_container_chargeable_select_dialog(frm, containers, rated_types, c
         secondary_action_label: __("Back"),
         secondary_action() {
             dialog.hide();
-            open_container_chargeable_create_dialog(frm);
+            open_container_chargeable_method_dialog(frm, ctx, city_opt);
         },
         primary_action() {
-            const selected = [];
+            const selected_containers = [];
+            const open_updates = [];
             dialog.$wrapper.find(".pwb-container-card.active").each(function () {
                 const value = ($(this).attr("data-container") || "").trim();
-                if (value) selected.push(value);
+                if (!value) return;
+                selected_containers.push(value);
+                const open_wb = ($(this).attr("data-open-chargeable") || "").trim();
+                if (open_wb) {
+                    open_updates.push({
+                        container: value,
+                        waybill: open_wb,
+                        booking: ($(this).attr("data-open-booking") || "").trim(),
+                    });
+                }
             });
-            if (!selected.length) {
+            if (!selected_containers.length) {
                 frappe.msgprint(__("Select at least one container."));
                 return;
             }
             const do_submit = dialog.$wrapper.find(".cc-submit").is(":checked") ? 1 : 0;
             dialog.hide();
-            run_container_chargeable_create(frm, selected, do_submit, city_opt);
+            confirm_container_chargeable_create(
+                frm,
+                selected_containers,
+                do_submit,
+                city_opt,
+                open_updates,
+            );
         },
     });
 
@@ -3677,7 +3728,75 @@ function format_container_chargeable_skip(s) {
     return `${container} (${frappe.utils.escape_html(s.reason || "")})`;
 }
 
-function run_container_chargeable_create(frm, containers, submit, city_opt) {
+function format_container_chargeable_updated(row) {
+    const container = frappe.utils.escape_html(row.container || "");
+    const link = row.waybill
+        ? frappe.utils.get_form_link("Project Waybill", row.waybill, true)
+        : "-";
+    const added = cint(row.routes_added);
+    const price = row.path_price_updated ? ` · ${__("path/price updated")}` : "";
+    return `${container} → ${link} (+${added} ${__("routes")}${price})`;
+}
+
+function confirm_container_chargeable_create(frm, containers, submit, city_opt, open_updates) {
+    const updates = open_updates || [];
+    if (!updates.length) {
+        run_container_chargeable_create(frm, containers, submit, city_opt, 0);
+        return;
+    }
+
+    const lines = updates
+        .map((row) => {
+            const wb = frappe.utils.escape_html(row.waybill || "");
+            const booking = row.booking
+                ? ` (${frappe.utils.escape_html(row.booking)})`
+                : "";
+            return `<li><b>${frappe.utils.escape_html(row.container || "")}</b> → ${wb}${booking}</li>`;
+        })
+        .join("");
+
+    const confirm_dialog = new frappe.ui.Dialog({
+        title: __("Open Chargeable Will Be Updated"),
+        fields: [
+            {
+                fieldtype: "HTML",
+                fieldname: "msg",
+                options: `
+                    <div class="mb-2">
+                        ${__(
+                            "These containers already have an open chargeable waybill. Continuing will merge routes from submitted trip Project Waybills for this booking into that waybill instead of creating a new one.",
+                        )}
+                    </div>
+                    <ul class="mb-3 pl-3">${lines}</ul>
+                `,
+            },
+            {
+                fieldname: "update_path_price",
+                label: __("Also update city path / price on the open chargeable"),
+                fieldtype: "Check",
+                default: 0,
+            },
+        ],
+        primary_action_label: __("Update Open Chargeable"),
+        primary_action(values) {
+            confirm_dialog.hide();
+            run_container_chargeable_create(
+                frm,
+                containers,
+                submit,
+                city_opt,
+                cint(values.update_path_price),
+            );
+        },
+        secondary_action_label: __("Cancel"),
+        secondary_action() {
+            confirm_dialog.hide();
+        },
+    });
+    confirm_dialog.show();
+}
+
+function run_container_chargeable_create(frm, containers, submit, city_opt, update_path_price) {
     if (!city_opt || !(city_opt.route || "").trim()) {
         frappe.msgprint(__("Select a city path from the contract."));
         return;
@@ -3691,32 +3810,50 @@ function run_container_chargeable_create(frm, containers, submit, city_opt) {
             operation_type: city_opt.operation_type,
             containers,
             submit: cint(submit),
+            update_path_price: cint(update_path_price),
         },
         freeze: true,
-        freeze_message: __("Creating chargeable waybills..."),
+        freeze_message: __("Creating / updating chargeable waybills..."),
         callback(res) {
             const out = res.message || {};
             const created = out.created || [];
+            const updated = out.updated || [];
             const skipped = out.skipped || [];
-            let message = __("Created {0} chargeable waybill(s).", [created.length]);
+            const parts = [];
+            if (created.length) {
+                parts.push(__("Created {0} chargeable waybill(s).", [created.length]));
+            }
+            if (updated.length) {
+                parts.push(
+                    __("Updated {0}: {1}", [
+                        updated.length,
+                        updated.map(format_container_chargeable_updated).join(", "),
+                    ]),
+                );
+            }
             if (skipped.length) {
-                message +=
-                    "<br>" +
+                parts.push(
                     __("Skipped {0}: {1}", [
                         skipped.length,
                         skipped.map(format_container_chargeable_skip).join(", "),
-                    ]);
+                    ]),
+                );
+            }
+            if (!parts.length) {
+                parts.push(__("No chargeable waybills were created or updated."));
             }
             frappe.msgprint({
                 title: __("Container Chargeable"),
-                indicator: created.length ? "green" : "orange",
-                message,
+                indicator: created.length || updated.length ? "green" : "orange",
+                message: parts.join("<br>"),
             });
-            if (created.length === 1) {
+            if (updated.length === 1 && !created.length) {
+                frappe.set_route("Form", "Project Waybill", updated[0].waybill);
+            } else if (created.length === 1 && !updated.length) {
                 frappe.set_route("Form", "Project Waybill", created[0]);
-            } else if (created.length > 1) {
+            } else if (created.length + updated.length > 1) {
                 frappe.route_options = {
-                    booking_number: frm.doc.name,
+                    project: frm.doc.custom_booking_project || frm.doc.project,
                     waybill_type: "Chargeable",
                 };
                 frappe.set_route("List", "Project Waybill");
