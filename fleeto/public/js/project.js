@@ -4861,7 +4861,7 @@ function open_create_monthly_chargeable_waybills_dialog(frm, opts) {
 					},
 					{
 						fieldname: "end",
-						label: __("End"),
+						label: __("Closing Date"),
 						fieldtype: "Date",
 						reqd: 1,
 						default: month_last,
@@ -4900,14 +4900,14 @@ function open_create_monthly_chargeable_waybills_dialog(frm, opts) {
 					if (values.end && values.end > month_last) {
 						frappe.msgprint(
 							__(
-								"Monthly Chargeable End date cannot be after {0} (end of current month).",
+								"Monthly Chargeable Closing Date cannot be after {0} (end of current month).",
 								[frappe.datetime.str_to_user(month_last)],
 							),
 						);
 						return;
 					}
 					if (values.start && values.end && values.end < values.start) {
-						frappe.msgprint(__("End date cannot be before Start date."));
+						frappe.msgprint(__("Closing Date cannot be before Start date."));
 						return;
 					}
 					dialog.hide();

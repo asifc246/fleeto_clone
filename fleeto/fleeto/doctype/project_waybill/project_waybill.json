@@ -1064,7 +1064,7 @@
    "allow_on_submit": 1,
    "fieldname": "end",
    "fieldtype": "Date",
-   "label": "End"
+   "label": "Closing Date"
   },
   {
    "allow_on_submit": 1,

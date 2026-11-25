@@ -17,14 +17,14 @@ def assert_monthly_chargeable_dates(start, end) -> None:
 	start_date = getdate(start)
 	end_date = getdate(end)
 	if end_date < start_date:
-		frappe.throw(_("End date cannot be before Start date."))
+		frappe.throw(_("Closing Date cannot be before Start date."))
 	month_last = get_last_day(nowdate())
 	if end_date > getdate(month_last):
 		frappe.throw(
-			_("Monthly Chargeable End date cannot be after {0} (end of current month).").format(
+			_("Monthly Chargeable Closing Date cannot be after {0} (end of current month).").format(
 				frappe.format(month_last, {"fieldtype": "Date"})
 			),
-			title=_("Invalid End Date"),
+			title=_("Invalid Closing Date"),
 		)
 
 
@@ -1029,7 +1029,7 @@ def create_monthly_chargeable_waybills(
 		)
 
 	if not start or not end:
-		frappe.throw(_("Start and End dates are required."))
+		frappe.throw(_("Start and Closing Date are required."))
 	assert_monthly_chargeable_dates(start, end)
 
 	project_doc = frappe.get_doc("Project", project)
