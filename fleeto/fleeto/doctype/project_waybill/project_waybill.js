@@ -134,6 +134,7 @@ frappe.ui.form.on("Project Waybill", {
 
 		setup_trip_expense_actions(frm);
 		setup_cm_chargeable_route_actions(frm);
+		setup_chargeable_invoice_actions(frm);
 		set_fleet_queries(frm);
 		setup_way_bill_status_ui(frm);
 		setup_waybill_cancel_ui(frm);
@@ -2101,6 +2102,140 @@ function style_cm_route_check_button(frm, has_updates) {
 	btn.addClass(has_updates ? "btn-danger" : "btn-success");
 }
 
+function clear_chargeable_invoice_button(frm) {
+	const label = __("Create Invoice");
+	frm.remove_custom_button(label);
+}
+
+function can_show_chargeable_create_invoice(frm) {
+	if (frm.is_new() || cint(frm.doc.docstatus) !== 1) return false;
+	if ((frm.doc.waybill_type || "").trim() !== "Chargeable") return false;
+	if ((frm.doc.status || "").trim() !== "Closed") return false;
+	if ((frm.doc.invoicing_status || "").trim() === "Invoiced") return false;
+	const existing = (frm.doc.sales_invoice || "").trim();
+	if (existing) return false;
+	return true;
+}
+
+function run_create_chargeable_sales_invoice(frm, merge_routes) {
+	frappe.call({
+		method: "fleeto.api.monthly_chargeable.create_chargeable_waybill_sales_invoice",
+		args: {
+			waybill: frm.doc.name,
+			merge_routes: cint(merge_routes) ? 1 : 0,
+		},
+		freeze: true,
+		freeze_message: __("Creating draft Sales Invoice..."),
+		callback(r) {
+			const result = r.message || {};
+			const invoice = (result.sales_invoice || "").trim();
+			frm.reload_doc().then(() => {
+				const parts = [];
+				if (cint(result.routes_merged)) {
+					parts.push(
+						__("Merged {0} route(s).", [cint(result.routes_merged)]),
+					);
+				}
+				parts.push(
+					__("Draft Sales Invoice {0} created.", [
+						invoice || "-",
+					]),
+				);
+				frappe.show_alert({
+					message: parts.join(" "),
+					indicator: "green",
+				});
+				if (invoice) {
+					frappe.set_route("Form", "Sales Invoice", invoice);
+				}
+			});
+		},
+	});
+}
+
+function open_chargeable_invoice_route_warn_dialog(frm, missing_routes) {
+	const dialog = new frappe.ui.Dialog({
+		title: __("Routes can be updated"),
+		size: "large",
+		fields: [
+			{
+				fieldname: "summary",
+				fieldtype: "HTML",
+			},
+		],
+		primary_action_label: __("Merge and Invoice"),
+		primary_action() {
+			dialog.hide();
+			run_create_chargeable_sales_invoice(frm, 1);
+		},
+		secondary_action_label: __("Continue"),
+		secondary_action() {
+			dialog.hide();
+			run_create_chargeable_sales_invoice(frm, 0);
+		},
+	});
+	dialog.fields_dict.summary.$wrapper.html(`
+		<div class="mb-3">
+			${__(
+				"Submitted trip Project Waybill routes are available to merge into nonChargeable Routes before invoicing.",
+			)}
+		</div>
+		<div class="mb-2 font-weight-bold">${__("Routes that can be merged")}</div>
+		<div class="mb-3 p-2 rounded" style="background:#fff7ed; border:1px solid #fdba74;">
+			${format_cm_route_preview_rows(missing_routes)}
+		</div>
+		<div class="text-muted small">
+			${__(
+				"Merge and Invoice updates nonChargeable Routes then creates a draft Sales Invoice. Continue creates the draft without merging. Cancel closes this dialog.",
+			)}
+		</div>
+	`);
+	dialog.show();
+}
+
+function start_chargeable_create_invoice(frm) {
+	if (frm.is_dirty()) {
+		frappe.msgprint(__("Save the Project Waybill first."));
+		return;
+	}
+	if (!can_show_chargeable_create_invoice(frm)) {
+		frappe.msgprint(__("Create Invoice is only available for Closed Chargeable waybills."));
+		return;
+	}
+
+	if (!is_container_movement_chargeable_waybill(frm)) {
+		run_create_chargeable_sales_invoice(frm, 0);
+		return;
+	}
+
+	frappe.call({
+		method: "fleeto.api.monthly_chargeable.get_cm_chargeable_route_check",
+		args: { waybill: frm.doc.name },
+		freeze: true,
+		freeze_message: __("Checking trip waybill routes..."),
+		callback(r) {
+			const missing = (r.message && r.message.missing_routes) || [];
+			if (missing.length) {
+				open_chargeable_invoice_route_warn_dialog(frm, missing);
+				return;
+			}
+			run_create_chargeable_sales_invoice(frm, 0);
+		},
+	});
+}
+
+function setup_chargeable_invoice_actions(frm) {
+	clear_chargeable_invoice_button(frm);
+	if (!can_show_chargeable_create_invoice(frm)) return;
+
+	const label = __("Create Invoice");
+	frm.add_custom_button(label, () => start_chargeable_create_invoice(frm));
+	const btn = frm.custom_buttons && frm.custom_buttons[label];
+	if (btn) {
+		btn.removeClass("btn-default btn-secondary").addClass("btn-primary");
+	}
+}
+
 function setup_cm_chargeable_route_actions(frm) {
 	const checkRoutesLabel = __("Check / Update Routes");
 	frm.remove_custom_button(checkRoutesLabel, __("Actions"));
@@ -2215,7 +2350,7 @@ function open_cm_chargeable_route_check_dialog(frm) {
 						ctx.booking || "",
 					)}</div>
 				</div>
-				<div class="mb-2 font-weight-bold">${__("Current chargeable routes")}</div>
+				<div class="mb-2 font-weight-bold">${__("Current nonChargeable Routes")}</div>
 				<div class="mb-3 p-2 rounded" style="background:#f8fafc; border:1px solid #e2e8f0;">
 					${format_cm_route_preview_rows(ctx.current_routes)}
 				</div>
@@ -6795,20 +6930,32 @@ const MONTHLY_CHARGEABLE_SHOW_FIELDS = [
 	"section_break_fleet",
 ];
 
-function set_monthly_items_table_label(frm, is_cm_chargeable) {
-	const label = is_cm_chargeable ? __("Pricing") : __("Monthly Items");
-	const field = frm.fields_dict.monthly_items;
+function set_table_field_label(frm, fieldname, label) {
+	const field = frm.fields_dict[fieldname];
 	if (!field) return;
 	if (field.df) field.df.label = label;
-	const meta_df = frappe.meta.get_docfield("Project Waybill", "monthly_items", frm.doc?.name);
+	const meta_df = frappe.meta.get_docfield("Project Waybill", fieldname, frm.doc?.name);
 	if (meta_df) meta_df.label = label;
-	frm.set_df_property("monthly_items", "label", label);
+	frm.set_df_property(fieldname, "label", label);
 	const $label =
 		(field.grid && field.grid.wrapper && field.grid.wrapper.find("label.control-label").first()) ||
 		(field.$wrapper && field.$wrapper.find(".grid-field > label.control-label").first());
 	if ($label && $label.length) {
 		$label.text(label);
 	}
+}
+
+function set_monthly_items_table_label(frm, is_cm_chargeable) {
+	set_table_field_label(
+		frm,
+		"monthly_items",
+		is_cm_chargeable ? __("Pricing") : __("Monthly Items"),
+	);
+}
+
+function set_chargeable_route_details_table_label(frm) {
+	if (!frm.fields_dict.chargeable_route_details) return;
+	set_table_field_label(frm, "chargeable_route_details", __("nonChargeable Routes"));
 }
 
 function apply_monthly_items_container_column_visibility(frm, show_container_cols) {
@@ -6984,11 +7131,15 @@ function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
 			set_monthly_items_table_label(frm, is_cm_chargeable);
 			apply_monthly_items_container_column_visibility(frm, is_cm_chargeable);
 		}
+		if (is_cm_chargeable) {
+			set_chargeable_route_details_table_label(frm);
+		}
 
 		if (typeof set_fleet_queries === "function") {
 			set_fleet_queries(frm);
 		}
 		setup_cm_chargeable_route_actions(frm);
+		setup_chargeable_invoice_actions(frm);
 	};
 
 	if (

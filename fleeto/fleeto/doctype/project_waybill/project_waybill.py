@@ -406,7 +406,8 @@ class ProjectWaybill(Document):
 				self.db_set("truck_driver_assign", assignment_name, update_modified=False)
 			elif self.driver:
 				driver_status = (
-					frappe.db.get_value("Driver", self.driver, "custom_fleet_availability") or "Available"
+					frappe.db.get_value("Driver", self.driver, "custom_fleet_availability")
+					or "Available"
 				)
 				if driver_status != "Available":
 					frappe.throw(
@@ -4314,10 +4315,10 @@ def _petroapp_trip_log_row(environment, trip_number, reference):
 
 def _assert_petroapp_trip_number_free(environment, trip_number, reference):
 	if _petroapp_trip_log_row(environment, trip_number, reference):
-		frappe.throw(
-			_("A PetroApp trip already exists for {0}").format(trip_number),
-			exc=frappe.ValidationError,
-		)
+			frappe.throw(
+				_("A PetroApp trip already exists for {0}").format(trip_number),
+				exc=frappe.ValidationError,
+			)
 
 
 def _require_petroapp_vehicle(environment, plate, reference):
