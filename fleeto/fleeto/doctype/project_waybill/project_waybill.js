@@ -140,6 +140,7 @@ frappe.ui.form.on("Project Waybill", {
 		fleeto.way_bill.set_form_indicator(frm);
 		frm.toggle_display("truck_driver_assign", frm.doc.docstatus === 1);
 		setup_diesel_tab_ui(frm);
+		set_document_approve_tab_visibility(frm);
 		render_trip_expenses_html(frm);
 		update_activity_options(frm);
 		setup_activity_tooltips(frm);
@@ -1634,33 +1635,41 @@ function get_diesel_tab(frm) {
 	return (frm.layout?.tabs || []).find((tab) => tab.df?.fieldname === "diesel_adjustment_tab");
 }
 
-function set_diesel_tab_visibility(frm) {
-	const hide = is_chargeable_waybill(frm);
-	const diesel_tab = get_diesel_tab(frm);
+function set_form_tab_visibility(frm, fieldname, hide) {
+	const tab = (frm.layout?.tabs || []).find((t) => t.df?.fieldname === fieldname);
 	const df =
-		diesel_tab?.df ||
-		frappe.meta.get_docfield("Project Waybill", "diesel_adjustment_tab", frm.doc?.name);
+		tab?.df || frappe.meta.get_docfield("Project Waybill", fieldname, frm.doc?.name);
 	if (df) {
 		df.hidden = hide ? 1 : 0;
 	}
-	if (diesel_tab) {
-		if (hide && typeof diesel_tab.is_active === "function" && diesel_tab.is_active()) {
-			const other = (frm.layout?.tabs || []).find((tab) => tab !== diesel_tab && !tab.hidden);
+	if (tab) {
+		if (hide && typeof tab.is_active === "function" && tab.is_active()) {
+			const other = (frm.layout?.tabs || []).find((t) => t !== tab && !t.hidden);
 			if (other && typeof other.set_active === "function") {
 				other.set_active();
 			}
 		}
-		if (typeof diesel_tab.refresh === "function") {
-			diesel_tab.refresh();
-		} else if (typeof diesel_tab.toggle === "function") {
-			diesel_tab.toggle(!hide);
+		if (typeof tab.refresh === "function") {
+			tab.refresh();
+		} else if (typeof tab.toggle === "function") {
+			tab.toggle(!hide);
 		}
 	}
 	$(frm.wrapper)
-		.find('.form-tabs [data-fieldname="diesel_adjustment_tab"]')
+		.find(`.form-tabs [data-fieldname="${fieldname}"]`)
 		.closest(".nav-item")
-		.toggleClass("hide", hide)
+		.toggleClass("hide", !!hide)
 		.toggleClass("show", !hide);
+}
+
+function set_diesel_tab_visibility(frm) {
+	set_form_tab_visibility(frm, "diesel_adjustment_tab", is_chargeable_waybill(frm));
+}
+
+function set_document_approve_tab_visibility(frm) {
+	const hide =
+		is_monthly_chargeable_waybill(frm) || is_container_movement_chargeable_waybill(frm);
+	set_form_tab_visibility(frm, "tab_2_tab", hide);
 }
 
 function setup_diesel_tab_ui(frm) {
@@ -6756,6 +6765,15 @@ const MONTHLY_CHARGEABLE_HIDE_SECTIONS = [
 	"section_break_zjiu",
 	"section_break_route",
 	"section_break_kpis",
+	"column_break_kpis",
+	"column_break_lhhd",
+	"loading_arrival_time",
+	"loading_departure_time",
+	"delivery_arrival_time",
+	"delivery_departure_time",
+	"actual_loading_duration",
+	"actual_delivery_duration",
+	"total_billable_hours",
 ];
 
 const MONTHLY_CHARGEABLE_SHOW_FIELDS = [
@@ -6765,6 +6783,30 @@ const MONTHLY_CHARGEABLE_SHOW_FIELDS = [
 	"monthly_items",
 	"section_break_fleet",
 ];
+
+function apply_monthly_items_container_column_visibility(frm, show_container_cols) {
+	const show = !!show_container_cols;
+	["container_number", "container_type"].forEach((fn) => {
+		const df = frappe.meta.get_docfield("Waybill Monthly Item", fn, frm.doc?.name);
+		if (df) {
+			df.hidden = show ? 0 : 1;
+			df.in_list_view = show ? 1 : 0;
+		}
+	});
+	const grid = frm.fields_dict.monthly_items && frm.fields_dict.monthly_items.grid;
+	if (!grid) return;
+	["container_number", "container_type"].forEach((fn) => {
+		if (typeof grid.update_docfield_property === "function") {
+			grid.update_docfield_property(fn, "hidden", show ? 0 : 1);
+			grid.update_docfield_property(fn, "in_list_view", show ? 1 : 0);
+		}
+	});
+	if (typeof grid.setup_visible_columns === "function") {
+		grid.visible_columns = null;
+		grid.setup_visible_columns();
+	}
+	grid.refresh();
+}
 
 function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
 	if (transport_system !== undefined && transport_system !== null) {
@@ -6777,6 +6819,7 @@ function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
 			(system || "").trim() === "Container Movement" &&
 			(frm.doc.waybill_type || "").trim() === "Chargeable";
 		set_diesel_tab_visibility(frm);
+		set_document_approve_tab_visibility(frm);
 		const project_hidden = frm._fleeto_project_hidden_waybill_fields || {};
 		const is_chargeable = is_chargeable_waybill(frm);
 		["vehicle", "driver", "truck_driver_assign", "transporter", "outsource_transport"].forEach(
@@ -6844,7 +6887,7 @@ function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
 		});
 		MONTHLY_CHARGEABLE_HIDE_SECTIONS.forEach((fieldname) => {
 			if (!frm.fields_dict[fieldname]) return;
-			if (is_monthly) {
+			if (is_monthly || is_cm_chargeable) {
 				frm.set_df_property(fieldname, "hidden", 1);
 				return;
 			}
@@ -6872,14 +6915,7 @@ function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
 				"label",
 				is_cm_chargeable ? __("Pricing for Container Movements") : __("Monthly Items"),
 			);
-			const grid = frm.fields_dict.monthly_items.grid;
-			if (grid && typeof grid.update_docfield_property === "function") {
-				["container_number", "container_type"].forEach((fn) => {
-					grid.update_docfield_property(fn, "hidden", is_cm_chargeable ? 0 : 1);
-					grid.update_docfield_property(fn, "in_list_view", is_cm_chargeable ? 1 : 0);
-				});
-				grid.refresh();
-			}
+			apply_monthly_items_container_column_visibility(frm, is_cm_chargeable);
 		}
 
 		if (typeof set_fleet_queries === "function") {

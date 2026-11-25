@@ -4961,6 +4961,31 @@ function show_monthly_chargeable_create_result(result) {
 					frappe.utils.get_form_link("Project Waybill", row.waybill, true),
 				]),
 			);
+		} else if (row.reason === "open_other_project") {
+			lines.push(
+				__("Skipped {0}: open waybill {1} on project {2} must be closed first", [
+					bold_text(row.vehicle),
+					frappe.utils.get_form_link("Project Waybill", row.waybill, true),
+					bold_text(row.project || "-"),
+				]),
+			);
+		} else if (row.reason === "same_month") {
+			lines.push(
+				__("Skipped {0}: waybill {1} already exists for this month - use a new month", [
+					bold_text(row.vehicle),
+					frappe.utils.get_form_link("Project Waybill", row.waybill, true),
+				]),
+			);
+		} else if (row.reason === "same_month_closed_not_allowed") {
+			lines.push(
+				__(
+					"Skipped {0}: closed waybill {1} already exists for this month - only Allowed Same-Month Reopen Users on the project may create another",
+					[
+						bold_text(row.vehicle),
+						frappe.utils.get_form_link("Project Waybill", row.waybill, true),
+					],
+				),
+			);
 		} else if (row.reason === "no_driver") {
 			lines.push(
 				__("Skipped {0}: no driver on Assigned Trucks / Fleet Truck Driver Assign", [

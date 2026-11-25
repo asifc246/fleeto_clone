@@ -10,6 +10,45 @@ from fleeto.api.project_waybill import (
 	is_monthly_chargeable_waybill,
 )
 
+MONTHLY_SAME_MONTH_REOPEN_USERS_FIELD = "custom_monthly_same_month_reopen_users"
+
+
+def get_monthly_same_month_reopen_allowed_users(project: str | None) -> list[str]:
+	project = (project or "").strip()
+	if not project or not frappe.get_meta("Project").has_field(MONTHLY_SAME_MONTH_REOPEN_USERS_FIELD):
+		return []
+	if not frappe.db.exists("DocType", "Project Expense Allowed User"):
+		return []
+	return frappe.get_all(
+		"Project Expense Allowed User",
+		filters={
+			"parent": project,
+			"parenttype": "Project",
+			"parentfield": MONTHLY_SAME_MONTH_REOPEN_USERS_FIELD,
+		},
+		pluck="user",
+	)
+
+
+def user_can_open_monthly_same_month_reopen(project: str | None) -> bool:
+	if frappe.session.user == "Administrator":
+		return True
+	if "System Manager" in frappe.get_roles() or "Fleeto Manager" in frappe.get_roles():
+		return True
+	allowed = [u for u in get_monthly_same_month_reopen_allowed_users(project) if u]
+	if not allowed:
+		return False
+	return frappe.session.user in allowed
+
+
+def can_create_monthly_despite_same_month(project: str | None, same_month_row: dict | None) -> bool:
+	if not same_month_row:
+		return True
+	status = (same_month_row.get("status") or "").strip()
+	if status != "Closed":
+		return False
+	return user_can_open_monthly_same_month_reopen(project)
+
 
 def assert_monthly_chargeable_dates(start, end) -> None:
 	if not start or not end:
@@ -810,10 +849,64 @@ def _driver_for_project_vehicle(project: str, vehicle: str) -> str:
 	return (drivers[0] or "").strip() if drivers else ""
 
 
+def _find_open_monthly_chargeable(
+	vehicle: str,
+	*,
+	project: str | None = None,
+	exclude: str | None = None,
+) -> dict | None:
+	vehicle = (vehicle or "").strip()
+	if not vehicle:
+		return None
+	params = {
+		"vehicle": vehicle,
+		"exclude": (exclude or "").strip(),
+		"project": (project or "").strip(),
+	}
+	project_clause = ""
+	if params["project"]:
+		project_clause = "AND pwb.project = %(project)s"
+	rows = frappe.db.sql(
+		f"""
+		SELECT pwb.name, pwb.project, pwb.status, pwb.start, pwb.end
+		FROM `tabProject Waybill` pwb
+		INNER JOIN `tabProject` p ON p.name = pwb.project
+		WHERE pwb.vehicle = %(vehicle)s
+			AND pwb.docstatus < 2
+			AND pwb.waybill_type = 'Chargeable'
+			AND IFNULL(p.custom_transportation_system, '') = 'Monthly Basic'
+			AND IFNULL(pwb.status, '') NOT IN ('Closed', 'Canceled', 'Cancel', 'Delivered', 'Completed')
+			AND (%(exclude)s = '' OR pwb.name != %(exclude)s)
+			{project_clause}
+		ORDER BY pwb.creation DESC
+		LIMIT 1
+		""",
+		params,
+		as_dict=True,
+	)
+	return rows[0] if rows else None
+
+
 def _has_open_monthly_chargeable(project: str, vehicle: str) -> str | None:
+	row = _find_open_monthly_chargeable(vehicle, project=project)
+	return row.name if row else None
+
+
+def _find_monthly_chargeable_same_month(
+	project: str,
+	vehicle: str,
+	start,
+	*,
+	exclude: str | None = None,
+) -> dict | None:
+	project = (project or "").strip()
+	vehicle = (vehicle or "").strip()
+	if not project or not vehicle or not start:
+		return None
+	start_date = getdate(start)
 	rows = frappe.db.sql(
 		"""
-		SELECT pwb.name
+		SELECT pwb.name, pwb.project, pwb.status, pwb.start, pwb.end
 		FROM `tabProject Waybill` pwb
 		INNER JOIN `tabProject` p ON p.name = pwb.project
 		WHERE pwb.project = %(project)s
@@ -821,13 +914,21 @@ def _has_open_monthly_chargeable(project: str, vehicle: str) -> str | None:
 			AND pwb.docstatus < 2
 			AND pwb.waybill_type = 'Chargeable'
 			AND IFNULL(p.custom_transportation_system, '') = 'Monthly Basic'
-			AND IFNULL(pwb.status, '') NOT IN ('Closed', 'Canceled', 'Cancel', 'Delivered', 'Completed')
+			AND IFNULL(pwb.status, '') NOT IN ('Canceled', 'Cancel')
+			AND DATE_FORMAT(IFNULL(pwb.start, pwb.posting_date), '%%Y-%%m') = DATE_FORMAT(%(start)s, '%%Y-%%m')
+			AND (%(exclude)s = '' OR pwb.name != %(exclude)s)
 		ORDER BY pwb.creation DESC
 		LIMIT 1
 		""",
-		{"project": project, "vehicle": vehicle},
+		{
+			"project": project,
+			"vehicle": vehicle,
+			"start": start_date,
+			"exclude": (exclude or "").strip(),
+		},
+		as_dict=True,
 	)
-	return rows[0][0] if rows else None
+	return rows[0] if rows else None
 
 
 @frappe.whitelist()
@@ -1031,6 +1132,8 @@ def create_monthly_chargeable_waybills(
 	if not start or not end:
 		frappe.throw(_("Start and Closing Date are required."))
 	assert_monthly_chargeable_dates(start, end)
+	start_date = getdate(start)
+	end_date = getdate(end)
 
 	project_doc = frappe.get_doc("Project", project)
 	customer = (project_doc.customer or "").strip()
@@ -1072,9 +1175,44 @@ def create_monthly_chargeable_waybills(
 			skipped.append({"vehicle": vehicle, "reason": "no_rate", "waybill": None})
 			continue
 
-		open_name = _has_open_monthly_chargeable(project, vehicle)
-		if open_name:
-			skipped.append({"vehicle": vehicle, "reason": "open", "waybill": open_name})
+		open_row = _find_open_monthly_chargeable(vehicle)
+		if open_row:
+			other_project = (open_row.get("project") or "").strip()
+			if other_project and other_project != project:
+				skipped.append(
+					{
+						"vehicle": vehicle,
+						"reason": "open_other_project",
+						"waybill": open_row.get("name"),
+						"project": other_project,
+					}
+				)
+			else:
+				skipped.append(
+					{
+						"vehicle": vehicle,
+						"reason": "open",
+						"waybill": open_row.get("name"),
+						"project": other_project or project,
+					}
+				)
+			continue
+
+		same_month = _find_monthly_chargeable_same_month(project, vehicle, start_date)
+		if same_month and not can_create_monthly_despite_same_month(project, same_month):
+			same_status = (same_month.get("status") or "").strip()
+			skipped.append(
+				{
+					"vehicle": vehicle,
+					"reason": (
+						"same_month_closed_not_allowed"
+						if same_status == "Closed"
+						else "same_month"
+					),
+					"waybill": same_month.get("name"),
+					"project": project,
+				}
+			)
 			continue
 
 		driver = _driver_for_project_vehicle(project, vehicle)

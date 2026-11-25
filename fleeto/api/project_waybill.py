@@ -82,21 +82,27 @@ def get_project_custom_assigned_truck_vehicles(project: str) -> list[str]:
 
 
 def validate_monthly_chargeable_vehicle_open(way_bill) -> None:
-	"""One vehicle may have only one open Monthly Chargeable waybill at a time."""
+	"""Monthly Chargeable vehicle rules:
+	- Any open Monthly Chargeable for the vehicle (any project) must be closed first.
+	- Same project + vehicle: another waybill is only allowed in a different month.
+	"""
 	if int(getattr(way_bill, "docstatus", 0) or 0) == 2:
 		return
 	if not is_monthly_chargeable_waybill(way_bill):
 		return
 
-	status = _normalize_way_bill_status(getattr(way_bill, "status", None), way_bill)
-	if status in MONTHLY_OPEN_BLOCKED_STATUSES:
-		return
+	from fleeto.api.monthly_chargeable import (
+		_find_monthly_chargeable_same_month,
+		_find_open_monthly_chargeable,
+	)
 
+	status = _normalize_way_bill_status(getattr(way_bill, "status", None), way_bill)
 	vehicle = (getattr(way_bill, "vehicle", None) or "").strip()
 	if not vehicle:
 		return
 
 	project = (getattr(way_bill, "project", None) or "").strip()
+	exclude = (getattr(way_bill, "name", None) or "").strip()
 	assigned = set(get_project_custom_assigned_truck_vehicles(project))
 	if vehicle not in assigned:
 		frappe.throw(
@@ -106,53 +112,66 @@ def validate_monthly_chargeable_vehicle_open(way_bill) -> None:
 			title=_("Vehicle Not Assigned"),
 		)
 
-	exclude = (getattr(way_bill, "name", None) or "").strip()
-	params = {"vehicle": vehicle, "exclude": exclude or ""}
-	existing = frappe.db.sql(
-		"""
-		SELECT pwb.name, pwb.project, pwb.status
-		FROM `tabProject Waybill` pwb
-		INNER JOIN `tabProject` p ON p.name = pwb.project
-		WHERE pwb.vehicle = %(vehicle)s
-			AND pwb.docstatus < 2
-			AND pwb.waybill_type = 'Chargeable'
-			AND IFNULL(p.custom_transportation_system, '') = 'Monthly Basic'
-			AND IFNULL(pwb.status, '') NOT IN ('Closed', 'Canceled', 'Cancel', 'Delivered', 'Completed')
-			AND (%(exclude)s = '' OR pwb.name != %(exclude)s)
-		ORDER BY pwb.creation DESC
-		LIMIT 1
-		""",
-		params,
-		as_dict=True,
-	)
-	if not existing:
-		return
+	if status not in MONTHLY_OPEN_BLOCKED_STATUSES:
+		existing = _find_open_monthly_chargeable(vehicle, exclude=exclude)
+		if existing:
+			other_name = existing.get("name")
+			other_project = (existing.get("project") or "").strip()
+			if other_project and project and other_project == project:
+				frappe.throw(
+					_(
+						"Close Monthly Chargeable waybill {0} for vehicle {1} on this project before creating another."
+					).format(
+						frappe.bold(other_name),
+						frappe.bold(vehicle),
+					),
+					title=_("Previous Waybill Still Open"),
+				)
+			frappe.throw(
+				_(
+					"Vehicle {0} already has open Monthly Chargeable waybill {1} on project {2}. "
+					"Close it before using this vehicle on another project."
+				).format(
+					frappe.bold(vehicle),
+					frappe.bold(other_name),
+					frappe.bold(other_project or _("Unknown")),
+				),
+				title=_("Vehicle Already Open"),
+			)
 
-	row = existing[0]
-	other_name = row.name
-	other_project = (row.project or "").strip()
-	if other_project and project and other_project == project:
+	start = getattr(way_bill, "start", None) or getattr(way_bill, "posting_date", None)
+	same_month = _find_monthly_chargeable_same_month(
+		project, vehicle, start, exclude=exclude
+	)
+	if same_month and status not in MONTHLY_OPEN_BLOCKED_STATUSES:
+		from fleeto.api.monthly_chargeable import can_create_monthly_despite_same_month
+
+		if can_create_monthly_despite_same_month(project, same_month):
+			return
+		same_status = (same_month.get("status") or "").strip()
+		if same_status == "Closed":
+			frappe.throw(
+				_(
+					"Vehicle {0} already has Closed Monthly Chargeable waybill {1} for this month on project {2}. "
+					"Only users listed under Allowed Same-Month Reopen Users on the project may create another."
+				).format(
+					frappe.bold(vehicle),
+					frappe.bold(same_month.get("name")),
+					frappe.bold(project or _("Unknown")),
+				),
+				title=_("Same Month Not Allowed"),
+			)
 		frappe.throw(
 			_(
-				"Close Monthly Chargeable waybill {0} for vehicle {1} on this project before creating another."
+				"Vehicle {0} already has Monthly Chargeable waybill {1} for this month on project {2}. "
+				"Create the next chargeable in a new month."
 			).format(
-				frappe.bold(other_name),
 				frappe.bold(vehicle),
+				frappe.bold(same_month.get("name")),
+				frappe.bold(project or _("Unknown")),
 			),
-			title=_("Previous Waybill Still Open"),
+			title=_("Same Month Not Allowed"),
 		)
-
-	frappe.throw(
-		_(
-			"Vehicle {0} already has open Monthly Chargeable waybill {1} on project {2}. "
-			"Close it before using this vehicle on another project."
-		).format(
-			frappe.bold(vehicle),
-			frappe.bold(other_name),
-			frappe.bold(other_project or _("Unknown")),
-		),
-		title=_("Vehicle Already Open"),
-	)
 
 
 def _normalize_way_bill_status(status: str | None, way_bill=None) -> str:

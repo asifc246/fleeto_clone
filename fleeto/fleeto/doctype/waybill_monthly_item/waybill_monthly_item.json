@@ -17,7 +17,7 @@
    "columns": 2,
    "fieldname": "container_number",
    "fieldtype": "Data",
-   "in_list_view": 1,
+   "in_list_view": 0,
    "label": "Container Number"
   },
   {
@@ -25,13 +25,13 @@
    "columns": 1,
    "fieldname": "container_type",
    "fieldtype": "Select",
-   "in_list_view": 1,
+   "in_list_view": 0,
    "label": "Container Type",
    "options": "20DC\n40DC\n20HC\n40HC"
   },
   {
    "allow_on_submit": 1,
-   "columns": 3,
+   "columns": 4,
    "fieldname": "item",
    "fieldtype": "Link",
    "in_list_view": 1,

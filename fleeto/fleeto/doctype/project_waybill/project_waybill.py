@@ -121,6 +121,8 @@ class ProjectWaybill(Document):
 		self._set_trip_money_balance_fields()
 
 	def before_update_after_submit(self):
+		if (self.get("waybill_type") or "").strip() == "Chargeable":
+			self.flags.ignore_mandatory = True
 		self._validate_container_renames_against_eir()
 		self._validate_row_limits()
 		self._sync_pod_audit_fields()
