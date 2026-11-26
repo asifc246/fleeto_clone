@@ -19,7 +19,10 @@ from frappe.utils import (
 	nowdate,
 )
 
-from fleeto.api.monthly_chargeable import assert_monthly_chargeable_dates
+from fleeto.api.monthly_chargeable import (
+	assert_cm_trip_containers_have_open_chargeable,
+	assert_monthly_chargeable_dates,
+)
 from fleeto.api.project_route import get_project_route_billing_amounts
 from fleeto.api.project_waybill import (
 	apply_way_bill_status_timestamps,
@@ -88,6 +91,7 @@ class ProjectWaybill(Document):
 		self._sync_route_billing_amounts()
 		self._validate_containers()
 		self._validate_container_renames_against_eir()
+		assert_cm_trip_containers_have_open_chargeable(self)
 		self.apply_auto_route_container_filter()
 		self._validate_row_limits()
 		self._validate_duplicate_route_activities()

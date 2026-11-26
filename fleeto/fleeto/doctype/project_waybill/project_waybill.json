@@ -40,6 +40,7 @@
   "start",
   "end",
   "monthly_items",
+  "container_chargeable_items",
   "chargeable_route_details",
   "section_break_fleet",
   "driver",
@@ -1085,6 +1086,13 @@
    "fieldtype": "Table",
    "label": "Monthly Items",
    "options": "Waybill Monthly Item"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "container_chargeable_items",
+   "fieldtype": "Table",
+   "label": "Container Pricing",
+   "options": "Waybill Container Chargeable Item"
   },
   {
    "allow_on_submit": 1,

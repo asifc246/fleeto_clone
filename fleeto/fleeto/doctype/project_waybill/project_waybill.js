@@ -363,38 +363,37 @@ frappe.ui.form.on("Project Waybill", {
 	},
 
 	validate(frm) {
-		// The route / container / material selection dialog is only for the FIRST save.
-		// Once the waybill exists (or the selection was already completed), never ask again.
-		if (
-			!frm.is_new() ||
-			frm.doc.docstatus > 0 ||
-			frm.is_submitting ||
-			frm.flags.route_validation_done ||
-			frm.flags.modal_selection_completed
-		) {
+		if (!frm.is_new() || frm.doc.docstatus > 0 || frm.is_submitting) {
 			return;
 		}
 
-		return handle_route_and_container_filtering(
-			frm,
-			frm.doc.route_details || [],
-			frm.doc.containers || [],
-			frm.doc.material_details || [],
-		)
-			.then((outcome) => {
-				if (outcome === "blocked") {
-					frappe.validated = false;
-					return Promise.reject();
-				}
-				frm.flags.route_validation_done = true;
-			})
-			.catch((err) => {
-				if (frappe.validated === false) {
-					return Promise.reject(err);
-				}
-				console.error("Error in route/container validation:", err);
-				frm.flags.route_validation_done = true;
-			});
+		const after_chargeable_gate = () => {
+			if (frm.flags.route_validation_done || frm.flags.modal_selection_completed) {
+				return;
+			}
+			return handle_route_and_container_filtering(
+				frm,
+				frm.doc.route_details || [],
+				frm.doc.containers || [],
+				frm.doc.material_details || [],
+			)
+				.then((outcome) => {
+					if (outcome === "blocked") {
+						frappe.validated = false;
+						return Promise.reject();
+					}
+					frm.flags.route_validation_done = true;
+				})
+				.catch((err) => {
+					if (frappe.validated === false) {
+						return Promise.reject(err);
+					}
+					console.error("Error in route/container validation:", err);
+					frm.flags.route_validation_done = true;
+				});
+		};
+
+		return ensure_open_chargeables_for_trip_waybill(frm).then(after_chargeable_gate);
 	},
 
 	before_submit(frm) {
@@ -2163,6 +2162,68 @@ function run_create_chargeable_sales_invoice(frm, merge_routes) {
 	});
 }
 
+function format_undelivered_source_waybill_rows(rows) {
+	const list = rows || [];
+	if (!list.length) return "";
+	return `<ul class="mb-0 pl-3">${list
+		.map((row) => {
+			const wb = frappe.utils.escape_html(row.waybill || "-");
+			const status = frappe.utils.escape_html(row.status || "-");
+			return `<li><b>${wb}</b> · ${__("Status")}: ${status}</li>`;
+		})
+		.join("")}</ul>`;
+}
+
+function open_undelivered_source_waybills_dialog(undelivered) {
+	const dialog = new frappe.ui.Dialog({
+		title: __("Deliver source waybill(s) first"),
+		fields: [{ fieldname: "summary", fieldtype: "HTML" }],
+		primary_action_label: __("Close"),
+		primary_action() {
+			dialog.hide();
+		},
+	});
+	dialog.fields_dict.summary.$wrapper.html(`
+		<div class="mb-3">
+			${__(
+				"Sales Invoice cannot be created until all source Project Waybills on nonChargeable Routes are Delivered.",
+			)}
+		</div>
+		<div class="mb-2 font-weight-bold">${__("Waybill(s) to deliver")}</div>
+		<div class="mb-0 p-2 rounded" style="background:#fef2f2; border:1px solid #fca5a5;">
+			${format_undelivered_source_waybill_rows(undelivered)}
+		</div>
+	`);
+	dialog.show();
+}
+
+function continue_chargeable_create_invoice_after_delivery_check(frm) {
+	if (is_closed_open_closed_chargeable(frm)) {
+		run_create_chargeable_sales_invoice(frm, 0);
+		return;
+	}
+
+	if (!is_container_movement_chargeable_waybill(frm)) {
+		run_create_chargeable_sales_invoice(frm, 0);
+		return;
+	}
+
+	frappe.call({
+		method: "fleeto.api.monthly_chargeable.get_cm_chargeable_route_check",
+		args: { waybill: frm.doc.name },
+		freeze: true,
+		freeze_message: __("Checking trip waybill routes..."),
+		callback(r) {
+			const missing = (r.message && r.message.missing_routes) || [];
+			if (missing.length) {
+				open_chargeable_invoice_route_warn_dialog(frm, missing);
+				return;
+			}
+			run_create_chargeable_sales_invoice(frm, 0);
+		},
+	});
+}
+
 function open_chargeable_invoice_route_warn_dialog(frm, missing_routes) {
 	const dialog = new frappe.ui.Dialog({
 		title: __("Routes can be updated"),
@@ -2213,28 +2274,22 @@ function start_chargeable_create_invoice(frm) {
 		return;
 	}
 
-	if (is_closed_open_closed_chargeable(frm)) {
-		run_create_chargeable_sales_invoice(frm, 0);
-		return;
-	}
-
-	if (!is_container_movement_chargeable_waybill(frm)) {
-		run_create_chargeable_sales_invoice(frm, 0);
-		return;
-	}
-
 	frappe.call({
-		method: "fleeto.api.monthly_chargeable.get_cm_chargeable_route_check",
-		args: { waybill: frm.doc.name },
+		method: "fleeto.api.monthly_chargeable.check_chargeable_source_waybills_delivered",
+		args: {
+			waybill: frm.doc.name,
+			waybills: [frm.doc.name],
+		},
 		freeze: true,
-		freeze_message: __("Checking trip waybill routes..."),
+		freeze_message: __("Checking source waybills..."),
 		callback(r) {
-			const missing = (r.message && r.message.missing_routes) || [];
-			if (missing.length) {
-				open_chargeable_invoice_route_warn_dialog(frm, missing);
+			const undelivered =
+				(r.message && r.message.undelivered_source_waybills) || [];
+			if (undelivered.length) {
+				open_undelivered_source_waybills_dialog(undelivered);
 				return;
 			}
-			run_create_chargeable_sales_invoice(frm, 0);
+			continue_chargeable_create_invoice_after_delivery_check(frm);
 		},
 	});
 }
@@ -2272,6 +2327,7 @@ function apply_closed_chargeable_edit_lock(frm) {
 	frm.disable_save();
 	[
 		"monthly_items",
+		"container_chargeable_items",
 		"chargeable_route_details",
 		"start",
 		"end",
@@ -2531,6 +2587,63 @@ function is_container_movement_chargeable_waybill(frm, transport_system) {
 		(transport_system || frm._fleeto_transportation_system || "").trim() ===
 			"Container Movement" && (frm.doc.waybill_type || "").trim() === "Chargeable"
 	);
+}
+
+function is_container_movement_trip_waybill(frm, transport_system) {
+	return (
+		(transport_system || frm._fleeto_transportation_system || "").trim() ===
+			"Container Movement" && (frm.doc.waybill_type || "").trim() !== "Chargeable"
+	);
+}
+
+function get_trip_waybill_container_numbers(containers) {
+	const out = [];
+	const seen = {};
+	(containers || []).forEach((row) => {
+		const number = String((row && (row.container_number || row.container_no)) || "").trim();
+		const key = number.toUpperCase();
+		if (!number || seen[key]) return;
+		seen[key] = true;
+		out.push(number);
+	});
+	return out;
+}
+
+function ensure_open_chargeables_for_trip_waybill(frm, containers) {
+	const numbers = get_trip_waybill_container_numbers(
+		containers !== undefined ? containers : frm.doc.containers || [],
+	);
+	const project = (frm.doc.project || "").trim();
+	if (!frm.is_new() || !numbers.length || !project) {
+		return Promise.resolve(true);
+	}
+	if (
+		frm._fleeto_transportation_system &&
+		!is_container_movement_trip_waybill(frm)
+	) {
+		return Promise.resolve(true);
+	}
+	return frappe
+		.xcall("fleeto.api.monthly_chargeable.check_containers_have_open_chargeable", {
+			project,
+			containers: numbers,
+		})
+		.then((out) => {
+			const missing = (out && out.missing) || [];
+			if (!(out && out.required) || !missing.length) {
+				return true;
+			}
+			frappe.msgprint({
+				title: __("Chargeable Required"),
+				indicator: "orange",
+				message: __(
+					"Create an open Chargeable Project Waybill first for: {0}. Use Create → Chargeable Waybill on the booking.",
+					[frappe.utils.escape_html(missing.join(", "))],
+				),
+			});
+			frappe.validated = false;
+			return Promise.reject();
+		});
 }
 
 function uses_open_closed_waybill_status(frm, transport_system) {
@@ -4966,8 +5079,52 @@ function setup_sales_order_search(frm) {
 				const data = r.message;
 				const so = data.so;
 				const pending_routes = data.pending_routes || [];
-				const pending_containers = data.pending_containers || [];
+				let pending_containers = data.pending_containers || [];
 				let pending_materials = data.pending_materials || [];
+
+				const booking_project = (so.project || frm.doc.project || "").trim();
+				const pending_numbers = get_trip_waybill_container_numbers(pending_containers);
+				if (booking_project && pending_numbers.length) {
+					const gate = await frappe.xcall(
+						"fleeto.api.monthly_chargeable.check_containers_have_open_chargeable",
+						{
+							project: booking_project,
+							containers: pending_numbers,
+						},
+					);
+					const missing = (gate && gate.missing) || [];
+					if (gate && gate.required && missing.length) {
+						const miss = {};
+						missing.forEach((n) => {
+							miss[String(n || "").toUpperCase()] = true;
+						});
+						pending_containers = pending_containers.filter(
+							(c) => !miss[String(c.container_number || "").toUpperCase()],
+						);
+						if (!pending_containers.length) {
+							frappe.msgprint({
+								title: __("Chargeable Required"),
+								indicator: "orange",
+								message: __(
+									"Create an open Chargeable Project Waybill first for: {0}. Use Create → Chargeable Waybill on the booking, then load this booking again.",
+									[frappe.utils.escape_html(missing.join(", "))],
+								),
+							});
+							return;
+						}
+						frappe.msgprint({
+							title: __("Chargeable Required"),
+							indicator: "orange",
+							message: __(
+								"Skipped containers without an open chargeable: {0}. Loaded {1} container(s) that already have one.",
+								[
+									frappe.utils.escape_html(missing.join(", ")),
+									pending_containers.length,
+								],
+							),
+						});
+					}
+				}
 
 				frm._fleeto_syncing_scope = true;
 				frm._fleeto_syncing_fleet = true;
@@ -6990,6 +7147,7 @@ const MONTHLY_CHARGEABLE_SHOW_FIELDS = [
 	"start",
 	"end",
 	"monthly_items",
+	"container_chargeable_items",
 	"chargeable_route_details",
 	"section_break_fleet",
 ];
@@ -7009,41 +7167,18 @@ function set_table_field_label(frm, fieldname, label) {
 	}
 }
 
-function set_monthly_items_table_label(frm, is_cm_chargeable) {
-	set_table_field_label(
-		frm,
-		"monthly_items",
-		is_cm_chargeable ? __("Pricing") : __("Monthly Items"),
-	);
+function set_monthly_items_table_label(frm) {
+	set_table_field_label(frm, "monthly_items", __("Monthly Items"));
+}
+
+function set_container_chargeable_items_table_label(frm) {
+	if (!frm.fields_dict.container_chargeable_items) return;
+	set_table_field_label(frm, "container_chargeable_items", __("Pricing"));
 }
 
 function set_chargeable_route_details_table_label(frm) {
 	if (!frm.fields_dict.chargeable_route_details) return;
 	set_table_field_label(frm, "chargeable_route_details", __("nonChargeable Routes"));
-}
-
-function apply_monthly_items_container_column_visibility(frm, show_container_cols) {
-	const show = !!show_container_cols;
-	["container_number", "container_type"].forEach((fn) => {
-		const df = frappe.meta.get_docfield("Waybill Monthly Item", fn, frm.doc?.name);
-		if (df) {
-			df.hidden = show ? 0 : 1;
-			df.in_list_view = show ? 1 : 0;
-		}
-	});
-	const grid = frm.fields_dict.monthly_items && frm.fields_dict.monthly_items.grid;
-	if (!grid) return;
-	["container_number", "container_type"].forEach((fn) => {
-		if (typeof grid.update_docfield_property === "function") {
-			grid.update_docfield_property(fn, "hidden", show ? 0 : 1);
-			grid.update_docfield_property(fn, "in_list_view", show ? 1 : 0);
-		}
-	});
-	if (typeof grid.setup_visible_columns === "function") {
-		grid.visible_columns = null;
-		grid.setup_visible_columns();
-	}
-	grid.refresh();
 }
 
 function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
@@ -7093,6 +7228,7 @@ function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
 			}
 			if (
 				fieldname === "monthly_items" ||
+				fieldname === "container_chargeable_items" ||
 				fieldname === "transportion_system_section" ||
 				fieldname === "chargeable_route_details"
 			) {
@@ -7106,6 +7242,22 @@ function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
 					} else {
 						frm.set_df_property(fieldname, "hidden", 1);
 					}
+					return;
+				}
+				if (fieldname === "monthly_items") {
+					frm.set_df_property(
+						fieldname,
+						"hidden",
+						is_monthly && !project_hidden[fieldname] ? 0 : 1,
+					);
+					return;
+				}
+				if (fieldname === "container_chargeable_items") {
+					frm.set_df_property(
+						fieldname,
+						"hidden",
+						is_cm_chargeable && !project_hidden[fieldname] ? 0 : 1,
+					);
 					return;
 				}
 				if (is_monthly || is_cm_chargeable) {
@@ -7204,8 +7356,10 @@ function apply_monthly_chargeable_waybill_layout(frm, transport_system) {
 		});
 
 		if (frm.fields_dict.monthly_items) {
-			set_monthly_items_table_label(frm, is_cm_chargeable);
-			apply_monthly_items_container_column_visibility(frm, is_cm_chargeable);
+			set_monthly_items_table_label(frm);
+		}
+		if (frm.fields_dict.container_chargeable_items) {
+			set_container_chargeable_items_table_label(frm);
 		}
 		if (is_cm_chargeable) {
 			set_chargeable_route_details_table_label(frm);

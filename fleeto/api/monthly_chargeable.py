@@ -103,6 +103,10 @@ def _norm_container_type(value: str) -> str:
 	return "".join(ch for ch in (value or "").strip().upper() if ch.isalnum())
 
 
+def _exact_container_number(value: str) -> str:
+	return (value or "").strip()
+
+
 def _norm_trip_category(value: str) -> str:
 	value = (value or "").strip()
 	if value in {"Round Trip A", "Round Trip B", "RoundTrip", "Round Trip"}:
@@ -619,10 +623,12 @@ def _booking_route_row(so_doc, route: str) -> dict | None:
 
 
 def _booking_container_row(so_doc, container_number: str) -> dict | None:
-	wanted = (container_number or "").strip().upper()
+	wanted = _exact_container_number(container_number)
 	for row in so_doc.get("custom_containers") or []:
-		number = (row.get("container_number") or row.get("container_no") or "").strip()
-		if number.upper() == wanted:
+		number = _exact_container_number(
+			row.get("container_number") or row.get("container_no") or ""
+		)
+		if number == wanted:
 			return row
 	return None
 
@@ -638,7 +644,7 @@ def _has_container_chargeable(
 	params = {
 		"project": project,
 		"booking": booking_number,
-		"container": (container_number or "").strip().upper(),
+		"container": _exact_container_number(container_number),
 	}
 	route_clause = ""
 	route = (route or "").strip()
@@ -658,18 +664,17 @@ def _has_container_chargeable(
 			"AND IFNULL(pwb.status, '') NOT IN "
 			"('Canceled', 'Cancel', 'Delivered', 'Completed', 'Closed')"
 		)
+	container_clause = _container_chargeable_item_join_sql()
 	rows = frappe.db.sql(
 		f"""
 		SELECT pwb.name
 		FROM `tabProject Waybill` pwb
-		INNER JOIN `tabWaybill Monthly Item` wmi
-			ON wmi.parent = pwb.name AND wmi.parenttype = 'Project Waybill'
 		WHERE pwb.project = %(project)s
 			AND pwb.booking_number = %(booking)s
 			AND pwb.docstatus < 2
 			AND pwb.waybill_type = 'Chargeable'
 			{status_clause}
-			AND UPPER(IFNULL(wmi.container_number, '')) = %(container)s
+			AND {container_clause}
 			{route_clause}
 		ORDER BY pwb.creation DESC
 		LIMIT 1
@@ -701,15 +706,14 @@ def _find_open_container_chargeable_on_project(
 	exclude: str | None = None,
 ) -> dict | None:
 	project = (project or "").strip()
-	container = (container_number or "").strip().upper()
+	container = _exact_container_number(container_number)
 	if not project or not container:
 		return None
+	container_clause = _container_chargeable_item_join_sql()
 	rows = frappe.db.sql(
-		"""
+		f"""
 		SELECT pwb.name, pwb.booking_number, pwb.status, pwb.docstatus
 		FROM `tabProject Waybill` pwb
-		INNER JOIN `tabWaybill Monthly Item` wmi
-			ON wmi.parent = pwb.name AND wmi.parenttype = 'Project Waybill'
 		INNER JOIN `tabProject` p ON p.name = pwb.project
 		WHERE pwb.project = %(project)s
 			AND pwb.docstatus < 2
@@ -717,7 +721,7 @@ def _find_open_container_chargeable_on_project(
 			AND IFNULL(p.custom_transportation_system, '') = 'Container Movement'
 			AND IFNULL(pwb.status, '') NOT IN
 				('Canceled', 'Cancel', 'Delivered', 'Completed', 'Closed')
-			AND UPPER(IFNULL(wmi.container_number, '')) = %(container)s
+			AND {container_clause}
 			AND (%(exclude)s = '' OR pwb.name != %(exclude)s)
 		ORDER BY pwb.creation DESC
 		LIMIT 1
@@ -732,7 +736,293 @@ def _find_open_container_chargeable_on_project(
 	return rows[0] if rows else None
 
 
+def containers_missing_open_chargeable(project: str, containers) -> list[str]:
+	project = (project or "").strip()
+	missing: list[str] = []
+	seen: set[str] = set()
+	for value in _parse_vehicle_list(containers):
+		number = (value or "").strip()
+		key = number.upper()
+		if not number or key in seen:
+			continue
+		seen.add(key)
+		if not _find_open_container_chargeable_on_project(project, number):
+			missing.append(number)
+	return missing
+
+
+def assert_cm_trip_containers_have_open_chargeable(doc) -> None:
+	if (doc.get("waybill_type") or "").strip() == "Chargeable":
+		return
+	if not doc.is_new():
+		return
+	project = (doc.get("project") or "").strip()
+	if not project or _project_transport_system(project) != "Container Movement":
+		return
+	numbers: list[str] = []
+	for row in doc.get("containers") or []:
+		number = (row.get("container_number") or row.get("container_no") or "").strip()
+		if number:
+			numbers.append(number)
+	if not numbers:
+		return
+	missing = containers_missing_open_chargeable(project, numbers)
+	if not missing:
+		return
+	frappe.throw(
+		_(
+			"Create an open Chargeable Project Waybill first for: {0}. "
+			"Use Create → Chargeable Waybill on the booking."
+		).format(", ".join(missing)),
+		title=_("Chargeable Required"),
+	)
+
+
+@frappe.whitelist()
+def check_containers_have_open_chargeable(project: str | None = None, containers=None):
+	project = (project or "").strip()
+	if not project:
+		frappe.throw(_("Project is required."))
+	if not frappe.db.exists("Project", project):
+		frappe.throw(_("Project {0} was not found.").format(project))
+	transport = _project_transport_system(project)
+	if transport != "Container Movement":
+		return {"required": False, "missing": [], "transportation_system": transport}
+	missing = containers_missing_open_chargeable(project, containers)
+	return {
+		"required": True,
+		"missing": missing,
+		"transportation_system": transport,
+	}
+
+
 CHARGEABLE_ROUTE_TABLE = "chargeable_route_details"
+CM_PRICING_TABLE = "container_chargeable_items"
+CM_PRICING_DOCTYPE = "Waybill Container Chargeable Item"
+
+
+def _has_cm_pricing_table(doc=None) -> bool:
+	if doc is not None and hasattr(doc, "meta"):
+		return bool(doc.meta.has_field(CM_PRICING_TABLE))
+	return bool(frappe.get_meta("Project Waybill").has_field(CM_PRICING_TABLE))
+
+
+def _cm_pricing_rows(doc) -> list:
+	if _has_cm_pricing_table(doc):
+		return list(doc.get(CM_PRICING_TABLE) or [])
+	return list(doc.get("monthly_items") or [])
+
+
+def _source_waybill_names_from_snaps(route_snaps: list[dict] | None) -> list[str]:
+	out: list[str] = []
+	seen: set[str] = set()
+	for snap in route_snaps or []:
+		name = (snap.get("source_waybill") or snap.get("waybill") or "").strip()
+		if not name or name in seen:
+			continue
+		seen.add(name)
+		out.append(name)
+	return out
+
+
+def _source_waybill_names_from_doc(doc) -> list[str]:
+	out: list[str] = []
+	seen: set[str] = set()
+	for row in doc.get(CHARGEABLE_ROUTE_TABLE) or []:
+		name = (row.get("source_waybill") or "").strip()
+		if not name or name in seen:
+			continue
+		seen.add(name)
+		out.append(name)
+	return out
+
+
+def _source_waybill_names_from_docs(docs) -> list[str]:
+	out: list[str] = []
+	seen: set[str] = set()
+	for doc in docs or []:
+		for name in _source_waybill_names_from_doc(doc):
+			if name in seen:
+				continue
+			seen.add(name)
+			out.append(name)
+	return out
+
+
+def _undelivered_source_waybills(source_names: list[str]) -> list[dict]:
+	names = [(n or "").strip() for n in (source_names or []) if (n or "").strip()]
+	if not names:
+		return []
+	rows = frappe.db.sql(
+		"""
+		SELECT name, IFNULL(status, '') AS status, docstatus
+		FROM `tabProject Waybill`
+		WHERE name IN %(names)s
+		""",
+		{"names": names},
+		as_dict=True,
+	)
+	by_name = {(row.get("name") or "").strip(): row for row in rows}
+	out: list[dict] = []
+	for name in names:
+		row = by_name.get(name)
+		if not row:
+			out.append({"waybill": name, "status": _("missing")})
+			continue
+		status = (row.get("status") or "").strip()
+		if cint(row.get("docstatus")) == 2:
+			status = "Canceled"
+		if status == "Delivered":
+			continue
+		out.append({"waybill": name, "status": status or _("Unknown")})
+	return out
+
+
+def _assert_source_waybills_delivered(docs) -> None:
+	undelivered = _undelivered_source_waybills(_source_waybill_names_from_docs(docs))
+	if not undelivered:
+		return
+	labels = [
+		"{0} ({1})".format(row.get("waybill") or "-", row.get("status") or "-")
+		for row in undelivered
+	]
+	frappe.throw(
+		_("Deliver these source Project Waybill(s) first: {0}").format(", ".join(labels)),
+		title=_("Source Waybills Not Delivered"),
+	)
+
+
+def _outsource_transporters_for_waybills(waybill_names: list[str]) -> list[str]:
+	names = [n for n in (waybill_names or []) if (n or "").strip()]
+	if not names:
+		return []
+	rows = frappe.db.sql(
+		"""
+		SELECT DISTINCT transporter
+		FROM `tabProject Waybill`
+		WHERE name IN %(names)s
+			AND IFNULL(outsource_transport, 0) = 1
+			AND IFNULL(transporter, '') != ''
+			AND docstatus < 2
+		ORDER BY transporter ASC
+		""",
+		{"names": names},
+		as_dict=True,
+	)
+	return [(row.get("transporter") or "").strip() for row in rows if (row.get("transporter") or "").strip()]
+
+
+def _resolve_outsource_cost_for_city_path(
+	*,
+	city_path: str,
+	trip_category: str = "",
+	operation_type: str = "",
+	source_waybills: list[str] | None = None,
+) -> dict:
+	from fleeto.fleeto.doctype.transporter_pricing.transporter_pricing import (
+		get_transporter_path_price,
+	)
+
+	city_path = (city_path or "").strip()
+	transporters = _outsource_transporters_for_waybills(source_waybills or [])
+	total = 0.0
+	used: list[str] = []
+	for transporter in transporters:
+		result = get_transporter_path_price(
+			supplier=transporter,
+			city_path=city_path,
+			trip_category=trip_category,
+			operation_type=operation_type,
+		)
+		price = flt((result or {}).get("price"))
+		if price <= 0:
+			continue
+		total += price
+		used.append(transporter)
+	return {
+		"outsource_cost": flt(total),
+		"transporter": used[0] if len(used) == 1 else "",
+		"transporters": used,
+	}
+
+
+def _cm_pricing_payload(
+	*,
+	item: str,
+	rate: float,
+	container_number: str,
+	container_type: str = "",
+	city_path: str = "",
+	trip_category: str = "",
+	operation_type: str = "",
+	source_waybills: list[str] | None = None,
+) -> dict:
+	outsource = _resolve_outsource_cost_for_city_path(
+		city_path=city_path,
+		trip_category=trip_category,
+		operation_type=operation_type,
+		source_waybills=source_waybills,
+	)
+	return {
+		"item": (item or "").strip(),
+		"rate": flt(rate),
+		"container_number": (container_number or "").strip(),
+		"container_type": _norm_container_type(container_type) or "",
+		"city_path": (city_path or "").strip(),
+		"trip_category": _norm_trip_category(trip_category) if trip_category else "",
+		"operation_type": _norm_operation_type(operation_type) if operation_type else "",
+		"outsource_cost": flt(outsource.get("outsource_cost")),
+		"transporter": (outsource.get("transporter") or "").strip(),
+	}
+
+
+def _refresh_cm_pricing_outsource_costs(doc) -> int:
+	if not _has_cm_pricing_table(doc):
+		return 0
+	sources = _source_waybill_names_from_doc(doc)
+	changed = 0
+	for row in doc.get(CM_PRICING_TABLE) or []:
+		city_path = (row.get("city_path") or "").strip()
+		if not city_path:
+			continue
+		outsource = _resolve_outsource_cost_for_city_path(
+			city_path=city_path,
+			trip_category=row.get("trip_category") or "",
+			operation_type=row.get("operation_type") or "",
+			source_waybills=sources,
+		)
+		new_cost = flt(outsource.get("outsource_cost"))
+		new_transporter = (outsource.get("transporter") or "").strip()
+		if flt(row.get("outsource_cost")) != new_cost or (row.get("transporter") or "") != new_transporter:
+			row.outsource_cost = new_cost
+			row.transporter = new_transporter
+			changed += 1
+	return changed
+
+
+def _container_chargeable_item_join_sql() -> str:
+	parts = [
+		"""
+		EXISTS (
+			SELECT 1 FROM `tabWaybill Monthly Item` wmi
+			WHERE wmi.parent = pwb.name
+				AND wmi.parenttype = 'Project Waybill'
+				AND IFNULL(wmi.container_number, '') = %(container)s
+		)
+		"""
+	]
+	if frappe.db.exists("DocType", CM_PRICING_DOCTYPE):
+		parts.append(
+			"""
+			EXISTS (
+				SELECT 1 FROM `tabWaybill Container Chargeable Item` cci
+				WHERE cci.parent = pwb.name
+					AND cci.parenttype = 'Project Waybill'
+					AND IFNULL(cci.container_number, '') = %(container)s
+			)
+			"""
+		)
+	return "(" + " OR ".join(parts) + ")"
 
 
 def _route_detail_key(row) -> str:
@@ -855,7 +1145,7 @@ def _trip_waybill_route_snapshots_for_container(
 	exclude_chargeable: str | None = None,
 ) -> list[dict]:
 	project = (project or "").strip()
-	container = (container_number or "").strip().upper()
+	container = _exact_container_number(container_number)
 	if not project or not container:
 		return []
 
@@ -893,7 +1183,7 @@ def _trip_waybill_route_snapshots_for_container(
 		WHERE pwb.project = %(project)s
 			AND pwb.docstatus = 1
 			AND IFNULL(pwb.waybill_type, '') != 'Chargeable'
-			AND UPPER(IFNULL(wc.container_number, '')) = %(container)s
+			AND IFNULL(wc.container_number, '') = %(container)s
 			AND IFNULL(rd.route_master, '') != ''
 			{booking_clause}
 			{used_clause}
@@ -923,26 +1213,44 @@ def _apply_container_path_price(doc, container_number: str, matched_rate: dict |
 	item = (matched_rate.get("item") or "").strip()
 	rate = flt(matched_rate.get("rate"))
 	container_type = _norm_container_type(matched_rate.get("container_type") or "") or ""
+	city_path = (matched_rate.get("route") or matched_rate.get("city_path") or "").strip()
+	trip_category = _norm_trip_category(matched_rate.get("trip_category") or "")
+	operation_type = _norm_operation_type(matched_rate.get("operation_type") or "")
+	sources = _source_waybill_names_from_doc(doc)
+	payload = _cm_pricing_payload(
+		item=item,
+		rate=rate,
+		container_number=container_number,
+		container_type=container_type,
+		city_path=city_path,
+		trip_category=trip_category,
+		operation_type=operation_type,
+		source_waybills=sources,
+	)
+	table = CM_PRICING_TABLE if _has_cm_pricing_table(doc) else "monthly_items"
 	updated = False
-	for row in doc.get("monthly_items") or []:
+	for row in doc.get(table) or []:
 		number = (row.get("container_number") or "").strip()
 		if number.upper() != wanted:
 			continue
-		row.item = item
-		row.rate = rate
-		if container_type:
-			row.container_type = container_type
+		row.item = payload["item"]
+		row.rate = payload["rate"]
+		if payload["container_type"]:
+			row.container_type = payload["container_type"]
+		if table == CM_PRICING_TABLE:
+			row.city_path = payload["city_path"]
+			row.trip_category = payload["trip_category"]
+			row.operation_type = payload["operation_type"]
+			row.outsource_cost = payload["outsource_cost"]
+			row.transporter = payload["transporter"]
 		updated = True
 	if not updated:
-		doc.append(
-			"monthly_items",
-			{
-				"item": item,
-				"rate": rate,
-				"container_number": container_number,
-				"container_type": container_type,
-			},
-		)
+		doc.append(table, payload if table == CM_PRICING_TABLE else {
+			"item": payload["item"],
+			"rate": payload["rate"],
+			"container_number": payload["container_number"],
+			"container_type": payload["container_type"],
+		})
 		updated = True
 	return updated
 
@@ -1891,9 +2199,14 @@ def get_container_chargeable_create_context(
 		}
 	)
 	containers = []
+	skipped_open = 0
 	for idx, row in enumerate(so.get("custom_containers") or []):
 		number = (row.get("container_number") or row.get("container_no") or "").strip()
 		if not number:
+			continue
+		open_row = _find_open_container_chargeable_on_project(project, number)
+		if open_row:
+			skipped_open += 1
 			continue
 		container_type = _norm_container_type(row.get("container_type") or "20DC") or "20DC"
 		matched = None
@@ -1906,7 +2219,6 @@ def get_container_chargeable_create_context(
 				operation_type=selected_op,
 				trip_category=selected_trip,
 			)
-		open_row = _find_open_container_chargeable_on_project(project, number)
 		containers.append(
 			{
 				"name": (row.get("name") or "").strip() or f"container-{idx}",
@@ -1917,8 +2229,8 @@ def get_container_chargeable_create_context(
 				"has_rate": bool(matched),
 				"matched_rate": flt(matched.get("rate")) if matched else 0,
 				"matched_route": (matched.get("route") or "").strip() if matched else "",
-				"open_chargeable": (open_row or {}).get("name") or "",
-				"open_chargeable_booking": (open_row or {}).get("booking_number") or "",
+				"open_chargeable": "",
+				"open_chargeable_booking": "",
 			}
 		)
 
@@ -1937,6 +2249,7 @@ def get_container_chargeable_create_context(
 		"booking_routes": booking_routes,
 		"booking_route_rows": booking_route_rows,
 		"containers": containers,
+		"skipped_open_chargeable": skipped_open,
 		"container_item": _container_contract_item(raw),
 		"rates": container_rates,
 		"customer": so.customer or project_doc.customer,
@@ -2125,41 +2438,30 @@ def create_container_chargeable_waybills(
 			)
 			continue
 
-		container_no = (
+		container_no = _exact_container_number(
 			booking_container.get("container_number")
 			or booking_container.get("container_no")
 			or container_number
-		).strip()
+		)
 
 		open_row = _find_open_container_chargeable_on_project(project, container_no)
 		open_name = (open_row.get("name") or "").strip() if open_row else ""
+		if open_name:
+			skipped.append(
+				{
+					"container": container_no,
+					"reason": "already_open",
+					"waybill": open_name,
+				}
+			)
+			continue
+
 		route_snaps = _trip_waybill_route_snapshots_for_container(
 			project,
 			container_no,
 			booking_number=sales_order,
-			exclude_chargeable=open_name or None,
+			exclude_chargeable=None,
 		)
-
-		if open_name:
-			doc = frappe.get_doc("Project Waybill", open_name)
-			added = _merge_route_snaps_into_waybill(doc, route_snaps)
-			price_changed = False
-			if do_update_price and matched:
-				price_payload = dict(matched)
-				price_payload["container_type"] = container_type
-				price_changed = _apply_container_path_price(doc, container_no, price_payload)
-			doc.flags.ignore_mandatory = True
-			doc.save()
-			updated.append(
-				{
-					"container": container_no,
-					"waybill": doc.name,
-					"booking": (open_row.get("booking_number") or "").strip(),
-					"routes_added": added,
-					"path_price_updated": price_changed,
-				}
-			)
-			continue
 
 		doc = frappe.new_doc("Project Waybill")
 		doc.project = project
@@ -2180,15 +2482,26 @@ def create_container_chargeable_waybills(
 
 		_merge_route_snaps_into_waybill(doc, route_snaps)
 
+		if not _has_cm_pricing_table(doc):
+			frappe.throw(
+				_("Container Pricing table is missing. Run migrate, then try again."),
+				title=_("Schema Missing"),
+			)
+		source_names = _source_waybill_names_from_snaps(route_snaps)
 		for rate_row in matched_rates:
 			doc.append(
-				"monthly_items",
-				{
-					"item": rate_row["item"],
-					"rate": flt(rate_row["rate"]),
-					"container_number": container_no,
-					"container_type": container_type,
-				},
+				CM_PRICING_TABLE,
+				_cm_pricing_payload(
+					item=rate_row.get("item") or "",
+					rate=flt(rate_row.get("rate")),
+					container_number=container_no,
+					container_type=container_type,
+					city_path=city_path,
+					trip_category=selected_trip,
+					operation_type=selected_op
+					or _norm_operation_type(rate_row.get("operation_type") or ""),
+					source_waybills=source_names,
+				),
 			)
 
 		doc.flags.ignore_mandatory = True
@@ -2221,7 +2534,7 @@ def _assert_cm_chargeable_waybill(doc) -> None:
 def _waybill_monthly_container_numbers(doc) -> list[str]:
 	out: list[str] = []
 	seen: set[str] = set()
-	for row in doc.get("monthly_items") or []:
+	for row in _cm_pricing_rows(doc):
 		number = (row.get("container_number") or "").strip()
 		key = number.upper()
 		if not number or key in seen:
@@ -2513,7 +2826,8 @@ def update_cm_chargeable_routes_from_booking(waybill: str | None = None):
 		)
 
 	added = _merge_route_snaps_into_waybill(doc, all_snaps)
-	if not added:
+	cost_changed = _refresh_cm_pricing_outsource_costs(doc)
+	if not added and not cost_changed:
 		frappe.throw(
 			_("nonChargeable Routes already include all available trip waybill routes for these containers."),
 			title=_("No Update Needed"),
@@ -2526,6 +2840,7 @@ def update_cm_chargeable_routes_from_booking(waybill: str | None = None):
 		"waybill": doc.name,
 		"booking": (doc.get("booking_number") or "").strip(),
 		"route_count": added,
+		"outsource_cost_updated": bool(cost_changed),
 		"routes": [
 			{
 				"route": snap.get("route") or "",
@@ -2596,7 +2911,10 @@ def _chargeable_skip_reason(doc) -> str | None:
 	if kind == "Monthly Basic" and not (doc.get("vehicle") or "").strip():
 		return _("missing vehicle")
 	has_price = False
-	for row in doc.get("monthly_items") or []:
+	pricing_rows = (
+		_cm_pricing_rows(doc) if kind == "Container Movement" else (doc.get("monthly_items") or [])
+	)
+	for row in pricing_rows:
 		if (row.get("item") or "").strip() and flt(row.get("rate")) > 0:
 			has_price = True
 			break
@@ -2621,7 +2939,12 @@ def _chargeable_invoice_item_rows(doc, *, require_rows: bool = True) -> list[dic
 	wb_label = f"{doc.name} ({booking})" if booking else doc.name
 	sales_order = booking if booking and frappe.db.exists("Sales Order", booking) else ""
 	vehicle = (doc.get("vehicle") or "").strip()
-	for row in doc.get("monthly_items") or []:
+	pricing_rows = (
+		_cm_pricing_rows(doc)
+		if _chargeable_kind(doc) == "Container Movement"
+		else (doc.get("monthly_items") or [])
+	)
+	for row in pricing_rows:
 		item = (row.get("item") or "").strip()
 		rate = flt(row.get("rate"))
 		if not item or rate <= 0:
@@ -2803,6 +3126,8 @@ def preview_chargeable_waybill_sales_invoice(waybills=None, waybill: str | None 
 				}
 			)
 
+	undelivered = _undelivered_source_waybills(_source_waybill_names_from_docs(eligible))
+
 	return {
 		"chargeable_type": next(iter(kinds)) if kinds else "",
 		"eligible": [{"waybill": d.name, "vehicle": (d.get("vehicle") or "").strip()} for d in eligible],
@@ -2811,6 +3136,31 @@ def preview_chargeable_waybill_sales_invoice(waybills=None, waybill: str | None 
 		"customer": next(iter(classified["customers"] - {""}), ""),
 		"company": next(iter(classified["companies"] - {""}), ""),
 		"project": next(iter(classified["projects"] - {""}), ""),
+		"undelivered_source_waybills": undelivered,
+		"can_create": bool(eligible) and not undelivered,
+	}
+
+
+@frappe.whitelist()
+def check_chargeable_source_waybills_delivered(waybill: str | None = None, waybills=None):
+	names = _normalize_waybill_name_list(waybills)
+	if waybill:
+		name = (waybill or "").strip()
+		if name and name not in names:
+			names.insert(0, name)
+	if not names:
+		frappe.throw(_("Project Waybill is required."))
+
+	docs = []
+	for name in names:
+		if not frappe.db.exists("Project Waybill", name):
+			continue
+		docs.append(frappe.get_doc("Project Waybill", name))
+
+	undelivered = _undelivered_source_waybills(_source_waybill_names_from_docs(docs))
+	return {
+		"ok": not undelivered,
+		"undelivered_source_waybills": undelivered,
 	}
 
 
@@ -2853,6 +3203,8 @@ def create_chargeable_waybill_sales_invoice(
 			_("No eligible chargeable waybills to invoice. Already invoiced or invalid rows were skipped."),
 			title=_("Nothing To Invoice"),
 		)
+
+	_assert_source_waybills_delivered(eligible)
 
 	routes_merged = 0
 	if cint(merge_routes) and len(eligible) == 1:

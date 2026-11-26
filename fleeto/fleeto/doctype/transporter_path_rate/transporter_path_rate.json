@@ -1,0 +1,113 @@
+{
+ "actions": [],
+ "creation": "2026-11-26 15:30:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "rate_key",
+  "trip_category",
+  "operation_type",
+  "city_1",
+  "city_2",
+  "city_3",
+  "city_path",
+  "km",
+  "price"
+ ],
+ "fields": [
+  {
+   "fieldname": "rate_key",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Rate Key",
+   "print_hide": 1,
+   "report_hide": 1
+  },
+  {
+   "columns": 1,
+   "default": "One Way",
+   "fieldname": "trip_category",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Trip",
+   "options": "\nOne Way\nRound Trip",
+   "reqd": 1
+  },
+  {
+   "columns": 1,
+   "default": "Empty",
+   "fieldname": "operation_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Operation",
+   "options": "\nEmpty\nFull",
+   "reqd": 1
+  },
+  {
+   "columns": 1,
+   "fieldname": "city_1",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "City 1",
+   "options": "Transport City",
+   "reqd": 1
+  },
+  {
+   "columns": 1,
+   "fieldname": "city_2",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "City 2",
+   "options": "Transport City",
+   "reqd": 1
+  },
+  {
+   "columns": 1,
+   "fieldname": "city_3",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "City 3",
+   "options": "Transport City"
+  },
+  {
+   "columns": 2,
+   "fieldname": "city_path",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "City Path",
+   "read_only": 1
+  },
+  {
+   "columns": 1,
+   "fieldname": "km",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Distance (km)",
+   "non_negative": 1
+  },
+  {
+   "columns": 1,
+   "fieldname": "price",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Price",
+   "non_negative": 1,
+   "reqd": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-11-26 16:55:00.000000",
+ "modified_by": "Administrator",
+ "module": "fleeto",
+ "name": "Transporter Path Rate",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

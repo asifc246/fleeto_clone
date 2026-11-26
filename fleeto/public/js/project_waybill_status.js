@@ -51,10 +51,36 @@ fleeto.way_bill.set_form_indicator = function (frm) {
 	}
 };
 
+function fleeto_format_undelivered_source_waybills(rows) {
+	const list = rows || [];
+	if (!list.length) return "";
+	return `<ul class="mb-0 pl-3">${list
+		.map((row) => {
+			const wb = frappe.utils.escape_html(row.waybill || "-");
+			const status = frappe.utils.escape_html(row.status || "-");
+			return `<li><b>${wb}</b> · ${__("Status")}: ${status}</li>`;
+		})
+		.join("")}</ul>`;
+}
+
 function fleeto_format_chargeable_invoice_preview(ctx) {
 	const eligible = ctx.eligible || [];
 	const skipped = ctx.skipped || [];
 	const items = ctx.items || [];
+	const undelivered = ctx.undelivered_source_waybills || [];
+	const undelivered_html = undelivered.length
+		? `<div class="mb-2 font-weight-bold text-danger">${__(
+				"Deliver source waybill(s) first",
+			)}</div>
+			<div class="mb-3 p-2 rounded" style="background:#fef2f2; border:1px solid #fca5a5;">
+				${fleeto_format_undelivered_source_waybills(undelivered)}
+			</div>
+			<div class="mb-3 text-muted">
+				${__(
+					"Sales Invoice cannot be created until all source Project Waybills on nonChargeable Routes are Delivered.",
+				)}
+			</div>`
+		: "";
 	const skipped_html = skipped.length
 		? `<div class="mb-2 font-weight-bold text-danger">${__(
 				"Will not be included (already invoiced / invalid)",
@@ -101,6 +127,7 @@ function fleeto_format_chargeable_invoice_preview(ctx) {
 				.join("")}</ul>`
 		: "";
 	return `
+		${undelivered_html}
 		<div class="mb-2"><b>${__("Type")}:</b> ${frappe.utils.escape_html(
 			ctx.chargeable_type || "-",
 		)}</div>
@@ -122,15 +149,19 @@ function fleeto_open_chargeable_list_invoice_dialog(listview, waybills) {
 		callback(r) {
 			const ctx = r.message || {};
 			const eligible = ctx.eligible || [];
+			const undelivered = ctx.undelivered_source_waybills || [];
+			const can_create = Boolean(eligible.length) && !undelivered.length;
 			const dialog = new frappe.ui.Dialog({
-				title: __("Create Invoice"),
+				title: undelivered.length
+					? __("Deliver source waybill(s) first")
+					: __("Create Invoice"),
 				size: "large",
 				fields: [{ fieldname: "summary", fieldtype: "HTML" }],
-				primary_action_label: eligible.length
+				primary_action_label: can_create
 					? __("Create Draft Invoice")
 					: __("Close"),
 				primary_action() {
-					if (!eligible.length) {
+					if (!can_create) {
 						dialog.hide();
 						return;
 					}
