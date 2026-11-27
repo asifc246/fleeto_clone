@@ -20,6 +20,7 @@ from frappe.utils import (
 )
 
 from fleeto.api.monthly_chargeable import (
+	assert_cm_chargeable_can_close,
 	assert_cm_trip_containers_have_open_chargeable,
 	assert_monthly_chargeable_dates,
 )
@@ -111,6 +112,7 @@ class ProjectWaybill(Document):
 		validate_monthly_chargeable_vehicle_open(self)
 		if is_monthly_chargeable_waybill(self):
 			assert_monthly_chargeable_dates(self.get("start"), self.get("end"))
+		self._assert_cm_chargeable_close_allowed()
 		apply_way_bill_status_timestamps(self)
 		self.sync_containers_to_sales_order()
 		self.calculate_weight_and_truck_qty()
@@ -152,6 +154,7 @@ class ProjectWaybill(Document):
 		validate_monthly_chargeable_vehicle_open(self)
 		if is_monthly_chargeable_waybill(self):
 			assert_monthly_chargeable_dates(self.get("start"), self.get("end"))
+		self._assert_cm_chargeable_close_allowed()
 		apply_way_bill_status_timestamps(self)
 		self.sync_containers_to_sales_order()
 
@@ -175,6 +178,18 @@ class ProjectWaybill(Document):
 			_("Closed chargeable Project Waybills cannot be edited."),
 			title=_("Closed"),
 		)
+
+	def _assert_cm_chargeable_close_allowed(self):
+		if int(self.docstatus or 0) != 1:
+			return
+		if not is_container_movement_chargeable_waybill(self):
+			return
+		previous = self.get_doc_before_save()
+		prev_status = (previous.get("status") or "").strip() if previous else ""
+		new_status = (self.get("status") or "").strip()
+		if new_status != "Closed" or prev_status == "Closed":
+			return
+		assert_cm_chargeable_can_close(self)
 
 	def _sync_diesel_adjustment_trip_expenses(self):
 		if self.flags.get("skip_diesel_adjustment_sync") or self.flags.get("skip_expense_adjustment"):

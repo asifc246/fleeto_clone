@@ -63,21 +63,55 @@ function fleeto_format_undelivered_source_waybills(rows) {
 		.join("")}</ul>`;
 }
 
+function fleeto_format_incomplete_invoice_routes(rows) {
+	const list = rows || [];
+	if (!list.length) return "";
+	return `<ul class="mb-0 pl-3">${list
+		.map((row) => {
+			const route = frappe.utils.escape_html(row.route_name || row.route || "-");
+			const activity = frappe.utils.escape_html(row.activity || "-");
+			const loading = frappe.utils.escape_html(row.loading || "-");
+			const off = frappe.utils.escape_html(row.off_loading || "-");
+			const container = (row.container_number || "").trim();
+			const waybill = (row.waybill || "").trim();
+			const extras = [
+				container ? frappe.utils.escape_html(container) : "",
+				waybill ? frappe.utils.escape_html(waybill) : "",
+			]
+				.filter(Boolean)
+				.join(" · ");
+			return `<li><b>${route}</b> · ${activity} · ${loading} → ${off}${
+				extras ? ` · ${extras}` : ""
+			}</li>`;
+		})
+		.join("")}</ul>`;
+}
+
 function fleeto_format_chargeable_invoice_preview(ctx) {
 	const eligible = ctx.eligible || [];
 	const skipped = ctx.skipped || [];
 	const items = ctx.items || [];
 	const undelivered = ctx.undelivered_source_waybills || [];
+	const incomplete = ctx.incomplete_routes || [];
+	const has_warnings = undelivered.length || incomplete.length;
 	const undelivered_html = undelivered.length
-		? `<div class="mb-2 font-weight-bold text-danger">${__(
-				"Deliver source waybill(s) first",
+		? `<div class="mb-2 font-weight-bold">${__(
+				"Source waybill(s) not Delivered",
 			)}</div>
 			<div class="mb-3 p-2 rounded" style="background:#fef2f2; border:1px solid #fca5a5;">
 				${fleeto_format_undelivered_source_waybills(undelivered)}
-			</div>
-			<div class="mb-3 text-muted">
+			</div>`
+		: "";
+	const incomplete_html = incomplete.length
+		? `<div class="mb-2 font-weight-bold">${__("Incomplete route(s)")}</div>
+			<div class="mb-2 p-2 rounded" style="background:#fff7ed; border:1px solid #fdba74;">
+				${fleeto_format_incomplete_invoice_routes(incomplete)}
+			</div>`
+		: "";
+	const warning_note = has_warnings
+		? `<div class="mb-3 text-muted">
 				${__(
-					"Sales Invoice cannot be created until all source Project Waybills on nonChargeable Routes are Delivered.",
+					"Warnings only. Continue creates the draft Sales Invoice anyway. Cancel closes this dialog.",
 				)}
 			</div>`
 		: "";
@@ -128,6 +162,8 @@ function fleeto_format_chargeable_invoice_preview(ctx) {
 		: "";
 	return `
 		${undelivered_html}
+		${incomplete_html}
+		${warning_note}
 		<div class="mb-2"><b>${__("Type")}:</b> ${frappe.utils.escape_html(
 			ctx.chargeable_type || "-",
 		)}</div>
@@ -150,15 +186,18 @@ function fleeto_open_chargeable_list_invoice_dialog(listview, waybills) {
 			const ctx = r.message || {};
 			const eligible = ctx.eligible || [];
 			const undelivered = ctx.undelivered_source_waybills || [];
-			const can_create = Boolean(eligible.length) && !undelivered.length;
-			const dialog = new frappe.ui.Dialog({
-				title: undelivered.length
-					? __("Deliver source waybill(s) first")
-					: __("Create Invoice"),
+			const incomplete = ctx.incomplete_routes || [];
+			const can_create = Boolean(eligible.length);
+			const has_warnings = undelivered.length || incomplete.length;
+			let dialog = null;
+			const dialog_opts = {
+				title: has_warnings ? __("Invoice warnings") : __("Create Invoice"),
 				size: "large",
 				fields: [{ fieldname: "summary", fieldtype: "HTML" }],
 				primary_action_label: can_create
-					? __("Create Draft Invoice")
+					? has_warnings
+						? __("Continue")
+						: __("Create Draft Invoice")
 					: __("Close"),
 				primary_action() {
 					if (!can_create) {
@@ -200,7 +239,14 @@ function fleeto_open_chargeable_list_invoice_dialog(listview, waybills) {
 						},
 					});
 				},
-			});
+			};
+			if (can_create && has_warnings) {
+				dialog_opts.secondary_action_label = __("Cancel");
+				dialog_opts.secondary_action = () => {
+					dialog.hide();
+				};
+			}
+			dialog = new frappe.ui.Dialog(dialog_opts);
 			dialog.fields_dict.summary.$wrapper.html(
 				fleeto_format_chargeable_invoice_preview(ctx),
 			);

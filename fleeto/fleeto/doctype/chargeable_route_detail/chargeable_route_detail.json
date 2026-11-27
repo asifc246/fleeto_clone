@@ -7,11 +7,13 @@
  "engine": "InnoDB",
  "field_order": [
   "source_waybill",
+  "container_number",
   "route",
   "route_type",
   "activity",
   "loading",
-  "off_loading"
+  "off_loading",
+  "completed"
  ],
  "fields": [
   {
@@ -22,6 +24,15 @@
    "in_list_view": 1,
    "label": "Source Waybill",
    "options": "Project Waybill",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "columns": 1,
+   "fieldname": "container_number",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Container Number",
    "read_only": 1
   },
   {
@@ -45,7 +56,7 @@
   },
   {
    "allow_on_submit": 1,
-   "columns": 2,
+   "columns": 1,
    "fieldname": "activity",
    "fieldtype": "Select",
    "in_list_view": 1,
@@ -54,7 +65,7 @@
   },
   {
    "allow_on_submit": 1,
-   "columns": 2,
+   "columns": 1,
    "fieldname": "loading",
    "fieldtype": "Data",
    "in_list_view": 1,
@@ -62,17 +73,27 @@
   },
   {
    "allow_on_submit": 1,
-   "columns": 2,
+   "columns": 1,
    "fieldname": "off_loading",
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Off Loading"
+  },
+  {
+   "allow_on_submit": 1,
+   "columns": 1,
+   "default": "0",
+   "fieldname": "completed",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Completed",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-11-25 18:40:00.000000",
+ "modified": "2026-11-27 16:40:00.000000",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Chargeable Route Detail",

@@ -2117,13 +2117,12 @@ function can_show_chargeable_create_invoice(frm) {
 	return true;
 }
 
-function run_create_chargeable_sales_invoice(frm, merge_routes) {
+function run_create_chargeable_sales_invoice(frm) {
 	frappe.call({
 		method: "fleeto.api.monthly_chargeable.create_chargeable_waybill_sales_invoice",
 		args: {
 			waybill: frm.doc.name,
 			waybills: [frm.doc.name],
-			merge_routes: cint(merge_routes) ? 1 : 0,
 		},
 		freeze: true,
 		freeze_message: __("Creating draft Sales Invoice..."),
@@ -2131,17 +2130,9 @@ function run_create_chargeable_sales_invoice(frm, merge_routes) {
 			const result = r.message || {};
 			const invoice = (result.sales_invoice || "").trim();
 			frm.reload_doc().then(() => {
-				const parts = [];
-				if (cint(result.routes_merged)) {
-					parts.push(
-						__("Merged {0} route(s).", [cint(result.routes_merged)]),
-					);
-				}
-				parts.push(
-					__("Draft Sales Invoice {0} created.", [
-						invoice || "-",
-					]),
-				);
+				const parts = [
+					__("Draft Sales Invoice {0} created.", [invoice || "-"]),
+				];
 				const skipped = result.skipped || [];
 				if (skipped.length) {
 					parts.push(
@@ -2174,93 +2165,45 @@ function format_undelivered_source_waybill_rows(rows) {
 		.join("")}</ul>`;
 }
 
-function open_undelivered_source_waybills_dialog(undelivered) {
-	const dialog = new frappe.ui.Dialog({
-		title: __("Deliver source waybill(s) first"),
-		fields: [{ fieldname: "summary", fieldtype: "HTML" }],
-		primary_action_label: __("Close"),
-		primary_action() {
-			dialog.hide();
-		},
-	});
-	dialog.fields_dict.summary.$wrapper.html(`
-		<div class="mb-3">
-			${__(
-				"Sales Invoice cannot be created until all source Project Waybills on nonChargeable Routes are Delivered.",
-			)}
-		</div>
-		<div class="mb-2 font-weight-bold">${__("Waybill(s) to deliver")}</div>
-		<div class="mb-0 p-2 rounded" style="background:#fef2f2; border:1px solid #fca5a5;">
-			${format_undelivered_source_waybill_rows(undelivered)}
-		</div>
-	`);
-	dialog.show();
-}
-
-function continue_chargeable_create_invoice_after_delivery_check(frm) {
-	if (is_closed_open_closed_chargeable(frm)) {
-		run_create_chargeable_sales_invoice(frm, 0);
-		return;
+function open_chargeable_invoice_warn_dialog(frm, undelivered, incomplete_routes) {
+	const undelivered_rows = undelivered || [];
+	const incomplete = incomplete_routes || [];
+	const sections = [
+		`<div class="mb-3">${__(
+			"There are warnings on this Chargeable. You can continue and create the draft Sales Invoice, or cancel.",
+		)}</div>`,
+	];
+	if (undelivered_rows.length) {
+		sections.push(`
+			<div class="mb-2 font-weight-bold">${__("Source waybill(s) not Delivered")}</div>
+			<div class="mb-3 p-2 rounded" style="background:#fef2f2; border:1px solid #fca5a5;">
+				${format_undelivered_source_waybill_rows(undelivered_rows)}
+			</div>
+		`);
 	}
-
-	if (!is_container_movement_chargeable_waybill(frm)) {
-		run_create_chargeable_sales_invoice(frm, 0);
-		return;
+	if (incomplete.length) {
+		sections.push(`
+			<div class="mb-2 font-weight-bold">${__("Incomplete route(s)")}</div>
+			<div class="mb-0 p-2 rounded" style="background:#fff7ed; border:1px solid #fdba74;">
+				${format_cm_route_preview_rows(incomplete)}
+			</div>
+		`);
 	}
-
-	frappe.call({
-		method: "fleeto.api.monthly_chargeable.get_cm_chargeable_route_check",
-		args: { waybill: frm.doc.name },
-		freeze: true,
-		freeze_message: __("Checking trip waybill routes..."),
-		callback(r) {
-			const missing = (r.message && r.message.missing_routes) || [];
-			if (missing.length) {
-				open_chargeable_invoice_route_warn_dialog(frm, missing);
-				return;
-			}
-			run_create_chargeable_sales_invoice(frm, 0);
-		},
-	});
-}
-
-function open_chargeable_invoice_route_warn_dialog(frm, missing_routes) {
 	const dialog = new frappe.ui.Dialog({
-		title: __("Routes can be updated"),
+		title: __("Invoice warnings"),
 		size: "large",
-		fields: [
-			{
-				fieldname: "summary",
-				fieldtype: "HTML",
-			},
-		],
-		primary_action_label: __("Merge and Invoice"),
+		fields: [{ fieldname: "summary", fieldtype: "HTML" }],
+		primary_action_label: __("Continue"),
 		primary_action() {
 			dialog.hide();
-			run_create_chargeable_sales_invoice(frm, 1);
+			run_create_chargeable_sales_invoice(frm);
 		},
-		secondary_action_label: __("Continue"),
+		secondary_action_label: __("Cancel"),
 		secondary_action() {
 			dialog.hide();
-			run_create_chargeable_sales_invoice(frm, 0);
 		},
 	});
-	dialog.fields_dict.summary.$wrapper.html(`
-		<div class="mb-3">
-			${__(
-				"Submitted trip Project Waybill routes are available to merge into nonChargeable Routes before invoicing.",
-			)}
-		</div>
-		<div class="mb-2 font-weight-bold">${__("Routes that can be merged")}</div>
-		<div class="mb-3 p-2 rounded" style="background:#fff7ed; border:1px solid #fdba74;">
-			${format_cm_route_preview_rows(missing_routes)}
-		</div>
-		<div class="text-muted small">
-			${__(
-				"Merge and Invoice updates nonChargeable Routes then creates a draft Sales Invoice. Continue creates the draft without merging. Cancel closes this dialog.",
-			)}
-		</div>
-	`);
+	dialog.fields_dict.summary.$wrapper.html(sections.join(""));
 	dialog.show();
 }
 
@@ -2283,13 +2226,14 @@ function start_chargeable_create_invoice(frm) {
 		freeze: true,
 		freeze_message: __("Checking source waybills..."),
 		callback(r) {
-			const undelivered =
-				(r.message && r.message.undelivered_source_waybills) || [];
-			if (undelivered.length) {
-				open_undelivered_source_waybills_dialog(undelivered);
+			const result = r.message || {};
+			const undelivered = result.undelivered_source_waybills || [];
+			const incomplete = result.incomplete_routes || [];
+			if (undelivered.length || incomplete.length) {
+				open_chargeable_invoice_warn_dialog(frm, undelivered, incomplete);
 				return;
 			}
-			continue_chargeable_create_invoice_after_delivery_check(frm);
+			run_create_chargeable_sales_invoice(frm);
 		},
 	});
 }
@@ -2372,8 +2316,9 @@ function setup_cm_chargeable_route_actions(frm) {
 		args: { waybill: frm.doc.name },
 		callback(r) {
 			if (token !== frm._cm_route_check_token) return;
-			const missing = (r.message && r.message.missing_routes) || [];
-			style_cm_route_check_button(frm, missing.length > 0);
+			const can_update = !!(r.message && r.message.can_update);
+			const pending = (r.message && r.message.pending_routes) || [];
+			style_cm_route_check_button(frm, can_update || pending.length > 0);
 		},
 		error() {
 			if (token !== frm._cm_route_check_token) return;
@@ -2393,13 +2338,58 @@ function format_cm_route_preview_rows(routes) {
 			const activity = frappe.utils.escape_html(row.activity || "-");
 			const loading = frappe.utils.escape_html(row.loading || "-");
 			const off = frappe.utils.escape_html(row.off_loading || "-");
+			const container = (row.container_number || row.container || "").trim();
+			const container_txt = container
+				? ` · ${frappe.utils.escape_html(container)}`
+				: "";
 			const source = (row.source_waybill || "").trim();
 			const source_txt = source
 				? ` · ${__("from")} ${frappe.utils.escape_html(source)}`
 				: "";
-			return `<li><b>${route}</b> · ${activity} · ${loading} → ${off}${source_txt}</li>`;
+			const done = cint(row.completed)
+				? ` · <span style="color:#166534;font-weight:700;">${__("Completed")}</span>`
+				: ` · <span style="color:#9a3412;font-weight:700;">${__("Pending")}</span>`;
+			return `<li><b>${route}</b> · ${activity} · ${loading} → ${off}${container_txt}${source_txt}${done}</li>`;
 		})
 		.join("")}</ul>`;
+}
+
+function run_cm_chargeable_route_update(frm) {
+	frappe.call({
+		method: "fleeto.api.monthly_chargeable.update_cm_chargeable_routes_from_booking",
+		args: { waybill: frm.doc.name },
+		freeze: true,
+		freeze_message: __("Updating completed routes..."),
+		callback(res) {
+			const result = res.message || {};
+			frm.reload_doc().then(() => {
+				const parts = [
+					__("Marked {0} route(s) Completed.", [
+						cint(result.routes_completed),
+					]),
+				];
+				if (cint(result.booking_routes_added) || cint(result.route_count)) {
+					parts.push(
+						__("Added {0} route(s).", [
+							cint(result.booking_routes_added) ||
+								cint(result.route_count),
+						]),
+					);
+				}
+				if (cint(result.pending_count)) {
+					parts.push(
+						__("{0} still pending Delivered trip(s).", [
+							cint(result.pending_count),
+						]),
+					);
+				}
+				frappe.show_alert({
+					message: parts.join(" "),
+					indicator: "green",
+				});
+			});
+		},
+	});
 }
 
 function open_cm_chargeable_route_check_dialog(frm) {
@@ -2411,20 +2401,23 @@ function open_cm_chargeable_route_check_dialog(frm) {
 		method: "fleeto.api.monthly_chargeable.get_cm_chargeable_route_check",
 		args: { waybill: frm.doc.name },
 		freeze: true,
-		freeze_message: __("Checking trip waybill routes..."),
+		freeze_message: __("Checking completed routes..."),
 		callback(r) {
 			const ctx = r.message || {};
 			const containers = (ctx.containers || [])
 				.map((c) => frappe.utils.escape_html(c))
 				.join(", ");
-			const missing = ctx.missing_routes || [];
+			const completable = ctx.completable_routes || [];
+			const pending = ctx.pending_routes || [];
+			const missing_booking = ctx.missing_booking_routes || [];
+			const can_update = !!ctx.can_update;
 
-			if (!missing.length) {
+			if (ctx.all_completed) {
 				frappe.msgprint({
 					title: __("Check / Update Routes"),
-					indicator: "blue",
+					indicator: "green",
 					message: __(
-						"No new submitted trip Project Waybill routes to add for container(s) {0}.",
+						"All routes are Completed for container(s) {0}.",
 						[containers || "-"],
 					),
 				});
@@ -2434,56 +2427,67 @@ function open_cm_chargeable_route_check_dialog(frm) {
 			const dialog = new frappe.ui.Dialog({
 				title: __("Check / Update Routes"),
 				size: "large",
-				fields: [
-					{
-						fieldname: "summary",
-						fieldtype: "HTML",
-					},
-				],
-				primary_action_label: __("Update Routes"),
+				fields: [{ fieldname: "summary", fieldtype: "HTML" }],
+				primary_action_label: can_update
+					? __("Update Completed Routes")
+					: __("Close"),
 				primary_action() {
 					dialog.hide();
-					frappe.call({
-						method: "fleeto.api.monthly_chargeable.update_cm_chargeable_routes_from_booking",
-						args: { waybill: frm.doc.name },
-						freeze: true,
-						freeze_message: __("Syncing routes from trip waybills..."),
-						callback(res) {
-							const result = res.message || {};
-							frm.reload_doc().then(() => {
-								frappe.show_alert({
-									message: __(
-										"Merged {0} route(s) from submitted trip Project Waybills.",
-										[cint(result.route_count)],
-									),
-									indicator: "green",
-								});
-							});
-						},
-					});
+					if (can_update) {
+						run_cm_chargeable_route_update(frm);
+					}
 				},
 			});
-			dialog.fields_dict.summary.$wrapper.html(`
-				<div class="mb-3">
+
+			const sections = [
+				`<div class="mb-3">
 					<div><b>${__("Containers")}:</b> ${containers || "-"}</div>
 					<div><b>${__("Linked booking")}:</b> ${frappe.utils.escape_html(
 						ctx.booking || "",
 					)}</div>
-				</div>
-				<div class="mb-2 font-weight-bold">${__("Current nonChargeable Routes")}</div>
+				</div>`,
+				`<div class="mb-2 font-weight-bold">${__("Current routes")}</div>
 				<div class="mb-3 p-2 rounded" style="background:#f8fafc; border:1px solid #e2e8f0;">
 					${format_cm_route_preview_rows(ctx.current_routes)}
-				</div>
-				<div class="mb-2 font-weight-bold">${__(
-					"Missing routes from submitted trip Project Waybills",
-				)}</div>
-				<div class="mb-3 p-2 rounded" style="background:#fff7ed; border:1px solid #fdba74;">
-					${format_cm_route_preview_rows(missing)}
-				</div>
+				</div>`,
+			];
+
+			if (completable.length) {
+				sections.push(`
+					<div class="mb-2 font-weight-bold">${__(
+						"Can mark Completed now (Delivered trip on same project + container)",
+					)}</div>
+					<div class="mb-3 p-2 rounded" style="background:#ecfdf3; border:1px solid #86efac;">
+						${format_cm_route_preview_rows(completable)}
+					</div>
+				`);
+			}
+			if (missing_booking.length) {
+				sections.push(`
+					<div class="mb-2 font-weight-bold">${__("Missing booking routes")}</div>
+					<div class="mb-3 p-2 rounded" style="background:#fff7ed; border:1px solid #fdba74;">
+						${format_cm_route_preview_rows(missing_booking)}
+					</div>
+				`);
+			}
+			if (pending.length) {
+				sections.push(`
+					<div class="mb-2 font-weight-bold">${__(
+						"Still pending (no Delivered trip on same project + container yet)",
+					)}</div>
+					<div class="mb-3 p-2 rounded" style="background:#fef2f2; border:1px solid #fca5a5;">
+						${format_cm_route_preview_rows(pending)}
+					</div>
+				`);
+			}
+
+			sections.push(`
 				<div class="text-muted small mt-2">${__(
-					"Update merges routes from submitted (non-draft) trip Project Waybills only. Booking Number and pricing are not changed.",
+					"Update Completed Routes marks Pending routes Completed from any Delivered trip Project Waybill on the same project and container (booking does not have to match), and adds any missing booking routes.",
 				)}</div>
 			`);
+
+			dialog.fields_dict.summary.$wrapper.html(sections.join(""));
 			dialog.show();
 		},
 	});
@@ -2826,6 +2830,14 @@ function prompt_advance_way_bill_status(frm, next_status, skip_confirm = false) 
 		return;
 	}
 
+	if (
+		next_status === "Closed" &&
+		is_container_movement_chargeable_waybill(frm)
+	) {
+		start_cm_chargeable_close(frm, skip_confirm);
+		return;
+	}
+
 	if (skip_confirm) {
 		handle_status_expense_prompts(frm, next_status);
 		return;
@@ -2838,6 +2850,136 @@ function prompt_advance_way_bill_status(frm, next_status, skip_confirm = false) 
 			handle_status_expense_prompts(frm, next_status);
 		},
 	);
+}
+
+function open_cm_close_undelivered_dialog(undelivered) {
+	const dialog = new frappe.ui.Dialog({
+		title: __("Deliver waybill(s) first"),
+		fields: [{ fieldname: "summary", fieldtype: "HTML" }],
+		primary_action_label: __("Close"),
+		primary_action() {
+			dialog.hide();
+		},
+	});
+	dialog.fields_dict.summary.$wrapper.html(`
+		<div class="mb-3">
+			${__(
+				"This Chargeable cannot be closed until all related trip Project Waybills are Delivered.",
+			)}
+		</div>
+		<div class="mb-2 font-weight-bold">${__("Waybill(s) to deliver")}</div>
+		<div class="mb-0 p-2 rounded" style="background:#fef2f2; border:1px solid #fca5a5;">
+			${format_undelivered_source_waybill_rows(undelivered)}
+		</div>
+	`);
+	dialog.show();
+}
+
+function run_cm_chargeable_route_update_then_recheck_close(frm) {
+	frappe.call({
+		method: "fleeto.api.monthly_chargeable.update_cm_chargeable_routes_from_booking",
+		args: { waybill: frm.doc.name },
+		freeze: true,
+		freeze_message: __("Updating routes..."),
+		callback() {
+			frm.reload_doc().then(() => {
+				start_cm_chargeable_close(frm, false);
+			});
+		},
+	});
+}
+
+function open_cm_close_incomplete_routes_dialog(frm, incomplete_routes, can_force_close) {
+	const routes = incomplete_routes || [];
+	const dialog_opts = {
+		title: can_force_close
+			? __("Routes still incomplete")
+			: __("Cannot close — routes incomplete"),
+		size: "large",
+		fields: [{ fieldname: "summary", fieldtype: "HTML" }],
+		primary_action_label: __("Update Routes"),
+		primary_action() {
+			dialog.hide();
+			run_cm_chargeable_route_update_then_recheck_close(frm);
+		},
+	};
+	if (can_force_close) {
+		dialog_opts.secondary_action_label = __("Close Anyway");
+		dialog_opts.secondary_action = () => {
+			dialog.hide();
+			frappe.confirm(
+				__(
+					"Close this Chargeable even though some nonChargeable Routes are not completed yet?",
+				),
+				() => advance_way_bill_status(frm, "Closed"),
+			);
+		};
+	}
+	const dialog = new frappe.ui.Dialog(dialog_opts);
+	const permission_note = can_force_close
+		? __(
+				"You are allowed to close with incomplete routes. Close Anyway keeps pending routes as-is.",
+			)
+		: __(
+				"Only users listed under Allowed Incomplete-Route Close Users on the project (or Administrator / System Manager / Fleeto Manager) can close while routes are incomplete.",
+			);
+	dialog.fields_dict.summary.$wrapper.html(`
+		<div class="mb-3">
+			${__(
+				"This Chargeable still has incomplete nonChargeable Routes. Complete them from Delivered trip Project Waybills on the same project and container before closing.",
+			)}
+		</div>
+		<div class="mb-2 font-weight-bold">${__("Incomplete route(s)")}</div>
+		<div class="mb-3 p-2 rounded" style="background:#fff7ed; border:1px solid #fdba74;">
+			${format_cm_route_preview_rows(routes)}
+		</div>
+		<div class="text-muted small">${permission_note}</div>
+	`);
+	dialog.show();
+}
+
+function confirm_then_close_cm_chargeable(frm, skip_confirm) {
+	if (skip_confirm) {
+		advance_way_bill_status(frm, "Closed");
+		return;
+	}
+	const current_status = (frm.doc.status || get_default_way_bill_status(frm)).trim();
+	frappe.confirm(
+		__("Change Project Waybill status from {0} to {1}?", [current_status, "Closed"]),
+		() => advance_way_bill_status(frm, "Closed"),
+	);
+}
+
+function start_cm_chargeable_close(frm, skip_confirm = false) {
+	if (frm.is_dirty()) {
+		frappe.msgprint(__("Save the Project Waybill first."));
+		return;
+	}
+	frappe.call({
+		method: "fleeto.api.monthly_chargeable.check_cm_chargeable_before_close",
+		args: { waybill: frm.doc.name },
+		freeze: true,
+		freeze_message: __("Checking trip waybills before close..."),
+		callback(r) {
+			const result = r.message || {};
+			const undelivered = result.undelivered_source_waybills || [];
+			if (undelivered.length) {
+				open_cm_close_undelivered_dialog(undelivered);
+				return;
+			}
+			const incomplete =
+				result.incomplete_routes || result.missing_routes || [];
+			if (incomplete.length) {
+				open_cm_close_incomplete_routes_dialog(
+					frm,
+					incomplete,
+					cint(result.can_force_close),
+				);
+				return;
+			}
+			confirm_then_close_cm_chargeable(frm, skip_confirm);
+		},
+	});
 }
 
 function trigger_way_bill_status_shortcut(frm, skip_confirm) {

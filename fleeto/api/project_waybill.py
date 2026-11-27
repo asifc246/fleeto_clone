@@ -370,6 +370,11 @@ def advance_way_bill_status(
 	if requested_status != expected_next:
 		frappe.throw(_("Next status must be {0}.").format(expected_next))
 
+	if requested_status == "Closed" and is_container_movement_chargeable_waybill(way_bill):
+		from fleeto.api.monthly_chargeable import assert_cm_chargeable_can_close
+
+		assert_cm_chargeable_can_close(way_bill)
+
 	from fleeto.api.eir_automation import auto_create_eirs_for_waybill
 
 	created_eirs = auto_create_eirs_for_waybill(
