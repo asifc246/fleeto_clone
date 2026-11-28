@@ -68,6 +68,63 @@ function apply_inbound_to_route_obj(rt, ib) {
     rt._inbound_applied = true;
 }
 
+/**
+ * Turns whatever text a Link field shows (id OR title) into the real record id.
+ * Returns the text unchanged when nothing better is found.
+ */
+async function mbs_resolve_link_id(doctype, text, name_fields) {
+    text = (text || "").toString().trim();
+    if (!text) return "";
+
+    try {
+        const exists = await frappe.db.exists(doctype, text);
+        if (exists) return text;
+    } catch (e) { /* fall through */ }
+
+    for (const field of name_fields || []) {
+        try {
+            const r = await frappe.db.get_value(doctype, { [field]: text }, "name");
+            if (r && r.message && r.message.name) return r.message.name;
+        } catch (e) { /* try next field */ }
+    }
+    return text;
+}
+
+/**
+ * Driver name / iqama / phone from the Driver master (insert via frappe.client.insert
+ * does not run the form's client-side fetch_from).
+ */
+async function mbs_get_driver_details(driver) {
+    if (!driver) return {};
+    try {
+        const r = await frappe.db.get_value("Driver", driver, [
+            "full_name",
+            "custom_iqama_number",
+            "custom_primary_phone_number",
+            "cell_number"
+        ]);
+        const m = (r && r.message) || {};
+        return {
+            driver_name: m.full_name || "",
+            iqama: m.custom_iqama_number || "",
+            phone: m.custom_primary_phone_number || m.cell_number || ""
+        };
+    } catch (e) {
+        console.warn("Could not load driver details", e);
+        return {};
+    }
+}
+
+/**
+ * The fleet sync may return the driver under different shapes. Normalise it.
+ */
+function mbs_pick_driver(data) {
+    if (!data) return "";
+    let drv = data.driver || (Array.isArray(data.drivers) ? data.drivers[0] : "") || "";
+    if (drv && typeof drv === "object") drv = drv.driver || drv.name || "";
+    return String(drv || "").trim();
+}
+
 frappe.query_reports["Material Booking Summary"] = {
     filters: [
         {
@@ -335,10 +392,13 @@ frappe.query_reports["Material Booking Summary"] = {
             const unique_name = btn.data("unique-name") || "";
             const has_any_waybill = parseInt(btn.data("has-any-waybill") || 0) === 1;
 
-            const in_driver = btn.data("in-driver") || "";
-            const in_driver_name = btn.data("in-driver-name") || "";
-            const in_vehicle = btn.data("in-vehicle") || "";
-            const in_transporter = btn.data("in-transporter") || "";
+            // IMPORTANT: use .attr() (always a string). jQuery .data() converts
+            // numeric-looking values (e.g. a driver id "10234") into Numbers, which
+            // breaks string comparisons later on.
+            const in_driver = String(btn.attr("data-in-driver") || "");
+            const in_driver_name = String(btn.attr("data-in-driver-name") || "");
+            const in_vehicle = String(btn.attr("data-in-vehicle") || "");
+            const in_transporter = String(btn.attr("data-in-transporter") || "");
 
             open_dynamic_waybill_modal(order_name, movement, unique_name, {
                 has_any_waybill: has_any_waybill,
@@ -1428,136 +1488,210 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
         size: "large",
         fields: [{ fieldtype: "HTML", fieldname: "selection_area", options: combined_dialog_html }],
         primary_action_label: __("Create Waybill Now"),
-        primary_action: function() {
-            let selected_route_indices = [];
-            d.$wrapper.find(".route-select-chk:checked").each(function() {
-                selected_route_indices.push(parseInt($(this).data("idx")));
-            });
+        primary_action: async function() {
+            // Guard against double clicks while we settle the fleet fields
+            if (d._submitting) return;
+            d._submitting = true;
 
-            let selected_mat_indices = [];
-            d.$wrapper.find(".material-select-chk:checked").each(function() {
-                selected_mat_indices.push(parseInt($(this).data("idx")));
-            });
-
-            if (!selected_route_indices.length) {
-                frappe.msgprint(__("Please select at least one route."));
-                return;
-            }
-            if (materials.length && !selected_mat_indices.length) {
-                frappe.msgprint(__("Please select at least one material."));
-                return;
-            }
-
-            let selected_activity = "";
-            d.$wrapper.find(".modal-route-row").each(function() {
-                let idx = parseInt($(this).find(".route-select-chk").data("idx"));
-                if (selected_route_indices.includes(idx)) {
-                    selected_activity = ($(this).find(".route-activity-select").val() || "").trim().toLowerCase();
+            try {
+                // 1. Wait for every pending / debounced vehicle-driver sync to finish
+                try {
+                    await d._settle_fleet();
+                } catch (e) {
+                    console.error("Fleet settle failed", e);
                 }
-            });
 
-            let validation_error = null;
-            d.$wrapper.find(".modal-material-row").each(function() {
-                let idx = parseInt($(this).find(".material-select-chk").data("idx"));
-                if (selected_mat_indices.includes(idx)) {
-                    let is_in = $(this).find(".material-in-chk").is(":checked") && !$(this).find(".material-in-chk").is(":disabled");
-                    let is_out = $(this).find(".material-out-chk").is(":checked") && !$(this).find(".material-out-chk").is(":disabled");
+                let selected_route_indices = [];
+                d.$wrapper.find(".route-select-chk:checked").each(function() {
+                    selected_route_indices.push(parseInt($(this).data("idx")));
+                });
 
-                    if (master_flags.require_in_before_out && is_out && !is_in) {
-                        const in_done_before = parseInt($(this).attr("data-in-done")) === 1;
-                        if (!in_done_before) {
-                            const mat_label = $(this).find("strong").first().text();
-                            validation_error = __("Material Out is not allowed for <b>{0}</b> because Material In is not completed yet.", [mat_label]);
-                            return false;
+                let selected_mat_indices = [];
+                d.$wrapper.find(".material-select-chk:checked").each(function() {
+                    selected_mat_indices.push(parseInt($(this).data("idx")));
+                });
+
+                if (!selected_route_indices.length) {
+                    frappe.msgprint(__("Please select at least one route."));
+                    return;
+                }
+                if (materials.length && !selected_mat_indices.length) {
+                    frappe.msgprint(__("Please select at least one material."));
+                    return;
+                }
+
+                let selected_activity = "";
+                d.$wrapper.find(".modal-route-row").each(function() {
+                    let idx = parseInt($(this).find(".route-select-chk").data("idx"));
+                    if (selected_route_indices.includes(idx)) {
+                        selected_activity = ($(this).find(".route-activity-select").val() || "").trim().toLowerCase();
+                    }
+                });
+
+                let validation_error = null;
+                d.$wrapper.find(".modal-material-row").each(function() {
+                    let idx = parseInt($(this).find(".material-select-chk").data("idx"));
+                    if (selected_mat_indices.includes(idx)) {
+                        let is_in = $(this).find(".material-in-chk").is(":checked") && !$(this).find(".material-in-chk").is(":disabled");
+                        let is_out = $(this).find(".material-out-chk").is(":checked") && !$(this).find(".material-out-chk").is(":disabled");
+
+                        if (master_flags.require_in_before_out && is_out && !is_in) {
+                            const in_done_before = parseInt($(this).attr("data-in-done")) === 1;
+                            if (!in_done_before) {
+                                const mat_label = $(this).find("strong").first().text();
+                                validation_error = __("Material Out is not allowed for <b>{0}</b> because Material In is not completed yet.", [mat_label]);
+                                return false;
+                            }
+                        }
+
+                        if (selected_activity === "inbound") {
+                            if (!is_in && !is_out) {
+                                validation_error = __("For <b>Inbound</b> activity, <b>Material In</b> must be selected.");
+                                return false;
+                            }
+                            if (is_out) {
+                                validation_error = __("For <b>Inbound</b> activity, <b>Material Out</b> cannot be selected.");
+                                return false;
+                            }
+                        } else if (selected_activity === "outbound") {
+                            if (!is_out && !is_in) {
+                                validation_error = __("For <b>Outbound</b> activity, <b>Material Out</b> must be selected.");
+                                return false;
+                            }
+                            if (is_in) {
+                                validation_error = __("For <b>Outbound</b> activity, <b>Material In</b> cannot be selected.");
+                                return false;
+                            }
+                        } else if (selected_activity === "direct") {
+                            if (!is_in || !is_out) {
+                                validation_error = __("For <b>Direct</b> activity, both <b>Material In</b> and <b>Material Out</b> must be selected.");
+                                return false;
+                            }
                         }
                     }
+                });
 
-                    if (selected_activity === "inbound") {
-                        if (!is_in && !is_out) {
-                            validation_error = __("For <b>Inbound</b> activity, <b>Material In</b> must be selected.");
-                            return false;
+                if (validation_error) {
+                    frappe.msgprint({ title: __("Validation Error"), indicator: "red", message: validation_error });
+                    return;
+                }
+
+                // ---------------------------------------------------------
+                // 2. Resolve the fleet values into REAL record ids.
+                //    Order: control model value -> last synced state -> visible text.
+                //    Anything that is not an existing id (e.g. a title) is
+                //    translated back to the id.
+                // ---------------------------------------------------------
+                const is_outsource = d.$wrapper.find("#chk_outsource_transport").is(":checked") ? 1 : 0;
+                const st = d._fleet_state;
+
+                let final_vehicle = await mbs_resolve_link_id(
+                    "Vehicle", ctrl_id(d._vehicle_ctrl, st.vehicle), ["license_plate"]
+                );
+                let final_driver = await mbs_resolve_link_id(
+                    "Driver", ctrl_id(d._driver_ctrl, st.driver), ["full_name", "driver_name"]
+                );
+                const final_transporter = await mbs_resolve_link_id(
+                    "Supplier", ctrl_id(d._transporter_ctrl, st.transporter), ["supplier_name"]
+                );
+                let final_driver_name = (d.$wrapper.find("#modal_driver_name_display").val() || st.driver_name || "").trim();
+
+                // 3. Fallback: vehicle chosen but driver was never captured (or the reverse)
+                //    -> ask the server directly, do not depend on the controls.
+                if (!is_outsource && (so_project || so_customer)) {
+                    try {
+                        if (final_vehicle && !final_driver) {
+                            const fleet = await frappe.xcall("fleeto.api.truck_driver_assign.get_fleet_details_for_vehicle", {
+                                vehicle: final_vehicle,
+                                project: so_project || "",
+                                customer: so_customer || "",
+                                company: company_val || "",
+                                way_bill_name: "",
+                                outsource_transport: 0
+                            });
+                            const drv = mbs_pick_driver(fleet);
+                            if (drv && (!fleet || fleet.belongs_to_scope !== false)) {
+                                final_driver = drv;
+                                final_driver_name = (fleet && fleet.driver_name) || final_driver_name;
+                            }
+                        } else if (final_driver && !final_vehicle) {
+                            const fleet = await frappe.xcall("fleeto.api.truck_driver_assign.get_fleet_details_for_driver", {
+                                driver: final_driver,
+                                project: so_project || "",
+                                customer: so_customer || "",
+                                company: company_val || "",
+                                way_bill_name: "",
+                                outsource_transport: 0
+                            });
+                            if (fleet && fleet.vehicle && fleet.belongs_to_scope !== false) {
+                                final_vehicle = String(fleet.vehicle).trim();
+                            }
                         }
-                        if (is_out) {
-                            validation_error = __("For <b>Inbound</b> activity, <b>Material Out</b> cannot be selected.");
-                            return false;
-                        }
-                    } else if (selected_activity === "outbound") {
-                        if (!is_out && !is_in) {
-                            validation_error = __("For <b>Outbound</b> activity, <b>Material Out</b> must be selected.");
-                            return false;
-                        }
-                        if (is_in) {
-                            validation_error = __("For <b>Outbound</b> activity, <b>Material In</b> cannot be selected.");
-                            return false;
-                        }
-                    } else if (selected_activity === "direct") {
-                        if (!is_in || !is_out) {
-                            validation_error = __("For <b>Direct</b> activity, both <b>Material In</b> and <b>Material Out</b> must be selected.");
-                            return false;
-                        }
+                    } catch (e) {
+                        console.warn("Fleet fallback lookup failed", e);
                     }
                 }
-            });
 
-            if (validation_error) {
-                frappe.msgprint({ title: __("Validation Error"), indicator: "red", message: validation_error });
-                return;
+                // 4. Driver id present but name missing -> fetch it so it is never saved blank
+                if (final_driver && !final_driver_name) {
+                    const details = await mbs_get_driver_details(final_driver);
+                    final_driver_name = details.driver_name || "";
+                }
+
+                let final_materials = [];
+                d.$wrapper.find(".modal-material-row").each(function() {
+                    let idx = parseInt($(this).find(".material-select-chk").data("idx"));
+                    if (selected_mat_indices.includes(idx)) {
+                        let m = Object.assign({}, materials[idx]);
+                        m.material_in = $(this).find(".material-in-chk").is(":checked") ? 1 : 0;
+                        m.material_out = $(this).find(".material-out-chk").is(":checked") ? 1 : 0;
+                        final_materials.push(m);
+                    }
+                });
+
+                let final_routes = [];
+                d.$wrapper.find(".modal-route-row").each(function() {
+                    let idx = parseInt($(this).find(".route-select-chk").data("idx"));
+                    if (selected_route_indices.includes(idx)) {
+                        let r = Object.assign({}, routes[idx]);
+                        delete r._orig;
+                        r.activity = $(this).find(".route-activity-select").val() || r.activity;
+                        final_routes.push(r);
+                    }
+                });
+
+                d.hide();
+
+                create_waybill_in_background(sales_order_id, selected_activity, {
+                    res_so: res_so,
+                    selected_routes: final_routes,
+                    selected_materials: final_materials,
+                    containers: containers,
+                    vehicle: final_vehicle,
+                    driver: final_driver,
+                    driver_name: final_driver_name,
+                    transporter: final_transporter,
+                    outsource_transport: is_outsource
+                }, report);
+            } finally {
+                d._submitting = false;
             }
-
-            // Read the visible input text first so a just-picked value is never missed
-            const final_vehicle = ctrl_text(d._vehicle_ctrl);
-            const final_driver = ctrl_text(d._driver_ctrl);
-            const final_driver_name = d.$wrapper.find("#modal_driver_name_display").val() || "";
-            const final_transporter = ctrl_text(d._transporter_ctrl);
-            const is_outsource = d.$wrapper.find("#chk_outsource_transport").is(":checked") ? 1 : 0;
-
-            let final_materials = [];
-            d.$wrapper.find(".modal-material-row").each(function() {
-                let idx = parseInt($(this).find(".material-select-chk").data("idx"));
-                if (selected_mat_indices.includes(idx)) {
-                    let m = Object.assign({}, materials[idx]);
-                    m.material_in = $(this).find(".material-in-chk").is(":checked") ? 1 : 0;
-                    m.material_out = $(this).find(".material-out-chk").is(":checked") ? 1 : 0;
-                    final_materials.push(m);
-                }
-            });
-
-            let final_routes = [];
-            d.$wrapper.find(".modal-route-row").each(function() {
-                let idx = parseInt($(this).find(".route-select-chk").data("idx"));
-                if (selected_route_indices.includes(idx)) {
-                    let r = Object.assign({}, routes[idx]);
-                    delete r._orig;
-                    r.activity = $(this).find(".route-activity-select").val() || r.activity;
-                    final_routes.push(r);
-                }
-            });
-
-            d.hide();
-
-            create_waybill_in_background(sales_order_id, selected_activity, {
-                res_so: res_so,
-                selected_routes: final_routes,
-                selected_materials: final_materials,
-                containers: containers,
-                vehicle: final_vehicle,
-                driver: final_driver,
-                driver_name: final_driver_name,
-                transporter: final_transporter,
-                outsource_transport: is_outsource
-            }, report);
         }
     });
 
     d._fleeto_syncing_fleet = false;
-    // vehicle / driver  = last value that has been fully synced
-    // inflight_*        = value currently being fetched (prevents duplicate requests)
-    // *_req             = request counters used to discard stale responses
+    d._submitting = false;
+    // vehicle / driver / driver_name / transporter = last value that has been fully synced
+    //     (authoritative ids, independent from what the Link inputs display)
+    // inflight_*  = value currently being fetched (prevents duplicate requests)
+    // *_req       = request counters used to discard stale responses
     d._fleet_state = {
-        vehicle: "", driver: "",
+        vehicle: "", driver: "", driver_name: "", transporter: "",
         inflight_veh: "", inflight_drv: "",
         veh_req: 0, drv_req: 0
     };
+    // every running sync promise is tracked here so submit can wait for them
+    d._fleet_pending = new Set();
 
     const $veh_wrap = d.$wrapper.find("#fleet_vehicle_ctrl_wrapper");
     const $drv_wrap = d.$wrapper.find("#fleet_driver_ctrl_wrapper");
@@ -1567,15 +1701,45 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
         $el.toggleClass("fleet-busy", !!busy);
     }
 
+    function track_sync(promise) {
+        d._fleet_pending.add(promise);
+        const done = () => d._fleet_pending.delete(promise);
+        promise.then(done, done);
+        return promise;
+    }
+
     /**
-     * Reads what the user actually sees in the field. For Link controls the
-     * model value can lag behind the input right after picking from the
-     * dropdown, which was the cause of the "have to select twice" problem.
+     * Reads what the user actually sees in the field (visible input first, then model,
+     * then an optional fallback). Used for comparisons and queries.
      */
-    function ctrl_text(ctrl) {
-        if (!ctrl) return "";
+    function ctrl_text(ctrl, fallback) {
+        if (!ctrl) return (fallback || "").toString().trim();
         const typed = ctrl.$input ? (ctrl.$input.val() || "") : "";
-        return (typed || ctrl.get_value() || "").toString().trim();
+        const model = ctrl.get_value ? (ctrl.get_value() || "") : "";
+        return (typed || model || fallback || "").toString().trim();
+    }
+
+    /**
+     * Reads the record ID of a Link control. The model value is the real id
+     * (the input may show a title instead), then the last synced state,
+     * and only as a last resort the visible text.
+     */
+    function ctrl_id(ctrl, state_value) {
+        const model = ctrl && ctrl.get_value ? (ctrl.get_value() || "") : "";
+        const typed = ctrl && ctrl.$input ? (ctrl.$input.val() || "") : "";
+        return (model || state_value || typed || "").toString().trim();
+    }
+
+    /**
+     * True when the control currently holds `value`, checking BOTH the visible
+     * input and the model value. This avoids re-syncing (and wrongly clearing
+     * the other field) when a Link shows a title/label different from its id.
+     */
+    function ctrl_has_value(ctrl, value) {
+        if (!ctrl) return false;
+        const typed = ctrl.$input ? (ctrl.$input.val() || "").toString().trim() : "";
+        const model = ctrl.get_value ? (ctrl.get_value() || "").toString().trim() : "";
+        return typed === value || model === value;
     }
 
     /**
@@ -1593,22 +1757,33 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
         }
     }
 
+    /**
+     * Writes values into the controls AND into the authoritative state.
+     * The state is what is submitted, so a driver can never be lost just because
+     * a Link control did not keep its value.
+     */
     function set_fleet_values(vals) {
         d._fleeto_syncing_fleet = true;
         try {
-            if (vals.vehicle !== undefined && d._vehicle_ctrl) {
-                d._vehicle_ctrl.set_input(vals.vehicle || "");
-                d._fleet_state.vehicle = vals.vehicle || "";
+            if (vals.vehicle !== undefined) {
+                const v = (vals.vehicle || "").toString().trim();
+                if (d._vehicle_ctrl) d._vehicle_ctrl.set_input(v);
+                d._fleet_state.vehicle = v;
             }
-            if (vals.driver !== undefined && d._driver_ctrl) {
-                d._driver_ctrl.set_input(vals.driver || "");
-                d._fleet_state.driver = vals.driver || "";
+            if (vals.driver !== undefined) {
+                const v = (vals.driver || "").toString().trim();
+                if (d._driver_ctrl) d._driver_ctrl.set_input(v);
+                d._fleet_state.driver = v;
+                if (!v) d._fleet_state.driver_name = "";
             }
             if (vals.driver_name !== undefined) {
                 $drv_name.val(vals.driver_name || "");
+                d._fleet_state.driver_name = vals.driver_name || "";
             }
-            if (vals.transporter !== undefined && d._transporter_ctrl) {
-                d._transporter_ctrl.set_input(vals.transporter || "");
+            if (vals.transporter !== undefined) {
+                const v = (vals.transporter || "").toString().trim();
+                if (d._transporter_ctrl) d._transporter_ctrl.set_input(v);
+                d._fleet_state.transporter = v;
             }
         } finally {
             d._fleeto_syncing_fleet = false;
@@ -1642,9 +1817,21 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
         }
 
         if (source_field === "vehicle") {
-            if (sync_data.driver) {
-                set_fleet_values({ driver: sync_data.driver, driver_name: sync_data.driver_name || "" });
-            } else if (!master_flags.allow_all_driver_vehicle) {
+            const drv = mbs_pick_driver(sync_data);
+            if (drv) {
+                set_fleet_values({ driver: drv, driver_name: sync_data.driver_name || "" });
+
+                // make sure the name is shown even if the server did not return it
+                if (!sync_data.driver_name) {
+                    mbs_get_driver_details(drv).then((details) => {
+                        if (details.driver_name && d._fleet_state.driver === drv) {
+                            set_fleet_values({ driver_name: details.driver_name });
+                        }
+                    });
+                }
+            } else if (!master_flags.allow_all_driver_vehicle && !d._fleet_state.driver && !ctrl_text(d._driver_ctrl)) {
+                // only blank the driver when nothing is selected anyway; never wipe
+                // a driver the user already picked just because the vehicle has no default driver
                 set_fleet_values({ driver: "", driver_name: "" });
             }
 
@@ -1654,9 +1841,8 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
         } else if (source_field === "driver") {
             if (sync_data.vehicle) {
                 set_fleet_values({ vehicle: sync_data.vehicle });
-            } else if (!master_flags.allow_all_driver_vehicle) {
-                set_fleet_values({ vehicle: "" });
             }
+            // no longer clears the vehicle when the driver has no default vehicle
         }
 
         if (sync_data.available_for_dispatch === false) {
@@ -1708,14 +1894,14 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
     });
     if (d._vehicle_ctrl.$input) d._vehicle_ctrl.$input.css({ height: "28px", "font-size": "12px" });
 
-    async function sync_from_vehicle() {
+    async function run_sync_from_vehicle() {
         if (d._fleeto_syncing_fleet) return;
 
         const veh = ctrl_text(d._vehicle_ctrl);
         const st = d._fleet_state;
 
         // Skip only if this exact value is already synced or currently being fetched
-        if (veh === st.vehicle || veh === st.inflight_veh) return;
+        if (veh === st.vehicle || veh === st.inflight_veh || (ctrl_has_value(d._vehicle_ctrl, st.vehicle) && veh)) return;
 
         if (!veh) {
             st.vehicle = "";
@@ -1770,10 +1956,11 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
             const fleet = Object.assign({}, res.fleet);
             if (res.transporter && !fleet.transporter) fleet.transporter = res.transporter;
 
-            await modal_apply_fleet_sync_result(fleet, "vehicle");
+            // Mark the vehicle as synced BEFORE applying so the change events
+            // triggered by set_input() cannot start a second sync.
+            st.vehicle = veh;
 
-            // Mark as synced only AFTER the result has been applied
-            st.vehicle = ctrl_text(d._vehicle_ctrl);
+            await modal_apply_fleet_sync_result(fleet, "vehicle");
         } catch (e) {
             console.error(e);
         } finally {
@@ -1783,6 +1970,7 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
             }
         }
     }
+    const sync_from_vehicle = () => track_sync(run_sync_from_vehicle());
 
     bind_fleet_events(d._vehicle_ctrl, sync_from_vehicle);
 
@@ -1823,16 +2011,17 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
     });
     if (d._driver_ctrl.$input) d._driver_ctrl.$input.css({ height: "28px", "font-size": "12px" });
 
-    async function sync_from_driver() {
+    async function run_sync_from_driver() {
         if (d._fleeto_syncing_fleet) return;
 
         const drv = ctrl_text(d._driver_ctrl);
         const st = d._fleet_state;
 
-        if (drv === st.driver || drv === st.inflight_drv) return;
+        if (drv === st.driver || drv === st.inflight_drv || (ctrl_has_value(d._driver_ctrl, st.driver) && drv)) return;
 
         if (!drv) {
             st.driver = "";
+            st.driver_name = "";
             if (!master_flags.allow_all_driver_vehicle) {
                 set_fleet_values({ vehicle: "" });
             }
@@ -1845,7 +2034,7 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
             frappe.db.get_value("Driver", drv, ["driver_name", "full_name"]).then((r) => {
                 const row = r && r.message;
                 if (row && ctrl_text(d._driver_ctrl) === drv) {
-                    $drv_name.val(row.driver_name || row.full_name || "");
+                    set_fleet_values({ driver_name: row.driver_name || row.full_name || "" });
                 }
             });
             sync_outsource_fleet_reference(null, drv, d, set_fleet_values);
@@ -1887,13 +2076,14 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
             if (req_id !== st.drv_req) return;
             if (ctrl_text(d._driver_ctrl) !== drv) return;
 
+            // Mark the driver as synced BEFORE applying the result
+            st.driver = drv;
+            st.driver_name = res.driver_name || "";
             $drv_name.val(res.driver_name || "");
 
             if (so_project || so_customer) {
                 await modal_apply_fleet_sync_result(res.fleet, "driver");
             }
-
-            st.driver = ctrl_text(d._driver_ctrl);
         } catch (e) {
             console.error(e);
         } finally {
@@ -1903,6 +2093,7 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
             }
         }
     }
+    const sync_from_driver = () => track_sync(run_sync_from_driver());
 
     bind_fleet_events(d._driver_ctrl, sync_from_driver);
 
@@ -1932,6 +2123,28 @@ async function open_dynamic_waybill_modal(sales_order_id, target_movement, targe
         render_input: true
     });
     if (d._transporter_ctrl.$input) d._transporter_ctrl.$input.css({ height: "28px", "font-size": "12px" });
+
+    // Keep the transporter state in step when the user picks one by hand
+    bind_fleet_events(d._transporter_ctrl, function() {
+        if (d._fleeto_syncing_fleet) return;
+        d._fleet_state.transporter = ctrl_id(d._transporter_ctrl, "");
+    });
+
+    /**
+     * Runs any sync that has not started yet (the 200ms debounce may not have
+     * fired) and waits until every in-flight sync has finished.
+     */
+    d._settle_fleet = async function() {
+        // kick off syncs for values typed/picked but not yet synced (de-duplicated by value)
+        sync_from_vehicle();
+        sync_from_driver();
+
+        let guard = 0;
+        while (d._fleet_pending.size && guard < 10) {
+            await Promise.all(Array.from(d._fleet_pending));
+            guard++;
+        }
+    };
 
     d.$wrapper.on("change", "#chk_outsource_transport", function() {
         d._fleet_state.inflight_veh = "";
@@ -2255,7 +2468,48 @@ function sync_outsource_fleet_reference(vehicle, driver, d, set_fleet_values) {
     }).catch((e) => console.error(e));
 }
 
-function create_waybill_in_background(sales_order_id, selected_activity, context, report) {
+/**
+ * After insert, make sure the fleet fields sent by the dialog really ended up on
+ * the saved document. If the server dropped any of them, try to set them once
+ * and report clearly if the server still refuses (which means a server-side
+ * validate/before_insert in Project Waybill is clearing them).
+ */
+async function verify_waybill_fleet_saved(saved_doc, context) {
+    const wanted = {
+        driver: context.driver || "",
+        driver_name: context.driver_name || "",
+        vehicle: context.vehicle || "",
+        transporter: context.transporter || ""
+    };
+
+    const missing = {};
+    ["driver", "vehicle", "transporter"].forEach(f => {
+        if (wanted[f] && !saved_doc[f]) missing[f] = wanted[f];
+    });
+    if (missing.driver && wanted.driver_name) missing.driver_name = wanted.driver_name;
+
+    if (!Object.keys(missing).length) return { ok: true, doc: saved_doc };
+
+    console.warn("Project Waybill saved without some fleet fields", { sent: wanted, saved: saved_doc, missing: missing });
+
+    try {
+        const updated = await frappe.xcall("frappe.client.set_value", {
+            doctype: "Project Waybill",
+            name: saved_doc.name,
+            fieldname: missing
+        });
+
+        const still_missing = Object.keys(missing).filter(f => f !== "driver_name" && !(updated && updated[f]));
+        if (!still_missing.length) return { ok: true, doc: updated || saved_doc, repaired: Object.keys(missing) };
+
+        return { ok: false, doc: updated || saved_doc, missing: still_missing };
+    } catch (e) {
+        console.error("Could not repair fleet fields", e);
+        return { ok: false, doc: saved_doc, missing: Object.keys(missing).filter(f => f !== "driver_name") };
+    }
+}
+
+async function create_waybill_in_background(sales_order_id, selected_activity, context, report) {
     frappe.dom.freeze(__("Creating Project Waybill..."));
 
     const res_so = context.res_so || {};
@@ -2313,6 +2567,10 @@ function create_waybill_in_background(sales_order_id, selected_activity, context
         });
     });
 
+    // insert via frappe.client.insert does not run the form's fetch_from,
+    // so driver name / iqama / phone are resolved here
+    const drv = await mbs_get_driver_details(context.driver);
+
     const waybill_doc = {
         doctype: "Project Waybill",
         booking_number: sales_order_id,
@@ -2342,7 +2600,9 @@ function create_waybill_in_background(sales_order_id, selected_activity, context
 
         vehicle: context.vehicle || "",
         driver: context.driver || "",
-        driver_name: context.driver_name || "",
+        driver_name: context.driver_name || drv.driver_name || "",
+        driver_iqama_number: drv.iqama || "",
+        driver_phone_number: drv.phone || "",
         transporter: context.transporter || "",
         outsource_transport: cint(context.outsource_transport || 0),
 
@@ -2357,17 +2617,46 @@ function create_waybill_in_background(sales_order_id, selected_activity, context
         material_details: material_details_rows
     };
 
+    // Helps to see exactly what the dialog sent if a field is ever missing again
+    console.debug("[MBS] Creating Project Waybill with fleet:", {
+        vehicle: waybill_doc.vehicle,
+        driver: waybill_doc.driver,
+        driver_name: waybill_doc.driver_name,
+        transporter: waybill_doc.transporter,
+        outsource_transport: waybill_doc.outsource_transport
+    });
+
     frappe.call({
         method: "frappe.client.insert",
         args: { doc: waybill_doc },
-        callback: function(r) {
-            frappe.dom.unfreeze();
+        callback: async function(r) {
             if (r.message && r.message.name) {
                 const pwb_name = r.message.name;
+
+                let check = { ok: true, doc: r.message };
+                try {
+                    check = await verify_waybill_fleet_saved(r.message, context);
+                } catch (e) {
+                    console.error(e);
+                }
+
+                frappe.dom.unfreeze();
+
                 frappe.show_alert({
                     message: __("Project Waybill <a href='/app/project-waybill/{0}'><b>{0}</b></a> created successfully.", [pwb_name]),
                     indicator: "green"
                 }, 7);
+
+                if (!check.ok) {
+                    frappe.msgprint({
+                        title: __("Fleet details not saved"),
+                        indicator: "orange",
+                        message: __(
+                            "Waybill {0} was created, but these fields were cleared by the server: <b>{1}</b>.<br>Please set them manually on the waybill. If this keeps happening, a validation in the Project Waybill doctype is removing them.",
+                            [pwb_name, (check.missing || []).join(", ")]
+                        )
+                    });
+                }
 
                 _mbs_fleet_cache.clear();
                 _mbs_so_cache.clear();
@@ -2375,6 +2664,8 @@ function create_waybill_in_background(sales_order_id, selected_activity, context
                 if (report) {
                     report.refresh();
                 }
+            } else {
+                frappe.dom.unfreeze();
             }
         },
         error: function(err) {
