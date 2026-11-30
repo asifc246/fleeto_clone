@@ -283,6 +283,12 @@ def get_columns(filters=None):
 			"hidden": hide_shipping_line,
 		},
 		{
+			"label": _("Remarks"),
+			"fieldname": "remarks",
+			"fieldtype": "Data",
+			"width": 250,
+		},
+		{
 			"label": _("Vessel"),
 			"fieldname": "vessel",
 			"fieldtype": "Data",
@@ -328,6 +334,12 @@ def get_columns(filters=None):
 			"width": 120,
 		},
 		{"label": _("Transporter"), "fieldname": "transporter_name", "fieldtype": "Data", "width": 220},
+		{
+			"label": _("Movement Remarks"),
+			"fieldname": "movement_remarks",
+			"fieldtype": "Data",
+			"width": 250,
+		},
 		{"label": _("Trailer Type"), "fieldname": "trailer_type", "fieldtype": "Data", "width": 110},
 		{"label": _("Assignment Type"), "fieldname": "assignment_type", "fieldtype": "Data", "width": 130},
 		{"label": _("Bayan Number"), "fieldname": "bayan_number", "fieldtype": "Data", "width": 110},
@@ -415,6 +427,8 @@ def get_columns(filters=None):
 			"width": 110,
 			"hidden": hide_rev_lolo,
 		},
+		
+		
 	]
 
 
@@ -603,6 +617,8 @@ def get_data(filters, needed_fields=None):
 	plant_expr = "pw.plant" if pw_meta.has_field("plant") else "NULL"
 	vessel_dep_expr = "pw.vessel_departure_date" if pw_meta.has_field("vessel_departure_date") else "NULL"
 	invoicing_status_expr = "pw.invoicing_status" if pw_meta.has_field("invoicing_status") else "NULL"
+	remarks_expr = "pw.remarks" if pw_meta.has_field("remarks") else "NULL"
+	movement_remarks_expr = "pw.movement_remarks" if pw_meta.has_field("movement_remarks") else "NULL"
 
 	driver_iqama_expr = (
 		"pw.driver_iqama_number"
@@ -834,7 +850,9 @@ def get_data(filters, needed_fields=None):
 			pw.total_trip_amount AS total_trip_amount,
 			pw.total_diesel_cost AS total_diesel_cost,
 			NULL AS trip_amount_status,
-			NULL AS diesel_money_status
+			NULL AS diesel_money_status,
+			{remarks_expr} AS remarks,
+			{movement_remarks_expr} AS movement_remarks
 		FROM `tabProject Waybill` pw
 		LEFT JOIN `tabDriver` drv ON drv.name = pw.driver
 		LEFT JOIN `tabVehicle` veh ON veh.name = pw.vehicle
