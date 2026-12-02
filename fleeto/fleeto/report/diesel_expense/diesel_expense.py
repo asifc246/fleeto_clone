@@ -62,6 +62,12 @@ def get_columns():
             "width": 110,
         },
         {
+            "label": _("Route"),
+            "fieldname": "route",
+            "fieldtype": "Data",
+            "width": 160,
+        },
+        {
             "label": _("Driver Full Name"),
             "fieldname": "driver_full_name",
             "fieldtype": "Data",
@@ -189,6 +195,11 @@ def get_raw_data(filters):
             fte.way_bill AS name,
             MAX(fte.posting_date) AS posting_date,
             MAX(fte.vehicle) AS vehicle,
+            -- Aggregate route legs from child table tabRoute Details
+            COALESCE(
+                NULLIF(GROUP_CONCAT(DISTINCT rd.route_master ORDER BY rd.idx ASC SEPARATOR ' -> '), ''),
+                ''
+            ) AS route,
             COALESCE(MAX(d.full_name), MAX(fte.driver)) AS driver_full_name,
             COALESCE(MAX(pw.diesel_original), 0.0) AS diesel_original,
             COALESCE(MAX(pw.diesel_extra), 0.0) AS diesel_extra,
@@ -260,6 +271,10 @@ def get_raw_data(filters):
             AND pw.docstatus < 2
             {status_condition}
         LEFT JOIN
+            `tabRoute Details` rd 
+            ON rd.parent = pw.name 
+            AND rd.parentfield = 'route_details'
+        LEFT JOIN
             `tabDriver` d ON fte.driver = d.name
         LEFT JOIN
             `tabUser` u_create ON fte.owner = u_create.name
@@ -272,7 +287,6 @@ def get_raw_data(filters):
     """
 
     return frappe.db.sql(query, values, as_dict=1)
-
 
 def group_data_by_key(raw_data, group_key, default_label):
     if not raw_data:
@@ -299,6 +313,7 @@ def group_data_by_key(raw_data, group_key, default_label):
         header_row = {
             "name": f"{group_title}_header",
             "way_bill": f"<b>{group_title} ({len(items)})</b>",
+            "route": "",
             "diesel_original": subtotal_original,
             "diesel_extra": subtotal_extra,
             "diesel_deduction": subtotal_deduction,
@@ -340,6 +355,7 @@ def get_total_row(raw_data):
         "way_bill": f"<b>{_('Total')}</b>",
         "posting_date": None,
         "vehicle": "",
+        "route": "",
         "driver_full_name": "",
         "diesel_original": total_original,
         "diesel_extra": total_extra,
