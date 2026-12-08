@@ -2919,6 +2919,48 @@ function diesel_adjustment_totals(frm) {
 	};
 }
 
+function assert_diesel_deduction_not_below_zero(frm, row) {
+	if (frm._fleeto_fixing_diesel_deduction) {
+		return true;
+	}
+	const type = ((row && row.adjustment_type) || "").trim();
+	if (type !== "Deduction") {
+		return true;
+	}
+	const totals = diesel_adjustment_totals(frm);
+	if (flt(totals.final) >= -0.00001) {
+		return true;
+	}
+	const max_total = flt(totals.original + totals.extra, 2);
+	const max_for_row = Math.max(
+		flt(totals.original + totals.extra - totals.deduction + flt(row.amount), 2),
+		0
+	);
+	const currency = frm.doc.currency || frappe.defaults.get_default("currency");
+	const max_label = format_currency(max_total, currency);
+	frappe.show_alert(
+		{
+			message: __(
+				"Diesel Deduction cannot make Diesel Final less than zero. Maximum total deduction is {0}.",
+				[max_label]
+			),
+			indicator: "red",
+		},
+		8
+	);
+	frm._fleeto_fixing_diesel_deduction = true;
+	frappe.model
+		.set_value(row.doctype, row.name, "amount", max_for_row)
+		.then(() => {
+			frm._fleeto_fixing_diesel_deduction = false;
+			render_diesel_adjustment_summary(frm);
+		})
+		.catch(() => {
+			frm._fleeto_fixing_diesel_deduction = false;
+		});
+	return false;
+}
+
 function render_diesel_adjustment_summary(frm) {
 	refresh_diesel_balance_fields(frm);
 	(frm.doc.diesel_adjustments || []).forEach((row) => {
@@ -3017,6 +3059,9 @@ frappe.ui.form.on("Waybill Diesel Adjustment", {
 			revert_posted_adjustment_field(frm, "diesel_adjustments", row, "amount");
 			return;
 		}
+		if (!assert_diesel_deduction_not_below_zero(frm, row)) {
+			return;
+		}
 		if (row) {
 			frappe.model.set_value(
 				cdt,
@@ -3033,6 +3078,9 @@ frappe.ui.form.on("Waybill Diesel Adjustment", {
 		const row = locals[cdt] && locals[cdt][cdn];
 		if (is_locked_diesel_adjustment_row(frm, row)) {
 			revert_posted_adjustment_field(frm, "diesel_adjustments", row, "adjustment_type");
+			return;
+		}
+		if (!assert_diesel_deduction_not_below_zero(frm, row)) {
 			return;
 		}
 		const type = ((row && row.adjustment_type) || "").trim();

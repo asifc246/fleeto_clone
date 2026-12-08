@@ -1,192 +1,127 @@
 <style>
-    .print-format {
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
-        color: #111;
-        font-size: 10px;
-        line-height: 1.35;
-        padding: 0;
-        margin: 0;
-    }
-
-    .clearfix::after {
-        content: "";
-        clear: both;
-        display: table;
-    }
-
-    .report-header {
-        width: 100%;
-        margin-bottom: 12px;
-        border-bottom: 2px solid #222;
-        padding-bottom: 8px;
-    }
-    .header-left {
-        float: left;
-        width: 60%;
-    }
-    .header-right {
-        float: right;
-        width: 38%;
-        text-align: right;
-    }
-    .company-name {
-        font-size: 15px;
-        font-weight: bold;
-        text-transform: uppercase;
-        margin-bottom: 2px;
-    }
-    .report-title {
-        font-size: 13px;
-        font-weight: bold;
-        color: #b45309;
-        margin-bottom: 4px;
-    }
-    .meta-text {
-        font-size: 9.5px;
-        color: #555;
-        margin-bottom: 2px;
-    }
-
-    .table-report {
-        width: 100%;
-        border-collapse: collapse;
-        margin-top: 6px;
-    }
-    .table-report th {
-        background-color: #f3f4f6;
-        color: #111;
-        font-weight: 600;
-        text-align: left;
-        padding: 5px 4px;
-        border-top: 1px solid #9ca3af;
-        border-bottom: 2px solid #374151;
-        font-size: 9px;
-    }
-    .table-report td {
-        padding: 4px 4px;
-        border-bottom: 1px solid #e5e7eb;
-        font-size: 8.5px;
-        vertical-align: middle;
-    }
-
-    .text-right { text-align: right; }
-    .text-center { text-align: center; }
-
-    .group-row td {
-        background-color: #fef3c7 !important;
-        font-weight: bold;
-        color: #92400e;
-        border-top: 1.5px solid #d97706;
-        border-bottom: 1.5px solid #d97706;
-    }
-
-    .total-row td {
-        background-color: #e5e7eb !important;
-        font-weight: bold;
-        color: #111;
-        border-top: 2px solid #111;
-        border-bottom: 3px double #111;
-        font-size: 9.5px;
-    }
-
-    .child-cell {
-        padding-left: 10px !important;
-    }
-
-    @media print {
-        .table-report th { background-color: #f3f4f6 !important; -webkit-print-color-adjust: exact; }
-        .group-row td { background-color: #fef3c7 !important; -webkit-print-color-adjust: exact; }
-        .total-row td { background-color: #e5e7eb !important; -webkit-print-color-adjust: exact; }
-        tr { page-break-inside: avoid; }
-    }
+	.print-format {
+		font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+		color: #111;
+		font-size: 12px;
+		line-height: 1.35;
+	}
+	.report-header {
+		width: 100%;
+		margin-bottom: 12px;
+		border-bottom: 2px solid #222;
+		padding-bottom: 8px;
+	}
+	.company-name {
+		font-size: 15px;
+		font-weight: bold;
+		text-transform: uppercase;
+	}
+	.report-title {
+		font-size: 14px;
+		font-weight: bold;
+		margin: 2px 0 4px;
+	}
+	.meta-text {
+		font-size: 12px;
+		color: #444;
+	}
+	.table-report {
+		width: 100%;
+		border-collapse: collapse;
+		margin-top: 8px;
+	}
+	.table-report th {
+		background: #f3f4f6;
+		border-bottom: 1.5px solid #222;
+		padding: 5px 4px;
+		text-align: left;
+		font-size: 11px;
+		text-transform: uppercase;
+	}
+	.table-report td {
+		border-bottom: 1px solid #e5e7eb;
+		padding: 4px;
+		vertical-align: top;
+	}
+	.text-right { text-align: right; }
+	.text-center { text-align: center; }
+	.group-row td {
+		background: #fef3c7 !important;
+		font-weight: bold;
+	}
+	.total-row td {
+		background: #e5e7eb !important;
+		font-weight: bold;
+		border-top: 2px solid #111;
+	}
+	.child-cell { padding-left: 10px !important; }
 </style>
 
 <div class="print-format">
-    <!-- Header -->
-    <div class="report-header clearfix">
-        <div class="header-left">
-            <div class="company-name">{%= filters.company || "" %}</div>
-            <div class="report-title">{%= __("Diesel Expense Breakdown Report") %}</div>
-            <div class="meta-text">
-                <b>{%= __("Period") %}:</b> {%= filters.from_date || "—" %} &nbsp;{%= __("to") %}&nbsp; {%= filters.to_date || "—" %}
-            </div>
-            {% if (filters.vehicle) { %}
-                <div class="meta-text"><b>{%= __("Vehicle") %}:</b> {%= filters.vehicle %}</div>
-            {% } %}
-        </div>
-        <div class="header-right">
-            <div class="meta-text"><b>{%= __("Date") %}:</b> {%= frappe.datetime.now_datetime() %}</div>
-            <div class="meta-text"><b>{%= __("User") %}:</b> {%= frappe.session.user %}</div>
-            {% if (filters.driver_full_name) { %}
-                <div class="meta-text"><b>{%= __("Driver") %}:</b> {%= filters.driver_full_name %}</div>
-            {% } %}
-        </div>
-    </div>
+	<div class="report-header">
+		<div class="company-name">{%= filters.company || "" %}</div>
+		<div class="report-title">{%= __("Diesel Expense") %}</div>
+		<div class="meta-text">
+			<b>{%= __("Period") %}:</b>
+			{%= filters.from_date || "—" %} {%= __("to") %} {%= filters.to_date || "—" %}
+		</div>
+	</div>
 
-    <!-- Data Table -->
-    <table class="table-report">
-        <thead>
-            <tr>
-                <th style="width: 11%;">{%= __("Expense ID") %}</th>
-                <th style="width: 7%;">{%= __("Date") %}</th>
-                <th style="width: 9%;">{%= __("Waybill") %}</th>
-                <th style="width: 7%;">{%= __("Vehicle") %}</th>
-                <th style="width: 12%;">{%= __("Driver") %}</th>
-                <th class="text-right" style="width: 8%;">{%= __("Original") %}</th>
-                <th class="text-right" style="width: 7%;">{%= __("Extra") %}</th>
-                <th class="text-right" style="width: 7%;">{%= __("Deduct") %}</th>
-                <th class="text-right" style="width: 8%;">{%= __("Final") %}</th>
-                <th class="text-right" style="width: 8%;">{%= __("Paid") %}</th>
-                <th class="text-right" style="width: 8%;">{%= __("Outstanding") %}</th>
-                <th class="text-center" style="width: 8%;">{%= __("Status") %}</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for (var i = 0, l = data.length; i < l; i++) { %}
-                {% var r = data[i]; %}
-                
-                {% if (r.name && r.name.indexOf("Total") !== -1) { %}
-                    <!-- Grand Total Row -->
-                    <tr class="total-row">
-                        <td colspan="5" class="text-right"><b>{%= __("Total") %}</b></td>
-                        <td class="text-right">{%= (flt(r.diesel_original)).toFixed(2) %}</td>
-                        <td class="text-right">{%= (flt(r.diesel_extra)).toFixed(2) %}</td>
-                        <td class="text-right">{%= (flt(r.diesel_deduction)).toFixed(2) %}</td>
-                        <td class="text-right">{%= (flt(r.diesel_final)).toFixed(2) %}</td>
-                        <td class="text-right">{%= (flt(r.paid_amount)).toFixed(2) %}</td>
-                        <td class="text-right">{%= (flt(r.outstanding_amount)).toFixed(2) %}</td>
-                        <td></td>
-                    </tr>
-                {% } else if (r.indent === 0) { %}
-                    <!-- Group Subtotal Row -->
-                    <tr class="group-row">
-                        <td colspan="5">{%= r.created_by_full_name || r.name %}</td>
-                        <td class="text-right">{%= (flt(r.diesel_original)).toFixed(2) %}</td>
-                        <td class="text-right">{%= (flt(r.diesel_extra)).toFixed(2) %}</td>
-                        <td class="text-right">{%= (flt(r.diesel_deduction)).toFixed(2) %}</td>
-                        <td class="text-right">{%= (flt(r.diesel_final)).toFixed(2) %}</td>
-                        <td class="text-right">{%= (flt(r.paid_amount)).toFixed(2) %}</td>
-                        <td class="text-right">{%= (flt(r.outstanding_amount)).toFixed(2) %}</td>
-                        <td></td>
-                    </tr>
-                {% } else { %}
-                    <!-- Normal Transaction Row -->
-                    <tr>
-                        <td class="child-cell">{%= r.name || "" %}</td>
-                        <td>{%= r.posting_date || "" %}</td>
-                        <td>{%= r.way_bill || "" %}</td>
-                        <td>{%= r.vehicle || "" %}</td>
-                        <td>{%= r.driver_full_name || "" %}</td>
-                        <td class="text-right">{%= (flt(r.diesel_original)).toFixed(2) %}</td>
-                        <td class="text-right">{%= (flt(r.diesel_extra)).toFixed(2) %}</td>
-                        <td class="text-right">{%= (flt(r.diesel_deduction)).toFixed(2) %}</td>
-                        <td class="text-right">{%= (flt(r.diesel_final)).toFixed(2) %}</td>
-                        <td class="text-right">{%= (flt(r.paid_amount)).toFixed(2) %}</td>
-                        <td class="text-right">{%= (flt(r.outstanding_amount)).toFixed(2) %}</td>
-                        <td class="text-center">{%= r.payment_status || "" %}</td>
-                    </tr>
-                {% } %}
-            {% } %}
-        </tbody>
-    </table>
+	<table class="table-report">
+		<thead>
+			<tr>
+				<th>{%= __("Waybill") %}</th>
+				<th>{%= __("Expense") %}</th>
+				<th>{%= __("Date") %}</th>
+				<th>{%= __("Type") %}</th>
+				<th>{%= __("Vehicle") %}</th>
+				<th class="text-right">{%= __("Amount") %}</th>
+				<th class="text-right">{%= __("JE Total") %}</th>
+				<th class="text-right">{%= __("Paid") %}</th>
+				<th class="text-right">{%= __("Outstanding") %}</th>
+				<th class="text-center">{%= __("Status") %}</th>
+			</tr>
+		</thead>
+		<tbody>
+			{% for (var i = 0, l = data.length; i < l; i++) { %}
+				{% var r = data[i]; %}
+				{% if (r.is_total_row) { %}
+					<tr class="total-row">
+						<td colspan="5" class="text-right"><b>{%= __("Total") %}</b></td>
+						<td class="text-right">{%= (flt(r.amount)).toFixed(2) %}</td>
+						<td class="text-right">{%= (flt(r.je_total)).toFixed(2) %}</td>
+						<td class="text-right">{%= (flt(r.paid_amount)).toFixed(2) %}</td>
+						<td class="text-right">{%= (flt(r.outstanding_amount)).toFixed(2) %}</td>
+						<td></td>
+					</tr>
+				{% } else if (r.is_group_header || r.indent === 0) { %}
+					<tr class="group-row">
+						<td>{%= r.way_bill || "" %}</td>
+						<td>{%= r.expense || "" %}</td>
+						<td></td>
+						<td></td>
+						<td>{%= r.vehicle || "" %}</td>
+						<td class="text-right">{%= (flt(r.amount)).toFixed(2) %}</td>
+						<td class="text-right">{%= (flt(r.je_total)).toFixed(2) %}</td>
+						<td class="text-right">{%= (flt(r.paid_amount)).toFixed(2) %}</td>
+						<td class="text-right">{%= (flt(r.outstanding_amount)).toFixed(2) %}</td>
+						<td></td>
+					</tr>
+				{% } else { %}
+					<tr>
+						<td class="child-cell">{%= r.way_bill || "" %}</td>
+						<td>{%= r.expense || "" %}</td>
+						<td>{%= r.posting_date || "" %}</td>
+						<td>{%= r.expense_kind || "" %}</td>
+						<td>{%= r.vehicle || "" %}</td>
+						<td class="text-right">{%= (flt(r.amount)).toFixed(2) %}</td>
+						<td class="text-right">{%= (flt(r.je_total)).toFixed(2) %}</td>
+						<td class="text-right">{%= (flt(r.paid_amount)).toFixed(2) %}</td>
+						<td class="text-right">{%= (flt(r.outstanding_amount)).toFixed(2) %}</td>
+						<td class="text-center">{%= r.payment_status || "" %}</td>
+					</tr>
+				{% } %}
+			{% } %}
+		</tbody>
+	</table>
 </div>

@@ -93,6 +93,7 @@ class ProjectWaybill(Document):
 		self._validate_single_route_adjustment_rows()
 		self._validate_extra_deduction_permission()
 		self._set_diesel_balance_fields()
+		self._validate_diesel_final_not_negative()
 		self._set_trip_money_balance_fields()
 
 	def before_update_after_submit(self):
@@ -114,6 +115,7 @@ class ProjectWaybill(Document):
 		self._calculate_and_set_trip_totals()
 		self._round_trip_totals()
 		self._set_diesel_balance_fields()
+		self._validate_diesel_final_not_negative()
 		self._set_trip_money_balance_fields()
 		validate_way_bill_status_transition(self)
 		apply_way_bill_status_timestamps(self)
@@ -460,6 +462,24 @@ class ProjectWaybill(Document):
 		self.diesel_extra = flt(extra, 2)
 		self.diesel_deduction = flt(deduction, 2)
 		self.diesel_final = flt(original + extra - deduction, 2)
+
+	def _validate_diesel_final_not_negative(self):
+		if not self.meta.has_field("diesel_final"):
+			return
+		if flt(self.diesel_final) >= 0:
+			return
+		frappe.throw(
+			_(
+				"Diesel Deduction cannot make Diesel Final less than zero. "
+				"Original {0} + Extra {1} - Deduction {2} = {3}."
+			).format(
+				flt(self.diesel_original, 2),
+				flt(self.diesel_extra, 2),
+				flt(self.diesel_deduction, 2),
+				flt(self.diesel_final, 2),
+			),
+			title=_("Invalid Deduction"),
+		)
 
 	def _set_trip_money_adjustment_owners(self):
 		if not self.meta.has_field("trip_money_adjustments"):
