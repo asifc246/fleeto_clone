@@ -40,6 +40,12 @@ def get_columns(group_by=None):
 			"width": 140,
 		},
 		{
+			"label": _("W - Posting Date"),
+			"fieldname": "waybill_posting_date",
+			"fieldtype": "Date",
+			"width": 120,
+		},
+		{
 			"label": _("Expense"),
 			"fieldname": "expense",
 			"fieldtype": "Link",
@@ -47,10 +53,10 @@ def get_columns(group_by=None):
 			"width": 150,
 		},
 		{
-			"label": _("Posting Date"),
+			"label": _("E - Posting Date"),
 			"fieldname": "posting_date",
 			"fieldtype": "Date",
-			"width": 105,
+			"width": 120,
 		},
 		{
 			"label": _("Type"),
@@ -212,10 +218,10 @@ def get_raw_data(filters):
 	query = f"""
 		SELECT
 			fte.way_bill,
+			pw.posting_date AS waybill_posting_date,
 			fte.name AS expense,
 			fte.name AS name,
 			fte.posting_date,
-			pw.posting_date AS waybill_posting_date,
 			fte.remarks,
 			IFNULL(NULLIF(fte.vehicle, ''), pw.vehicle) AS vehicle,
 			COALESCE(d_fte.full_name, d_pw.full_name, fte.driver, pw.driver) AS driver_full_name,
@@ -337,20 +343,20 @@ def group_data_by_key(raw_data, group_key, default_label):
 		waybill_dates = sorted(
 			{row.get("waybill_posting_date") for row in items if row.get("waybill_posting_date")}
 		)
-		header_posting_date = None
+		header_waybill_date = None
 		if group_key == "way_bill":
-			header_posting_date = items[0].get("waybill_posting_date")
+			header_waybill_date = items[0].get("waybill_posting_date")
 		elif len(waybill_dates) == 1:
-			header_posting_date = waybill_dates[0]
+			header_waybill_date = waybill_dates[0]
 
 		header = {
 			"name": f"{group_title}_header",
 			"way_bill": (
 				group_title if group_key == "way_bill" else _("{0} waybill(s)").format(waybill_count)
 			),
+			"waybill_posting_date": header_waybill_date,
 			"expense": _("{0} expense(s)").format(len(items)),
-			"posting_date": header_posting_date,
-			"waybill_posting_date": header_posting_date,
+			"posting_date": None,
 			"expense_kind": "",
 			"vehicle": items[0].get("vehicle") or "",
 			"driver_full_name": items[0].get("driver_full_name") or "",
@@ -384,6 +390,7 @@ def get_total_row(raw_data):
 	return {
 		"name": "grand_total_row",
 		"way_bill": _("Total"),
+		"waybill_posting_date": None,
 		"expense": "",
 		"posting_date": None,
 		"expense_kind": "",
