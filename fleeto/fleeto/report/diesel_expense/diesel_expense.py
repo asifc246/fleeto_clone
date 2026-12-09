@@ -225,8 +225,16 @@ def get_raw_data(filters):
 				ELSE 0
 			END AS je_total,
 			CASE WHEN je.docstatus = 1 THEN je.name ELSE NULL END AS journal_entry,
-			IFNULL(fte.paid_amount, 0) AS paid_amount,
-			GREATEST(fte.amount - IFNULL(fte.paid_amount, 0), 0) AS outstanding_amount,
+			CASE
+				WHEN IFNULL(NULLIF(fte.payment_status, ''), 'Unpaid') = 'Paid' THEN fte.amount
+				WHEN IFNULL(NULLIF(fte.payment_status, ''), 'Unpaid') = 'Unpaid' THEN 0
+				ELSE IFNULL(fte.paid_amount, 0)
+			END AS paid_amount,
+			CASE
+				WHEN IFNULL(NULLIF(fte.payment_status, ''), 'Unpaid') = 'Paid' THEN 0
+				WHEN IFNULL(NULLIF(fte.payment_status, ''), 'Unpaid') = 'Unpaid' THEN fte.amount
+				ELSE GREATEST(fte.amount - IFNULL(fte.paid_amount, 0), 0)
+			END AS outstanding_amount,
 			IFNULL(NULLIF(fte.payment_status, ''), 'Unpaid') AS payment_status,
 			COALESCE(u.full_name, fte.owner) AS created_by_full_name,
 			fte.currency,
@@ -284,6 +292,19 @@ def _apply_expense_kinds(rows):
 			else:
 				kind = "Diesel"
 		row["expense_kind"] = kind
+
+		if kind == "Deduction" or flt(row.get("amount")) < 0:
+			row["expense_kind"] = "Deduction"
+			row["amount"] = -abs(flt(row.get("amount")))
+			row["je_total"] = -abs(flt(row.get("je_total")))
+			row["paid_amount"] = -abs(flt(row.get("paid_amount")))
+			if row.get("payment_status") != "Paid":
+				row["outstanding_amount"] = -max(
+					abs(flt(row.get("amount"))) - abs(flt(row.get("paid_amount"))), 0
+				)
+			else:
+				row["outstanding_amount"] = 0
+
 		row.pop("remarks", None)
 
 
