@@ -185,6 +185,16 @@ frappe.query_reports["Material Booking Summary"] = {
             options: "Customer"
         },
 
+        {
+            fieldname: "vehicle",
+            label: __("Vehicle"),
+            fieldtype: "MultiSelectList",
+            options: "Vehicle",
+            get_data: function(txt) {
+                return frappe.db.get_link_options("Vehicle", txt);
+            }
+        },
+
         // ================= NEW FILTERS =================
         {
             fieldname: "customer_name",
