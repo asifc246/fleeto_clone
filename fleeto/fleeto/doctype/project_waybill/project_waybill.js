@@ -253,6 +253,19 @@ frappe.ui.form.on("Project Waybill", {
 		if (cint(frm.doc.docstatus) !== 1) {
 			return;
 		}
+		if (
+			frm._fleeto_can_add_extra_deduction === false &&
+			extra_deduction_rows_were_removed(frm)
+		) {
+			frappe.msgprint({
+				title: __("Not Allowed"),
+				message: __(
+					"You are not allowed to add, change, or remove Extra or Deduction on this project."
+				),
+				indicator: "red",
+			});
+			return false;
+		}
 		if (frm._fleeto_diesel_adj_remove_confirmed) {
 			frm._fleeto_diesel_adj_remove_confirmed = false;
 		} else {
@@ -285,7 +298,9 @@ frappe.ui.form.on("Project Waybill", {
 			frm.refresh_field("diesel_adjustments");
 			frappe.msgprint({
 				title: __("Not Allowed"),
-				message: __("You are not allowed to add Extra or Deduction on this project."),
+				message: __(
+					"You are not allowed to add, change, or remove Extra or Deduction on this project."
+				),
 				indicator: "red",
 			});
 			return;
@@ -310,6 +325,17 @@ frappe.ui.form.on("Project Waybill", {
 	},
 
 	diesel_adjustments_remove(frm) {
+		if (frm._fleeto_can_add_extra_deduction === false) {
+			frappe.msgprint({
+				title: __("Not Allowed"),
+				message: __(
+					"You are not allowed to add, change, or remove Extra or Deduction on this project."
+				),
+				indicator: "red",
+			});
+			frm.reload_doc();
+			return;
+		}
 		render_diesel_adjustment_summary(frm);
 		update_petroapp_diesel_headline(frm);
 		setup_diesel_adjustment_buttons(frm);
@@ -328,7 +354,9 @@ frappe.ui.form.on("Project Waybill", {
 			frm.refresh_field("trip_money_adjustments");
 			frappe.msgprint({
 				title: __("Not Allowed"),
-				message: __("You are not allowed to add Extra or Deduction on this project."),
+				message: __(
+					"You are not allowed to add, change, or remove Extra or Deduction on this project."
+				),
 				indicator: "red",
 			});
 			return;
@@ -344,6 +372,17 @@ frappe.ui.form.on("Project Waybill", {
 	},
 
 	trip_money_adjustments_remove(frm) {
+		if (frm._fleeto_can_add_extra_deduction === false) {
+			frappe.msgprint({
+				title: __("Not Allowed"),
+				message: __(
+					"You are not allowed to add, change, or remove Extra or Deduction on this project."
+				),
+				indicator: "red",
+			});
+			frm.reload_doc();
+			return;
+		}
 		render_trip_money_adjustment_summary(frm);
 		setup_trip_money_adjustment_buttons(frm);
 		frappe.show_alert({
@@ -2458,7 +2497,17 @@ function apply_extra_deduction_adjustment_permissions(frm) {
 	["diesel_adjustments", "trip_money_adjustments"].forEach((fieldname) => {
 		const grid = frm.fields_dict[fieldname]?.grid;
 		if (!grid?.wrapper) return;
+		grid.cannot_add_rows = !allowed;
+		grid.cannot_delete_rows = !allowed;
 		grid.wrapper.find(".grid-add-row, .grid-add-multiple-rows").toggle(allowed);
+		grid.wrapper.find(".grid-remove-rows, .grid-delete-row").toggle(allowed);
+		(grid.grid_rows || []).forEach((grid_row) => {
+			if (!grid_row?.wrapper) return;
+			grid_row.wrapper.find(".grid-delete-row, .btn-open-row .grid-delete-row").toggle(allowed);
+			if (!allowed) {
+				grid_row.wrapper.find(".grid-row-check input").prop("disabled", true);
+			}
+		});
 	});
 }
 
@@ -2751,15 +2800,14 @@ function post_diesel_adjustment_rows(frm, to_petroapp) {
 				? __("Sending diesel adjustments to PetroApp...")
 				: __("Posting diesel adjustments..."),
 			callback(r) {
+				frm.reload_doc();
 				if (r.exc) {
 					return;
 				}
-				const petroappErrors = r.message?.petroapp_errors || [];
 				frappe.show_alert({
 					message: r.message?.message || __("Diesel adjustments posted."),
-					indicator: petroappErrors.length ? "orange" : "green",
+					indicator: "green",
 				});
-				frm.reload_doc();
 			},
 		});
 	};
@@ -3177,6 +3225,33 @@ function build_diesel_adjustment_snapshot(frm) {
 			status: row.status || "Draft",
 		};
 	});
+}
+
+function extra_deduction_rows_were_removed(frm) {
+	const checks = [
+		{
+			snapshot: frm._diesel_adjustment_snapshot || {},
+			rows: frm.doc.diesel_adjustments || [],
+		},
+		{
+			snapshot: frm._trip_money_adjustment_snapshot || {},
+			rows: frm.doc.trip_money_adjustments || [],
+		},
+	];
+	for (const check of checks) {
+		const current = {};
+		(check.rows || []).forEach((row) => {
+			if (row.name) current[row.name] = true;
+		});
+		for (const row_name of Object.keys(check.snapshot)) {
+			if (current[row_name]) continue;
+			const type = ((check.snapshot[row_name] || {}).adjustment_type || "").trim();
+			if (type === "Extra" || type === "Deduction") {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 function get_removed_diesel_adjustment_expenses(frm) {

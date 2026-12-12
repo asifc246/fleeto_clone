@@ -588,20 +588,35 @@ class ProjectWaybill(Document):
 		prev_by_name = {}
 		if previous:
 			for row in previous.get(fieldname) or []:
-				prev_by_name[(row.name or "").strip()] = row
+				row_name = (row.name or "").strip()
+				if row_name:
+					prev_by_name[row_name] = row
 
+		current_names = set()
 		for row in self.get(fieldname) or []:
 			adjustment_type = (row.adjustment_type or "").strip()
+			row_name = (row.name or "").strip()
+			if row_name:
+				current_names.add(row_name)
 			if adjustment_type not in ("Extra", "Deduction"):
 				continue
 			if is_route_row(row):
 				continue
-			row_name = (row.name or "").strip()
-			prev = prev_by_name.get(row_name)
+			prev = prev_by_name.get(row_name) if row_name else None
 			if not prev:
 				return True
 			if flt(prev.amount) != flt(row.amount) or (prev.adjustment_type or "") != adjustment_type:
 				return True
+
+		for row_name, prev in prev_by_name.items():
+			if row_name in current_names:
+				continue
+			adjustment_type = (prev.adjustment_type or "").strip()
+			if adjustment_type not in ("Extra", "Deduction"):
+				continue
+			if is_route_row(prev):
+				continue
+			return True
 		return False
 
 	def _set_trip_money_balance_fields(self):
@@ -3240,39 +3255,66 @@ def post_waybill_diesel_adjustments(waybill_name, to_petroapp=0):
 			post_to_petroapp=to_petroapp,
 			create_journal=not to_petroapp,
 		)
-		row.status = "Posted"
-		_set_adjustment_posted_by(row)
 		row.trip_expense = expense.name
-		row.journal_entry = expense.journal_entry
 		if to_petroapp:
-			error = _post_diesel_adjustment_to_petroapp(way_bill, expense.name, signed_amount)
-			if error:
-				petroapp_errors.append(error)
-			else:
+			result = _post_diesel_adjustment_to_petroapp(way_bill, expense.name, signed_amount)
+			if result.get("petroapp_ok"):
+				row.status = "Posted"
+				_set_adjustment_posted_by(row)
 				expense.reload()
 				row.journal_entry = expense.journal_entry
+				way_bill.flags.skip_expense_adjustment = True
+				way_bill.flags.skip_diesel_adjustment_sync = True
+				way_bill.save(ignore_permissions=True)
+				frappe.db.commit()
+				way_bill.reload()
+				row = next(
+					(r for r in (way_bill.get("diesel_adjustments") or []) if r.name == item["row"].name),
+					row,
+				)
+			if result.get("ok"):
+				expense.reload()
+				row.journal_entry = expense.journal_entry
+				if (row.status or "").strip() != "Posted":
+					row.status = "Posted"
+					_set_adjustment_posted_by(row)
+				posted.append(row.name)
+			elif result.get("message"):
+				petroapp_errors.append(result["message"])
+			continue
+
+		row.status = "Posted"
+		_set_adjustment_posted_by(row)
+		row.journal_entry = expense.journal_entry
 		posted.append(row.name)
 
 	if to_petroapp:
 		for item in unpaid:
-			error = _post_diesel_adjustment_to_petroapp(way_bill, item["expense"], item["signed"])
-			if error:
-				petroapp_errors.append(error)
-			else:
-				expense = frappe.get_doc("Fleet Trip Expense", item["expense"])
-				item["row"].journal_entry = expense.journal_entry
-				posted.append(item["row"].name)
+			row = item["row"]
+			expense_name = item["expense"]
+			je_error = _complete_diesel_adjustment_journal(expense_name)
+			if je_error:
+				petroapp_errors.append(je_error)
+				continue
+			expense = frappe.get_doc("Fleet Trip Expense", expense_name)
+			row.journal_entry = expense.journal_entry
+			posted.append(row.name)
 
 	if deferred_route or drafts or (to_petroapp and unpaid):
 		way_bill.flags.skip_expense_adjustment = True
 		way_bill.flags.skip_diesel_adjustment_sync = True
 		way_bill.save(ignore_permissions=True)
-	message = _("Posted {0} diesel adjustment(s).").format(len(posted))
+
 	if petroapp_errors:
-		message = "{} {}".format(message, " ".join(petroapp_errors))
+		frappe.throw(
+			" ".join(petroapp_errors),
+			title=_("PetroApp Diesel Post Failed"),
+		)
+
+	message = _("Posted {0} diesel adjustment(s).").format(len(posted))
 	return {
 		"posted": posted,
-		"petroapp_errors": petroapp_errors,
+		"petroapp_errors": [],
 		"message": message,
 	}
 
@@ -3759,10 +3801,49 @@ def undo_diesel_expense_on_petroapp(trip_expense) -> None:
 	)
 
 
-def _post_diesel_adjustment_to_petroapp(way_bill, trip_expense_name: str, signed_amount: float) -> str | None:
+def _complete_diesel_adjustment_journal(trip_expense_name: str) -> str | None:
+	from fleeto.api.driver_payment import mark_diesel_expense_paid
+
+	trip_expense_name = (trip_expense_name or "").strip()
+	if not trip_expense_name:
+		return _("Trip Expense is required.")
+	try:
+		expense = frappe.get_doc("Fleet Trip Expense", trip_expense_name)
+		if int(expense.docstatus or 0) == 0 or not (expense.journal_entry or "").strip():
+			ensure_diesel_journal_and_submit(trip_expense_name, ignore_diesel_cap=True)
+			expense.reload()
+	except Exception as exc:
+		frappe.log_error(title="Diesel JE after PetroApp adjustment", message=frappe.get_traceback())
+		return _("PetroApp accepted {0}, but the journal could not be created: {1}.").format(
+			trip_expense_name, exc
+		)
+
+	if not mark_diesel_expense_paid(trip_expense_name):
+		return _("PetroApp accepted {0}, but the trip expense could not be marked Paid.").format(
+			trip_expense_name
+		)
+	return None
+
+
+def _post_diesel_adjustment_to_petroapp(way_bill, trip_expense_name: str, signed_amount: float) -> dict:
 	from petroapp.petroapp_integration.client import call
 
-	from fleeto.api.driver_payment import mark_diesel_expense_paid
+	trip_expense_name = (trip_expense_name or "").strip()
+	result = {"ok": False, "petroapp_ok": False, "message": None}
+	if not trip_expense_name:
+		result["message"] = _("Trip Expense is required.")
+		return result
+
+	expense = frappe.get_doc("Fleet Trip Expense", trip_expense_name)
+	if int(expense.docstatus or 0) == 1 and (expense.journal_entry or "").strip():
+		je_error = _complete_diesel_adjustment_journal(trip_expense_name)
+		if je_error:
+			result["petroapp_ok"] = True
+			result["message"] = je_error
+			return result
+		result["ok"] = True
+		result["petroapp_ok"] = True
+		return result
 
 	settings = frappe.get_single("PetroApp Settings")
 	environment = settings.environment
@@ -3779,31 +3860,26 @@ def _post_diesel_adjustment_to_petroapp(way_bill, trip_expense_name: str, signed
 		)
 	except Exception as exc:
 		frappe.log_error(title="PetroApp diesel adjustment", message=frappe.get_traceback())
-		return _("PetroApp was not updated for {0}: {1}. No journal was created.").format(
-			trip_expense_name, exc
-		)
+		result["message"] = _(
+			"PetroApp was not updated for {0}: {1}. No journal was created."
+		).format(trip_expense_name, exc)
+		return result
 
-	try:
-		expense = frappe.get_doc("Fleet Trip Expense", trip_expense_name)
-		if int(expense.docstatus or 0) == 0 or not (expense.journal_entry or "").strip():
-			ensure_diesel_journal_and_submit(trip_expense_name, ignore_diesel_cap=True)
-	except Exception as exc:
-		frappe.log_error(title="Diesel JE after PetroApp adjustment", message=frappe.get_traceback())
-		return _("PetroApp accepted {0}, but the journal could not be created: {1}.").format(
-			trip_expense_name, exc
-		)
-
-	if not mark_diesel_expense_paid(trip_expense_name):
-		return _("PetroApp accepted {0}, but the trip expense could not be marked Paid.").format(
-			trip_expense_name
-		)
+	result["petroapp_ok"] = True
 	way_bill.add_comment(
 		"Comment",
 		text=_("PetroApp trip consumption changed by {0} for {1}.").format(
 			flt(signed_amount), trip_expense_name
 		),
 	)
-	return None
+
+	je_error = _complete_diesel_adjustment_journal(trip_expense_name)
+	if je_error:
+		result["message"] = je_error
+		return result
+
+	result["ok"] = True
+	return result
 
 
 @frappe.whitelist()
@@ -3960,8 +4036,6 @@ def _ensure_leave_diesel_drafts(way_bill):
 			post_to_petroapp=1,
 			create_journal=False,
 		)
-		row.status = "Posted"
-		_set_adjustment_posted_by(row)
 		row.trip_expense = expense.name
 		if not (expense.journal_entry or "").strip():
 			row.journal_entry = None
@@ -4014,6 +4088,25 @@ def _reuse_or_create_adjustment_expense(
 	)
 
 
+def _mark_leave_adjustment_rows_posted(way_bill, batch) -> bool:
+	changed = False
+	for item in batch:
+		if item.get("kind") != "adjustment" or not item.get("row"):
+			continue
+		for row in way_bill.get("diesel_adjustments") or []:
+			if row.name != item["row"]:
+				continue
+			if (row.status or "").strip() != "Posted":
+				row.status = "Posted"
+				_set_adjustment_posted_by(row)
+				changed = True
+			if item.get("expense") and (row.trip_expense or "").strip() != item["expense"]:
+				row.trip_expense = item["expense"]
+				changed = True
+			break
+	return changed
+
+
 def _finalize_leave_diesel_journals(way_bill, batch):
 	from fleeto.api.driver_payment import mark_diesel_expense_paid
 
@@ -4030,7 +4123,10 @@ def _finalize_leave_diesel_journals(way_bill, batch):
 		if item.get("kind") == "adjustment" and item.get("row"):
 			for row in way_bill.get("diesel_adjustments") or []:
 				if row.name == item["row"]:
+					row.status = "Posted"
+					_set_adjustment_posted_by(row)
 					row.journal_entry = expense.journal_entry
+					row.trip_expense = expense.name
 					break
 		if mark_diesel_expense_paid(expense.name):
 			paid.append(expense.name)
@@ -4113,14 +4209,6 @@ def allocate_diesel_to_petroapp(waybill_name):
 
 	try:
 		_assert_petroapp_trip_number_free(settings.environment, wb.name, reference)
-		existing_trip = (snapshot.get("trip_number") or "").strip()
-		if existing_trip:
-			call(
-				settings.environment,
-				"deactivate_trip",
-				path_params={"trip_number": existing_trip},
-				**reference,
-			)
 		response = call(
 			settings.environment,
 			"insert_trip",
@@ -4142,10 +4230,24 @@ def allocate_diesel_to_petroapp(waybill_name):
 
 	success_msg = response.get("message") or _("Trip has been inserted successfully.")
 	_set_petroapp_status(wb, PETROAPP_POSTED, success_msg)
+	wb.reload()
+	if _mark_leave_adjustment_rows_posted(wb, batch):
+		wb.flags.skip_expense_adjustment = True
+		wb.flags.skip_diesel_adjustment_sync = True
+		wb.save(ignore_permissions=True)
+		frappe.db.commit()
+		wb.reload()
 	try:
 		_finalize_leave_diesel_journals(wb, batch)
 	except Exception:
 		frappe.log_error(title="Failed to post diesel JE after PetroApp", message=frappe.get_traceback())
+		frappe.throw(
+			_(
+				"PetroApp trip was created, but diesel journals could not be posted. "
+				"Retry posting journals from Adjustments."
+			),
+			title=_("Journal After PetroApp Failed"),
+		)
 	wb.reload()
 	route_expense_name = next(
 		(item.get("expense") for item in batch if item.get("kind") == "route" and item.get("expense")),

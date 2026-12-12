@@ -837,7 +837,7 @@ def assert_user_can_add_extra_deduction(project: str | None):
 	if user_can_add_extra_deduction(project):
 		return
 	frappe.throw(
-		_("You are not allowed to add Extra or Deduction on this project."),
+		_("You are not allowed to add, change, or remove Extra or Deduction on this project."),
 		title=_("Not Allowed"),
 	)
 
