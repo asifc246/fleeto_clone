@@ -10,6 +10,7 @@
   "route_name",
   "loading",
   "off_loading",
+  "operation_subtype",
   "km",
   "fuel_average",
   "diesel_liters",
@@ -51,6 +52,13 @@
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Off Loading"
+  },
+  {
+   "fieldname": "operation_subtype",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Operation SubType",
+   "options": "Operation SubType"
   },
   {
    "fieldname": "km",
@@ -118,7 +126,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-09-21 14:16:28.506290",
+ "modified": "2026-12-12 13:50:00.000000",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleet Route",

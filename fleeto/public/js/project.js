@@ -84,9 +84,12 @@ frappe.ui.form.on("Fleet Route", {
 		validate_unique_project_transport_route(frm, cdt, cdn);
 		set_inbound_loading_options(frm); 
 	},
-	custom_operation_type: function(frm, cdt, cdn) {
-        validate_unique_project_transport_route(frm, cdt, cdn);
-    },
+	custom_operation_type(frm, cdt, cdn) {
+		validate_unique_project_transport_route(frm, cdt, cdn);
+	},
+	operation_subtype(frm, cdt, cdn) {
+		validate_unique_project_transport_route(frm, cdt, cdn, "operation_subtype");
+	},
 	km(frm, cdt, cdn) {
 		calculate_project_route_row_fuel(frm, cdt, cdn);
 	},
@@ -134,10 +137,11 @@ function setup_project_route_queries(frm) {
 	}));
 }
 
-function validate_unique_project_transport_route(frm, cdt, cdn) {
+function validate_unique_project_transport_route(frm, cdt, cdn, changed_field) {
 	const row = locals[cdt][cdn];
 	const transport_route = (row.transport_route || "").trim();
 	const operation_type = (row.custom_operation_type || "").trim();
+	const operation_subtype = (row.operation_subtype || "").trim();
 
 	if (!transport_route) {
 		return;
@@ -147,17 +151,22 @@ function validate_unique_project_transport_route(frm, cdt, cdn) {
 		(item) =>
 			(item.transport_route || "").trim() === transport_route &&
 			(item.custom_operation_type || "").trim() === operation_type &&
+			(item.operation_subtype || "").trim() === operation_subtype &&
 			item.name !== row.name
 	);
 
 	if (duplicates.length) {
 		frappe.msgprint(
 			__(
-				"Route with operation type '{0}' is already on this project. Use a different operation type to add the same route again.",
-				[operation_type || __("Empty")]
+				"This route is already on this project with the same operation type and subtype. Choose a different subtype to add it again."
 			)
 		);
-		frappe.model.set_value(cdt, cdn, "transport_route", "");
+		frappe.model.set_value(
+			cdt,
+			cdn,
+			changed_field === "operation_subtype" ? "operation_subtype" : "transport_route",
+			""
+		);
 	}
 }
 

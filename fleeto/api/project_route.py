@@ -375,11 +375,12 @@ def validate_project_routes(doc, method=None):
     if doc.custom_cstatus and doc.custom_cstatus != "Hold":
         doc.status = doc.custom_cstatus
 
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, str]] = set()
 
     for row in doc.get(PROJECT_ROUTE_TABLE_FIELD) or []:
         transport_route = (row.transport_route or "").strip()
-        operation_type = (row.custom_operation_type or "").strip()
+        operation_type = (row.get("custom_operation_type") or "").strip()
+        operation_subtype = (row.get("operation_subtype") or "").strip()
 
         if not transport_route:
             frappe.throw(_("Route is required for each Fleeto project route row."))
@@ -387,18 +388,17 @@ def validate_project_routes(doc, method=None):
         if not frappe.db.exists(TRANSPORT_ROUTE_DOCTYPE, transport_route):
             frappe.throw(_("Transport Route {0} was not found.").format(transport_route))
 
-        route_key = (transport_route, operation_type)
+        route_key = (transport_route, operation_type, operation_subtype)
 
         if route_key in seen:
             route_name = (
                 frappe.db.get_value(TRANSPORT_ROUTE_DOCTYPE, transport_route, "route_name")
                 or transport_route
             )
-            op_label = f" ({operation_type})" if operation_type else ""
             frappe.throw(
-                _("Route {0}{1} is duplicated on this project.").format(
-                    route_name, op_label
-                )
+                _(
+                    "Route {0} is duplicated on this project for the same operation type and subtype."
+                ).format(route_name)
             )
 
         seen.add(route_key)
@@ -433,7 +433,7 @@ def global_transport_route_query(doctype, txt, searchfield, start, page_len, fil
     }
 
     # Customer routes stay unique by transport_route. Project allows the same
-    # route again when custom_operation_type differs, so do not exclude there.
+    # route again when operation type or subtype differs, so do not exclude there.
     skip_existing_exclude = parenttype == "Project" or bool((filters.get("project") or "").strip())
     if parent_doc and not skip_existing_exclude and frappe.db.has_column("Fleet Route", "parent"):
         exclude_query = {"parent": parent_doc}
