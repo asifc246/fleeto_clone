@@ -944,11 +944,11 @@ def get_diesel_extra_after_delivered_allowed_users() -> list[str]:
 
 
 def user_can_add_diesel_extra_after_delivered() -> bool:
+	if frappe.session.user == "Administrator":
+		return True
 	allowed = [u for u in get_diesel_extra_after_delivered_allowed_users() if u]
 	if allowed:
 		return frappe.session.user in allowed
-	if frappe.session.user == "Administrator":
-		return True
 	return "System Manager" in frappe.get_roles()
 
 

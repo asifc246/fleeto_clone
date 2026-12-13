@@ -778,6 +778,10 @@ frappe.ui.form.on("Route Details", {
 		// On an already-saved row this asks for confirmation and auto-saves.
 		apply_inbound_mapping_on_activity_change(frm, cdt, cdn);
 
+		if (!(row.activity || "").trim() && apply_empty_activity_booking_route(frm, row)) {
+			return;
+		}
+
 		if (
 			row.route_master &&
 			should_fetch_project_route_rates_for_row(frm, row) &&
@@ -7372,6 +7376,37 @@ function load_booking_routes(frm, callback, force) {
 			callback && callback();
 		},
 	});
+}
+
+function apply_empty_activity_booking_route(frm, row) {
+	if (!frm.doc.booking_number || !(frm._booking_routes || []).length || !row) {
+		return false;
+	}
+	const matches = (frm._booking_routes || []).filter(
+		(r) => !(r.activity || "").trim()
+	);
+	if (!matches.length) {
+		return false;
+	}
+	const same_route = matches.find(
+		(r) => (r.project_route || "") === (row.route_master || "")
+	);
+	const used = new Set(
+		(frm.doc.route_details || [])
+			.filter((r) => r.name !== row.name)
+			.map((r) => (r.route_master || "").trim())
+	);
+	const src =
+		same_route ||
+		matches.find((m) => !used.has((m.project_route || "").trim())) ||
+		matches[0];
+	row.route_master = src.project_route || "";
+	apply_booking_route_to_row(row, src);
+	frm.refresh_field("route_details");
+	update_row_tooltip(frm, row.name, row.activity);
+	update_activity_options(frm);
+	calculate_trip_totals_silent(frm, true);
+	return true;
 }
 
 // If the same route appears twice on the booking (different activities),

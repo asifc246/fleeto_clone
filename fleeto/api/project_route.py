@@ -64,8 +64,8 @@ def _pick_route_row_by_operation_type(
 	if not rows:
 		return None
 
-	wanted_subtype = (operation_subtype or "").strip()
-	if wanted_subtype:
+	if operation_subtype is not None:
+		wanted_subtype = operation_subtype.strip()
 		subtype_rows = [row for row in rows if _row_operation_subtype(row) == wanted_subtype]
 		if subtype_rows:
 			picked = _pick_by_operation_type_only(subtype_rows, operation_type)
@@ -624,7 +624,8 @@ def get_project_route_rates(
 	project = (project or "").strip()
 	transport_route = (transport_route or "").strip()
 	operation_type = (operation_type or "").strip() or None
-	operation_subtype = (operation_subtype or "").strip() or None
+	if operation_subtype is not None:
+		operation_subtype = (operation_subtype or "").strip()
 	if not project or not transport_route:
 		frappe.throw(_("Project and Route are required."))
 

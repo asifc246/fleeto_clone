@@ -1219,7 +1219,7 @@ class ProjectWaybill(Document):
 				self.project,
 				transport_route,
 				self.operation_type,
-				(row.activity or "").strip() or None,
+				(row.activity or "").strip(),
 			)
 			if has_revenue:
 				row.revenue = amounts["revenue"]
@@ -3006,7 +3006,6 @@ def _adjustment_waybill(waybill_name, permission="write"):
 @frappe.whitelist()
 def get_diesel_adjustment_petroapp_pending(waybill_name):
 	way_bill = _adjustment_waybill(waybill_name, permission="read")
-	_assert_diesel_petroapp_allowed_after_delivered(way_bill)
 	pending = _pending_diesel_adjustment_rows(way_bill)
 	needs_trip = project_posts_to_petroapp(way_bill.project) and not _petroapp_route_diesel_posted(way_bill)
 	count = len(pending)
