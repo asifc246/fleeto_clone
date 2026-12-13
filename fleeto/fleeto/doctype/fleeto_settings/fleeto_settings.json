@@ -14,6 +14,7 @@
   "waybill_route_container_filter",
   "project_booking_duplicate_entry",
   "advanced_updation_user_role",
+  "diesel_extra_after_delivered_users",
   "column_break_dgqg",
   "update_similar_container_waybills",
   "material_weight_qty_distribution",
@@ -111,6 +112,13 @@
    "options": "Role"
   },
   {
+   "description": "Leave Empty To Allow Only Administrator and System Manager.",
+   "fieldname": "diesel_extra_after_delivered_users",
+   "fieldtype": "Table MultiSelect",
+   "label": "Diesel Extra / Deduction After Delivered Users",
+   "options": "Fleeto Diesel After Delivered User"
+  },
+  {
    "fieldname": "column_break_dgqg",
    "fieldtype": "Column Break"
   },
@@ -180,7 +188,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-14 10:20:17.029122",
+ "modified": "2026-12-05 11:25:00.000000",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleeto Settings",

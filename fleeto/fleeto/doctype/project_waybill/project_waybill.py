@@ -31,6 +31,8 @@ from fleeto.api.trip_expense import (
 	TRIP_MONEY_EXPENSE_TYPE,
 	_expense_claim_waybill_field,
 	_get_way_bill_expense_remark,
+	assert_user_can_add_diesel_extra_after_delivered,
+	assert_user_can_add_diesel_extra_deduction,
 	assert_user_can_add_extra_deduction,
 	cancel_expense_claim_safely,
 	cancel_fleet_trip_expense_with_journal,
@@ -574,7 +576,9 @@ class ProjectWaybill(Document):
 		if self._extra_deduction_rows_need_permission(
 			"diesel_adjustments",
 			is_route_row=_is_deferred_route_diesel_row,
-		) or self._extra_deduction_rows_need_permission(
+		):
+			assert_user_can_add_diesel_extra_deduction(self.project, self.status)
+		if self._extra_deduction_rows_need_permission(
 			"trip_money_adjustments",
 			is_route_row=_is_deferred_trip_money_row,
 		):
@@ -2997,6 +3001,7 @@ def _adjustment_waybill(waybill_name, permission="write"):
 @frappe.whitelist()
 def get_diesel_adjustment_petroapp_pending(waybill_name):
 	way_bill = _adjustment_waybill(waybill_name, permission="read")
+	_assert_diesel_petroapp_allowed_after_delivered(way_bill)
 	pending = _pending_diesel_adjustment_rows(way_bill)
 	needs_trip = project_posts_to_petroapp(way_bill.project) and not _petroapp_route_diesel_posted(way_bill)
 	count = len(pending)
@@ -3012,6 +3017,7 @@ def get_diesel_adjustment_petroapp_pending(waybill_name):
 @frappe.whitelist()
 def get_diesel_adjustment_petroapp_preview(waybill_name):
 	way_bill = _adjustment_waybill(waybill_name, permission="read")
+	_assert_diesel_petroapp_allowed_after_delivered(way_bill)
 	pending = _pending_diesel_adjustment_rows(way_bill)
 	extra = flt(
 		sum(item["signed"] for item in pending if item["kind"] != "deferred_route" and item["signed"] > 0),
@@ -3184,6 +3190,8 @@ def post_waybill_diesel_adjustments(waybill_name, to_petroapp=0):
 
 	if project_posts_to_petroapp(way_bill.project):
 		to_petroapp = 1
+	if to_petroapp:
+		_assert_diesel_petroapp_allowed_after_delivered(way_bill)
 
 	pending = _pending_diesel_adjustment_rows(way_bill)
 	deferred_route = [item for item in pending if item["kind"] == "deferred_route"]
@@ -3659,6 +3667,12 @@ def _petroapp_route_diesel_posted(way_bill) -> bool:
 	return bool(
 		way_bill.meta.has_field("petroapp_sync_status") and way_bill.petroapp_sync_status == PETROAPP_POSTED
 	)
+
+
+def _assert_diesel_petroapp_allowed_after_delivered(way_bill):
+	if (way_bill.status or "").strip() != "Delivered":
+		return
+	assert_user_can_add_diesel_extra_after_delivered()
 
 
 def _assert_adjustment_can_post_to_petroapp(way_bill, *, allow_first_route=False):

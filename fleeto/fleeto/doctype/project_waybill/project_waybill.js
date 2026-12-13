@@ -253,10 +253,15 @@ frappe.ui.form.on("Project Waybill", {
 		if (cint(frm.doc.docstatus) !== 1) {
 			return;
 		}
-		if (
-			frm._fleeto_can_add_extra_deduction === false &&
-			extra_deduction_rows_were_removed(frm)
-		) {
+		if (!can_add_diesel_extra_deduction(frm) && diesel_extra_deduction_rows_were_removed(frm)) {
+			frappe.msgprint({
+				title: __("Not Allowed"),
+				message: diesel_extra_deduction_blocked_message(frm),
+				indicator: "red",
+			});
+			return false;
+		}
+		if (!can_add_trip_extra_deduction(frm) && trip_money_extra_deduction_rows_were_removed(frm)) {
 			frappe.msgprint({
 				title: __("Not Allowed"),
 				message: __(
@@ -291,16 +296,14 @@ frappe.ui.form.on("Project Waybill", {
 
 	diesel_adjustments_add(frm, cdt, cdn) {
 		const row = locals[cdt] && locals[cdt][cdn];
-		if (frm._fleeto_can_add_extra_deduction === false) {
+		if (!can_add_diesel_extra_deduction(frm)) {
 			if (row) {
 				frappe.model.clear_doc(cdt, cdn);
 			}
 			frm.refresh_field("diesel_adjustments");
 			frappe.msgprint({
 				title: __("Not Allowed"),
-				message: __(
-					"You are not allowed to add, change, or remove Extra or Deduction on this project."
-				),
+				message: diesel_extra_deduction_blocked_message(frm),
 				indicator: "red",
 			});
 			return;
@@ -325,12 +328,10 @@ frappe.ui.form.on("Project Waybill", {
 	},
 
 	diesel_adjustments_remove(frm) {
-		if (frm._fleeto_can_add_extra_deduction === false) {
+		if (!can_add_diesel_extra_deduction(frm)) {
 			frappe.msgprint({
 				title: __("Not Allowed"),
-				message: __(
-					"You are not allowed to add, change, or remove Extra or Deduction on this project."
-				),
+				message: diesel_extra_deduction_blocked_message(frm),
 				indicator: "red",
 			});
 			frm.reload_doc();
@@ -347,7 +348,7 @@ frappe.ui.form.on("Project Waybill", {
 
 	trip_money_adjustments_add(frm, cdt, cdn) {
 		const row = locals[cdt] && locals[cdt][cdn];
-		if (frm._fleeto_can_add_extra_deduction === false) {
+		if (!can_add_trip_extra_deduction(frm)) {
 			if (row) {
 				frappe.model.clear_doc(cdt, cdn);
 			}
@@ -372,7 +373,7 @@ frappe.ui.form.on("Project Waybill", {
 	},
 
 	trip_money_adjustments_remove(frm) {
-		if (frm._fleeto_can_add_extra_deduction === false) {
+		if (!can_add_trip_extra_deduction(frm)) {
 			frappe.msgprint({
 				title: __("Not Allowed"),
 				message: __(
@@ -2441,11 +2442,45 @@ function get_frm_trip_money_on(frm) {
 	return (frm._fleeto_trip_money_on || "Arrive").trim() || "Arrive";
 }
 
+function can_add_trip_extra_deduction(frm) {
+	return frm._fleeto_can_add_extra_deduction !== false;
+}
+
+function can_add_diesel_extra_deduction(frm) {
+	return frm._fleeto_can_add_diesel_extra_deduction !== false;
+}
+
+function diesel_extra_deduction_blocked_message(frm) {
+	if ((frm.doc.status || "").trim() === "Delivered") {
+		return __(
+			"You are not allowed to add, change, or remove diesel Extra or Deduction after Delivered. Only users listed under Diesel Extra / Deduction After Delivered Users in Fleeto Settings may do that."
+		);
+	}
+	return __("You are not allowed to add, change, or remove Extra or Deduction on this project.");
+}
+
+function apply_expense_perm_settings(frm, settings) {
+	settings = settings || {};
+	frm._fleeto_trip_money_on = settings.trip_money_on || frm._fleeto_trip_money_on || "Arrive";
+	if (settings.can_add_extra_deduction !== undefined) {
+		frm._fleeto_can_add_extra_deduction = settings.can_add_extra_deduction !== false;
+	}
+	if (settings.can_add_diesel_extra_deduction !== undefined) {
+		frm._fleeto_can_add_diesel_extra_deduction =
+			settings.can_add_diesel_extra_deduction !== false;
+	}
+	if (settings.posts_to_petroapp !== undefined) {
+		frm._fleeto_posts_to_petroapp = cint(settings.posts_to_petroapp);
+	}
+	apply_extra_deduction_adjustment_permissions(frm);
+}
+
 function load_project_expense_perm_settings(frm) {
 	const project = (frm.doc.project || "").trim();
 	if (!project) {
 		frm._fleeto_trip_money_on = "Arrive";
 		frm._fleeto_can_add_extra_deduction = true;
+		frm._fleeto_can_add_diesel_extra_deduction = true;
 		frm._fleeto_posts_to_petroapp = 0;
 		apply_extra_deduction_adjustment_permissions(frm);
 		return;
@@ -2454,11 +2489,7 @@ function load_project_expense_perm_settings(frm) {
 		method: "fleeto.api.trip_expense.get_project_expense_perm_settings",
 		args: { project, way_bill_name: frm.doc.name },
 		callback(r) {
-			const settings = r.message || {};
-			frm._fleeto_trip_money_on = settings.trip_money_on || "Arrive";
-			frm._fleeto_can_add_extra_deduction = settings.can_add_extra_deduction !== false;
-			frm._fleeto_posts_to_petroapp = cint(settings.posts_to_petroapp);
-			apply_extra_deduction_adjustment_permissions(frm);
+			apply_expense_perm_settings(frm, r.message || {});
 			setup_diesel_adjustment_buttons(frm);
 		},
 	});
@@ -2479,36 +2510,40 @@ function get_project_posts_to_petroapp(frm, callback) {
 		method: "fleeto.api.trip_expense.get_project_expense_perm_settings",
 		args: { project, way_bill_name: frm.doc.name },
 		callback(r) {
-			const settings = r.message || {};
-			frm._fleeto_trip_money_on =
-				settings.trip_money_on || frm._fleeto_trip_money_on || "Arrive";
-			if (settings.can_add_extra_deduction !== undefined) {
-				frm._fleeto_can_add_extra_deduction = settings.can_add_extra_deduction !== false;
-				apply_extra_deduction_adjustment_permissions(frm);
-			}
-			frm._fleeto_posts_to_petroapp = cint(settings.posts_to_petroapp);
+			apply_expense_perm_settings(frm, r.message || {});
 			callback(frm._fleeto_posts_to_petroapp);
 		},
 	});
 }
 
-function apply_extra_deduction_adjustment_permissions(frm) {
-	const allowed = frm._fleeto_can_add_extra_deduction !== false;
-	["diesel_adjustments", "trip_money_adjustments"].forEach((fieldname) => {
-		const grid = frm.fields_dict[fieldname]?.grid;
-		if (!grid?.wrapper) return;
-		grid.cannot_add_rows = !allowed;
-		grid.cannot_delete_rows = !allowed;
-		grid.wrapper.find(".grid-add-row, .grid-add-multiple-rows").toggle(allowed);
-		grid.wrapper.find(".grid-remove-rows, .grid-delete-row").toggle(allowed);
-		(grid.grid_rows || []).forEach((grid_row) => {
-			if (!grid_row?.wrapper) return;
-			grid_row.wrapper.find(".grid-delete-row, .btn-open-row .grid-delete-row").toggle(allowed);
-			if (!allowed) {
-				grid_row.wrapper.find(".grid-row-check input").prop("disabled", true);
-			}
-		});
+function apply_grid_extra_deduction_permissions(frm, fieldname, allowed) {
+	const grid = frm.fields_dict[fieldname]?.grid;
+	if (!grid?.wrapper) return;
+	grid.cannot_add_rows = !allowed;
+	grid.cannot_delete_rows = !allowed;
+	grid.wrapper.find(".grid-add-row, .grid-add-multiple-rows").toggle(allowed);
+	grid.wrapper.find(".grid-remove-rows, .grid-delete-row").toggle(allowed);
+	(grid.grid_rows || []).forEach((grid_row) => {
+		if (!grid_row?.wrapper) return;
+		grid_row.wrapper.find(".grid-delete-row, .btn-open-row .grid-delete-row").toggle(allowed);
+		if (!allowed) {
+			grid_row.wrapper.find(".grid-row-check input").prop("disabled", true);
+		}
 	});
+}
+
+function apply_extra_deduction_adjustment_permissions(frm) {
+	apply_grid_extra_deduction_permissions(
+		frm,
+		"diesel_adjustments",
+		can_add_diesel_extra_deduction(frm)
+	);
+	apply_grid_extra_deduction_permissions(
+		frm,
+		"trip_money_adjustments",
+		can_add_trip_extra_deduction(frm)
+	);
+	lock_posted_diesel_adjustments(frm);
 }
 
 function apply_trip_money_adjustment_permissions(frm) {
@@ -2543,9 +2578,7 @@ function maybe_prompt_trip_money_for_stage(frm, next_status, stage) {
 		method: "fleeto.api.trip_expense.get_project_expense_perm_settings",
 		args: { project: frm.doc.project, way_bill_name: frm.doc.name },
 		callback(r) {
-			const settings = r.message || {};
-			frm._fleeto_trip_money_on = settings.trip_money_on || "Arrive";
-			frm._fleeto_can_add_extra_deduction = settings.can_add_extra_deduction !== false;
+			apply_expense_perm_settings(frm, r.message || {});
 			run();
 		},
 	});
@@ -2641,7 +2674,12 @@ function _setup_diesel_adjustment_buttons(frm) {
 		return;
 	}
 
+	const can_post_petroapp = () =>
+		(frm.doc.status || "").trim() !== "Delivered" || can_add_diesel_extra_deduction(frm);
 	const add_petroapp_btn = (will_create_trip) => {
+		if (!can_post_petroapp()) {
+			return;
+		}
 		show_diesel_adjustment_action(frm, {
 			label: petroappLabel,
 			hint: will_create_trip
@@ -2849,6 +2887,17 @@ function prompt_post_diesel_adjustments(frm) {
 }
 
 function prompt_post_adjustments_to_petroapp(frm) {
+	if (
+		(frm.doc.status || "").trim() === "Delivered" &&
+		!can_add_diesel_extra_deduction(frm)
+	) {
+		frappe.msgprint({
+			title: __("Not Allowed"),
+			message: diesel_extra_deduction_blocked_message(frm),
+			indicator: "red",
+		});
+		return;
+	}
 	const open_dialog = () => {
 		frappe.call({
 			method: "fleeto.fleeto.doctype.project_waybill.project_waybill.get_diesel_adjustment_petroapp_preview",
@@ -3107,6 +3156,16 @@ frappe.ui.form.on("Waybill Diesel Adjustment", {
 			revert_posted_adjustment_field(frm, "diesel_adjustments", row, "amount");
 			return;
 		}
+		const type = ((row && row.adjustment_type) || "").trim();
+		if ((type === "Extra" || type === "Deduction") && !can_add_diesel_extra_deduction(frm)) {
+			revert_posted_adjustment_field(frm, "diesel_adjustments", row, "amount");
+			frappe.msgprint({
+				title: __("Not Allowed"),
+				message: diesel_extra_deduction_blocked_message(frm),
+				indicator: "red",
+			});
+			return;
+		}
 		if (!assert_diesel_deduction_not_below_zero(frm, row)) {
 			return;
 		}
@@ -3128,10 +3187,19 @@ frappe.ui.form.on("Waybill Diesel Adjustment", {
 			revert_posted_adjustment_field(frm, "diesel_adjustments", row, "adjustment_type");
 			return;
 		}
+		const type = ((row && row.adjustment_type) || "").trim();
+		if ((type === "Extra" || type === "Deduction") && !can_add_diesel_extra_deduction(frm)) {
+			revert_posted_adjustment_field(frm, "diesel_adjustments", row, "adjustment_type");
+			frappe.msgprint({
+				title: __("Not Allowed"),
+				message: diesel_extra_deduction_blocked_message(frm),
+				indicator: "red",
+			});
+			return;
+		}
 		if (!assert_diesel_deduction_not_below_zero(frm, row)) {
 			return;
 		}
-		const type = ((row && row.adjustment_type) || "").trim();
 		if (type === "Route Diesel") {
 			if (count_route_diesel_rows(frm, row.name) > 0) {
 				frappe.model.set_value(cdt, cdn, "adjustment_type", "Extra");
@@ -3227,31 +3295,40 @@ function build_diesel_adjustment_snapshot(frm) {
 	});
 }
 
-function extra_deduction_rows_were_removed(frm) {
-	const checks = [
-		{
-			snapshot: frm._diesel_adjustment_snapshot || {},
-			rows: frm.doc.diesel_adjustments || [],
-		},
-		{
-			snapshot: frm._trip_money_adjustment_snapshot || {},
-			rows: frm.doc.trip_money_adjustments || [],
-		},
-	];
-	for (const check of checks) {
-		const current = {};
-		(check.rows || []).forEach((row) => {
-			if (row.name) current[row.name] = true;
-		});
-		for (const row_name of Object.keys(check.snapshot)) {
-			if (current[row_name]) continue;
-			const type = ((check.snapshot[row_name] || {}).adjustment_type || "").trim();
-			if (type === "Extra" || type === "Deduction") {
-				return true;
-			}
+function extra_deduction_rows_were_removed_from(snapshot, rows) {
+	const current = {};
+	(rows || []).forEach((row) => {
+		if (row.name) current[row.name] = true;
+	});
+	for (const row_name of Object.keys(snapshot || {})) {
+		if (current[row_name]) continue;
+		const type = ((snapshot[row_name] || {}).adjustment_type || "").trim();
+		if (type === "Extra" || type === "Deduction") {
+			return true;
 		}
 	}
 	return false;
+}
+
+function diesel_extra_deduction_rows_were_removed(frm) {
+	return extra_deduction_rows_were_removed_from(
+		frm._diesel_adjustment_snapshot || {},
+		frm.doc.diesel_adjustments || []
+	);
+}
+
+function trip_money_extra_deduction_rows_were_removed(frm) {
+	return extra_deduction_rows_were_removed_from(
+		frm._trip_money_adjustment_snapshot || {},
+		frm.doc.trip_money_adjustments || []
+	);
+}
+
+function extra_deduction_rows_were_removed(frm) {
+	return (
+		diesel_extra_deduction_rows_were_removed(frm) ||
+		trip_money_extra_deduction_rows_were_removed(frm)
+	);
 }
 
 function get_removed_diesel_adjustment_expenses(frm) {
