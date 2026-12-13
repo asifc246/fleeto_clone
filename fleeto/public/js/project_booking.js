@@ -500,34 +500,7 @@ frappe.ui.form.on("Booking Route Details", {
         //     );
         // }
 
-        const flags = check_master_flags(frm);
-        const project_val = frm.doc.custom_booking_project || frm.doc.project || "";
-
-        // If project exists AND allow_all_routes is not set, fetch project-specific rates
-        if (project_val && !flags.allow_all_routes) {
-            frappe.call({
-                method: "fleeto.api.project_route.get_project_route_rates",
-                args: {
-                    project: project_val,
-                    transport_route: row.project_route,
-                },
-                callback(r) {
-                    const rates = r.message || {};
-                    apply_booking_rates_to_row(frm, cdt, cdn, rates);
-                },
-            });
-        } else {
-            // When no project is set OR when allow_all_routes is true, use standard route values
-            frappe.db.get_value(
-                "Transport Route",
-                row.project_route,
-                ["route_name", "activity", "loading", "off_loading", "route_type"],
-                (rates) => {
-                    apply_booking_rates_to_row(frm, cdt, cdn, rates || {});
-                }
-            );
-        }
-
+        fetch_booking_route_rates(frm, cdt, cdn);
         render_activity_details(frm);
     },
 
@@ -535,11 +508,13 @@ frappe.ui.form.on("Booking Route Details", {
         update_activity_options(frm);
         render_activity_details(frm);
 
-        let row = locals[cdt][cdn]; // Declare row here
+        let row = locals[cdt][cdn];
         if (!row) return;
 
-
         update_row_tooltip(frm, cdn, row.activity);
+        if (row.project_route) {
+            fetch_booking_route_rates(frm, cdt, cdn);
+        }
     },
 
     km(frm, cdt, cdn) {
@@ -839,10 +814,51 @@ function update_all_row_tooltips(frm) {
     });
 }
 
+function fetch_booking_route_rates(frm, cdt, cdn) {
+    const row = locals[cdt][cdn];
+    if (!row || !row.project_route) {
+        return;
+    }
+
+    const flags = check_master_flags(frm);
+    const project_val = frm.doc.custom_booking_project || frm.doc.project || "";
+    const operation_type = (frm.doc.custom_operation_type || "").trim();
+    const operation_subtype = (row.activity || "").trim();
+
+    if (project_val && !flags.allow_all_routes) {
+        frappe.call({
+            method: "fleeto.api.project_route.get_project_route_rates",
+            args: {
+                project: project_val,
+                transport_route: row.project_route,
+                operation_type: operation_type,
+                operation_subtype: operation_subtype,
+            },
+            callback(r) {
+                const rates = r.message || {};
+                apply_booking_rates_to_row(frm, cdt, cdn, rates);
+            },
+        });
+        return;
+    }
+
+    frappe.db.get_value(
+        "Transport Route",
+        row.project_route,
+        ["route_name", "activity", "loading", "off_loading", "route_type"],
+        (rates) => {
+            apply_booking_rates_to_row(frm, cdt, cdn, rates || {});
+        }
+    );
+}
+
 function apply_booking_rates_to_row(frm, cdt, cdn, rates) {
     let row = locals[cdt][cdn];
     row.route_name = rates.route_name || "";
-    row.activity = rates.activity || "";
+    const matched_activity = rates.activity || rates.operation_subtype || "";
+    if (!row.activity && matched_activity) {
+        row.activity = matched_activity;
+    }
     row.loading = rates.loading || "";
     row.off_loading = rates.off_loading || "";
     row.route_type = rates.route_type || "";
