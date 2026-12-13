@@ -1215,7 +1215,12 @@ class ProjectWaybill(Document):
 					row.lolo = 0
 				continue
 
-			amounts = get_project_route_billing_amounts(self.project, transport_route, self.operation_type)
+			amounts = get_project_route_billing_amounts(
+				self.project,
+				transport_route,
+				self.operation_type,
+				(row.activity or "").strip() or None,
+			)
 			if has_revenue:
 				row.revenue = amounts["revenue"]
 			if has_lolo:

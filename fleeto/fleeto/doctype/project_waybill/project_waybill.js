@@ -777,6 +777,14 @@ frappe.ui.form.on("Route Details", {
 		// any other activity -> restore the original leg (material bookings only).
 		// On an already-saved row this asks for confirmation and auto-saves.
 		apply_inbound_mapping_on_activity_change(frm, cdt, cdn);
+
+		if (
+			row.route_master &&
+			should_fetch_project_route_rates_for_row(frm, row) &&
+			!(frm.doc.material_details || []).length
+		) {
+			process_route_master_change(frm, cdt, cdn);
+		}
 	},
 	route_type: function (frm, cdt, cdn) {
 		const row = locals[cdt][cdn];
@@ -1138,6 +1146,17 @@ function refresh_route_rates_for_operation_type(frm) {
 	});
 }
 
+function should_fetch_project_route_rates_for_row(frm, row) {
+	if (
+		frm.doc.booking_number &&
+		(frm._booking_routes || []).length &&
+		!is_damage_activity(row.activity)
+	) {
+		return false;
+	}
+	return true;
+}
+
 function process_route_master_change(frm, cdt, cdn, on_done) {
 	const done = (ok) => on_done && on_done(ok);
 	const row = locals[cdt][cdn];
@@ -1197,6 +1216,7 @@ function process_route_master_change(frm, cdt, cdn, on_done) {
 				project: frm.doc.project,
 				transport_route: row.route_master,
 				operation_type: frm.doc.operation_type || "",
+				operation_subtype: (row.activity || "").trim(),
 			},
 			callback(r) {
 				handle_route_rate_response(
@@ -1254,6 +1274,10 @@ function handle_route_rate_response(frm, cdt, cdn, row, rates, scope_label, on_d
 
 	frm._fleeto_custom_calculation = cint(rates.custom_calculation);
 	apply_project_route_rates_to_row(row, rates);
+	const matched_activity = rates.activity || rates.operation_subtype || "";
+	if (!row.activity && matched_activity) {
+		row.activity = matched_activity;
+	}
 	frm.refresh_field("route_details");
 
 	if (project_uses_custom_calculation(frm)) {
@@ -1335,7 +1359,10 @@ function setup_activity_dropdown_filter(frm) {
 function apply_booking_rates_to_row(frm, cdt, cdn, rates) {
 	let row = locals[cdt][cdn];
 	row.route_name = rates.route_name || "";
-	row.activity = rates.activity || "";
+	const matched_activity = rates.activity || rates.operation_subtype || "";
+	if (!row.activity && matched_activity) {
+		row.activity = matched_activity;
+	}
 	row.loading = rates.loading || "";
 	row.off_loading = rates.off_loading || "";
 	row.route_type = rates.route_type || "";
