@@ -1,0 +1,237 @@
+{
+ "actions": [],
+ "creation": "2026-06-24 10:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_break_expense_accrual",
+  "expense_accrual_mappings",
+  "section_break_expense_claim_payable",
+  "expense_claim_payable_mappings",
+  "section_break_customer_invoicing",
+  "customer_invoice_account_mappings",
+  "section_break_secl",
+  "waybill_route_container_filter",
+  "project_booking_duplicate_entry",
+  "advanced_updation_user_role",
+  "diesel_extra_after_delivered_users",
+  "column_break_dgqg",
+  "update_similar_container_waybills",
+  "material_weight_qty_distribution",
+  "dashboard_cards_role",
+  "project_waybill_container_and_route_limit_section",
+  "container_row_limits",
+  "column_break_tdwz",
+  "route_details_max_rows",
+  "section_break_container_transfer",
+  "enable_container_move",
+  "enable_container_swap",
+  "column_break_ctrf",
+  "allow_transfer_different_routes",
+  "transport_route_section",
+  "transport_route_name_validation"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_break_expense_accrual",
+   "fieldtype": "Section Break",
+   "label": "Diesel Accrual Accounts"
+  },
+  {
+   "description": "Expense and accrual accounts for Diesel Fleet Trip Expenses only. Other waybill expenses use Expense Claim Type accounts in HRMS.",
+   "fieldname": "expense_accrual_mappings",
+   "fieldtype": "Table",
+   "label": "Diesel Accrual Mappings",
+   "options": "Fleeto Expense Accrual Mapping",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_break_expense_claim_payable",
+   "fieldtype": "Section Break",
+   "label": "Expense Claim Payable Accounts"
+  },
+  {
+   "description": "Payable account per Expense Claim Type and company. Required for non-diesel waybill expenses.",
+   "fieldname": "expense_claim_payable_mappings",
+   "fieldtype": "Table",
+   "label": "Expense Claim Payable Mappings",
+   "options": "Fleeto Expense Claim Payable Mapping"
+  },
+  {
+   "fieldname": "section_break_customer_invoicing",
+   "fieldtype": "Section Break",
+   "label": "Customer Invoicing Accounts"
+  },
+  {
+   "description": "Debit and credit accounts used when invoicing customers.",
+   "fieldname": "customer_invoice_account_mappings",
+   "fieldtype": "Table",
+   "label": "Customer Invoice Account Mappings",
+   "options": "Fleeto Customer Invoice Account Mapping"
+  },
+  {
+   "fieldname": "section_break_secl",
+   "fieldtype": "Section Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "waybill_route_container_filter",
+   "fieldtype": "Check",
+   "label": "Waybill Route Container Filter"
+  },
+  {
+   "default": "1",
+   "fieldname": "project_booking_duplicate_entry",
+   "fieldtype": "Check",
+   "label": "Project Booking Duplicate Entry"
+  },
+  {
+   "fieldname": "project_waybill_container_and_route_limit_section",
+   "fieldtype": "Section Break",
+   "label": "Project Waybill Container and Route Limit"
+  },
+  {
+   "fieldname": "container_row_limits",
+   "fieldtype": "Table",
+   "label": "Container Row Limits",
+   "options": "Fleeto Container Row Limit"
+  },
+  {
+   "fieldname": "column_break_tdwz",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "route_details_max_rows",
+   "fieldtype": "Int",
+   "label": "Route Details Limit"
+  },
+  {
+   "fieldname": "advanced_updation_user_role",
+   "fieldtype": "Link",
+   "label": "Advanced Updation User Role",
+   "options": "Role"
+  },
+  {
+   "description": "Leave Empty To Allow Only Administrator and System Manager.",
+   "fieldname": "diesel_extra_after_delivered_users",
+   "fieldtype": "Table MultiSelect",
+   "label": "Diesel Extra / Deduction After Delivered Users",
+   "options": "Fleeto Diesel After Delivered User"
+  },
+  {
+   "fieldname": "column_break_dgqg",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "update_similar_container_waybills",
+   "fieldtype": "Check",
+   "label": "Update Similar Container Waybills Collection Point"
+  },
+  {
+   "fieldname": "section_break_container_transfer",
+   "fieldtype": "Section Break",
+   "label": "Container Transfer"
+  },
+  {
+   "default": "0",
+   "description": "Allow moving containers one-way from a sender booking to free slots on a receiver booking.",
+   "fieldname": "enable_container_move",
+   "fieldtype": "Check",
+   "label": "Enable Container Move (One-way)"
+  },
+  {
+   "default": "0",
+   "description": "Allow exchanging containers between two bookings. Slot counts stay the same on both sides.",
+   "fieldname": "enable_container_swap",
+   "fieldtype": "Check",
+   "label": "Enable Container Swap (Two-way)"
+  },
+  {
+   "fieldname": "column_break_ctrf",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.enable_container_move || doc.enable_container_swap",
+   "description": "If unchecked, the transfer is blocked when the moved waybills' routes are not on the receiver booking. If checked, the transfer is allowed, flagged as Route Changed, and revenue is re-priced from the receiver's route rate.",
+   "fieldname": "allow_transfer_different_routes",
+   "fieldtype": "Check",
+   "label": "Allow Transfer Between Different Routes"
+  },
+  {
+   "default": "0",
+   "fieldname": "material_weight_qty_distribution",
+   "fieldtype": "Check",
+   "label": "Material Weight Qty Distribution"
+  },
+  {
+   "description": "Only users with this role can see the Fleet Report dashboard cards (and export the dashboard PDF / sheet). Leave empty to hide the dashboard for everyone.",
+   "fieldname": "dashboard_cards_role",
+   "fieldtype": "Link",
+   "label": "Dashboard Cards Role",
+   "options": "Role"
+  },
+  {
+   "fieldname": "transport_route_section",
+   "fieldtype": "Section Break",
+   "label": "Transport Route"
+  },
+  {
+   "default": "1",
+   "description": "This checkbox for enabling and disabling the transport route validation",
+   "fieldname": "transport_route_name_validation",
+   "fieldtype": "Check",
+   "label": "Transport Route Name Validation"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-05 11:25:00.000000",
+ "modified_by": "Administrator",
+ "module": "fleeto",
+ "name": "Fleeto Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "Accounts Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "Fleeto User",
+   "share": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "Fleeto Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -1,0 +1,72 @@
+{
+ "actions": [],
+ "creation": "2026-10-17 15:40:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "from_day",
+  "to_day",
+  "days",
+  "rate",
+  "amount"
+ ],
+ "fields": [
+  {
+   "columns": 2,
+   "fieldname": "from_day",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "From Day",
+   "read_only": 1
+  },
+  {
+   "columns": 2,
+   "fieldname": "to_day",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "To Day",
+   "read_only": 1
+  },
+  {
+   "columns": 1,
+   "fieldname": "days",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Days",
+   "read_only": 1
+  },
+  {
+   "columns": 2,
+   "fieldname": "rate",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Rate",
+   "options": "stay_currency",
+   "read_only": 1
+  },
+  {
+   "columns": 2,
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Amount",
+   "options": "stay_currency",
+   "read_only": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-10-17 15:40:00.000000",
+ "modified_by": "Administrator",
+ "module": "fleeto",
+ "name": "EIR Stay Charge",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

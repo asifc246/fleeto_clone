@@ -1,0 +1,90 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-07-13 12:00:00",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "point_name",
+  "km",
+  "fuel_average",
+  "diesel_liters",
+  "diesel_price",
+  "diesel_amount",
+  "trip_amount",
+  "shipment_number",
+  "remarks"
+ ],
+ "fields": [
+  {
+   "fieldname": "point_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Point Name",
+   "reqd": 1
+  },
+  {
+   "fieldname": "km",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "KM"
+  },
+  {
+   "fieldname": "fuel_average",
+   "fieldtype": "Float",
+   "label": "Fuel Average"
+  },
+  {
+   "fieldname": "diesel_liters",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Diesel Liters",
+   "read_only": 1
+  },
+  {
+   "fieldname": "diesel_price",
+   "fieldtype": "Currency",
+   "label": "Diesel Price"
+  },
+  {
+   "fieldname": "diesel_amount",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Diesel Amount",
+   "read_only": 1
+  },
+  {
+   "fieldname": "trip_amount",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Trip Amount"
+  },
+  {
+   "fieldname": "shipment_number",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Shipment Number"
+  },
+  {
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Note"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-07-13 12:00:00",
+ "modified_by": "Administrator",
+ "module": "fleeto",
+ "name": "Route Branch Detail",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

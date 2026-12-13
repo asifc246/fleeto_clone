@@ -1,0 +1,32 @@
+[
+ {
+  "docstatus": 0,
+  "doctype": "Role Profile",
+  "modified": "2026-07-16 03:40:59.098746",
+  "name": "Fleeto Operations",
+  "role_profile": "Fleeto Operations",
+  "roles": [
+   {
+    "parent": "Fleeto Operations",
+    "parentfield": "roles",
+    "parenttype": "Role Profile",
+    "role": "Fleeto User"
+   }
+  ]
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Role Profile",
+  "modified": "2026-07-16 03:40:59.120710",
+  "name": "Fleeto Administration",
+  "role_profile": "Fleeto Administration",
+  "roles": [
+   {
+    "parent": "Fleeto Administration",
+    "parentfield": "roles",
+    "parenttype": "Role Profile",
+    "role": "Fleeto Manager"
+   }
+  ]
+ }
+]

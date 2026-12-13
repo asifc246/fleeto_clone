@@ -1,0 +1,139 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-06-18 14:09:59.425962",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "transport_route",
+  "route_name",
+  "loading",
+  "off_loading",
+  "operation_subtype",
+  "km",
+  "fuel_average",
+  "diesel_liters",
+  "diesel_price",
+  "diesel_amount",
+  "trip_amount",
+  "route_type",
+  "required_time",
+  "revenue",
+  "lolo"
+ ],
+ "fields": [
+  {
+   "fieldname": "transport_route",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Route",
+   "options": "Transport Route",
+   "reqd": 1
+  },
+  {
+   "fetch_from": "transport_route.route_name",
+   "fieldname": "route_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Route Name",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "transport_route.loading",
+   "fieldname": "loading",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Loading"
+  },
+  {
+   "fetch_from": "transport_route.off_loading",
+   "fieldname": "off_loading",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Off Loading"
+  },
+  {
+   "fieldname": "operation_subtype",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Activity",
+   "options": "Operation SubType"
+  },
+  {
+   "fieldname": "km",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "KM",
+   "reqd": 1
+  },
+  {
+   "fieldname": "fuel_average",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Fuel Average"
+  },
+  {
+   "fieldname": "diesel_liters",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Diesel Liters",
+   "read_only": 1
+  },
+  {
+   "fieldname": "diesel_price",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Diesel Price"
+  },
+  {
+   "fieldname": "diesel_amount",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Diesel Amount"
+  },
+  {
+   "fieldname": "trip_amount",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Trip Amount"
+  },
+  {
+   "fetch_from": "transport_route.route_type",
+   "fieldname": "route_type",
+   "fieldtype": "Select",
+   "label": "Route Type",
+   "options": "OneWay\nRoundTrip\nBackLoad"
+  },
+  {
+   "fieldname": "required_time",
+   "fieldtype": "Float",
+   "label": "Required Time"
+  },
+  {
+   "fieldname": "revenue",
+   "fieldtype": "Currency",
+   "label": "Revenue"
+  },
+  {
+   "fieldname": "lolo",
+   "fieldtype": "Currency",
+   "label": "LoLo",
+   "placeholder": "Lift-On/Lift-Off"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-12 13:50:00.000000",
+ "modified_by": "Administrator",
+ "module": "fleeto",
+ "name": "Fleet Route",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

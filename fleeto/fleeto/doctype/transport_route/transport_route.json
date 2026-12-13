@@ -1,67 +1,64 @@
 {
  "actions": [],
  "allow_import": 1,
+ "allow_rename": 1,
  "autoname": "field:route_name",
- "creation": "2026-06-21 11:04:00.000000",
- "docstatus": 0,
+ "creation": "2026-06-21 11:04:00",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
   "route_name",
-  "km",
-  "fuel_average",
-  "diesel_liters",
-  "diesel_price",
-  "diesel_amount",
-  "trip_amount"
+  "loading",
+  "off_loading",
+  "route_type",
+  "route_region",
+  "activity"
  ],
  "fields": [
   {
    "fieldname": "route_name",
    "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
    "label": "Route Name",
    "reqd": 1,
    "unique": 1
   },
   {
-   "fieldname": "km",
-   "fieldtype": "Float",
-   "label": "KM",
-   "reqd": 1
+   "fieldname": "loading",
+   "fieldtype": "Data",
+   "label": "Loading"
   },
   {
-   "fieldname": "fuel_average",
-   "fieldtype": "Float",
-   "label": "Fuel Average"
+   "fieldname": "off_loading",
+   "fieldtype": "Data",
+   "label": "Off Loading"
   },
   {
-   "fieldname": "diesel_liters",
-   "fieldtype": "Float",
-   "label": "Diesel Liters",
-   "read_only": 1
+   "fieldname": "route_type",
+   "fieldtype": "Select",
+   "label": "Route Type",
+   "options": "OneWay\nRoundTrip\nBackLoad"
   },
   {
-   "fieldname": "diesel_price",
-   "fieldtype": "Currency",
-   "label": "Diesel Price"
+   "fieldname": "route_region",
+   "fieldtype": "Select",
+   "label": "Route Region",
+   "options": "Local\nGCC"
   },
   {
-   "fieldname": "diesel_amount",
-   "fieldtype": "Currency",
-   "label": "Diesel Amount",
-   "read_only": 1
-  },
-  {
-   "fieldname": "trip_amount",
-   "fieldtype": "Currency",
-   "label": "Trip Amount"
+   "fieldname": "activity",
+   "fieldtype": "Select",
+   "label": "Activity",
+   "options": "\nEmpty Collection\nEmpty Delivery\nFull Receive\nFull Collection\nFull Delivery\nPort Shuttling\nPull Out\nDamage Collection\nDamage Delivery\nDamage Return\nDamage Repair\nLive Loading\nInbound\nOutbound\nDirect"
   }
  ],
- "istable": 0,
- "modified": "2026-06-21 11:04:00.000000",
+ "links": [],
+ "modified": "2026-11-10 14:09:49.914576",
+ "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Transport Route",
- "naming_rule": "Set by User",
+ "naming_rule": "By fieldname",
  "owner": "Administrator",
  "permissions": [
   {
@@ -75,10 +72,36 @@
    "report": 1,
    "role": "System Manager",
    "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Fleeto User",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "import": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Fleeto Manager",
+   "write": 1
   }
  ],
  "quick_entry": 1,
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
  "sort_field": "modified",
  "sort_order": "DESC",
+ "states": [],
+ "title_field": "route_name",
  "track_changes": 1
 }

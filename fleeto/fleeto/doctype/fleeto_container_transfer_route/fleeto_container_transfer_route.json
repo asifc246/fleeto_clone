@@ -1,0 +1,68 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-11-05 16:17:41.492755",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "waybill",
+  "from_route",
+  "to_route",
+  "waybill_route",
+  "to_route_row"
+ ],
+ "fields": [
+  {
+   "fieldname": "waybill",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Waybill",
+   "read_only": 1
+  },
+  {
+   "fieldname": "from_route",
+   "fieldtype": "Small Text",
+   "in_list_view": 1,
+   "label": "Current Route",
+   "read_only": 1
+  },
+  {
+   "fieldname": "to_route",
+   "fieldtype": "Small Text",
+   "in_list_view": 1,
+   "label": "Selected Route (Receiver)",
+   "read_only": 1
+  },
+  {
+   "description": "Route Details row on the waybill.",
+   "fieldname": "waybill_route",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Waybill Route Row",
+   "read_only": 1
+  },
+  {
+   "description": "Booking Route Details row on the receiver Sales Order.",
+   "fieldname": "to_route_row",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Receiver Route Row",
+   "read_only": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-11-05 16:17:41.492755",
+ "modified_by": "Administrator",
+ "module": "fleeto",
+ "name": "Fleeto Container Transfer Route",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -8,7 +8,7 @@ app_license = "mit"
 # Apps
 # ------------------
 
-# required_apps = []
+required_apps = ["erpnext", "hrms"]
 
 # Each item in the list will be shown as an app in the apps page
 # add_to_apps_screen = [
@@ -27,6 +27,7 @@ app_license = "mit"
 # include js, css files in header of desk.html
 # app_include_css = "/assets/fleeto/css/fleeto.css"
 # app_include_js = "/assets/fleeto/js/fleeto.js"
+# app_include_js = "/assets/fleeto/js/fleeto.js"
 
 # include js, css files in header of web template
 # web_include_css = "/assets/fleeto/css/fleeto.css"
@@ -43,8 +44,64 @@ app_license = "mit"
 # page_js = {"page" : "public/js/file.js"}
 
 # include js in doctype views
-# doctype_js = {"doctype" : "public/js/doctype.js"}
-# doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
+doctype_js = {
+	"Project": "public/js/project.js",
+	"Project Waybill": [
+		"public/js/project_waybill_status.js",
+		"public/js/trip_expense_cap.js",
+		"public/js/waybill_eir_integration.js",  #
+	],
+	"Fleet Trip Expense": "public/js/trip_expense_cap.js",
+	"Vehicle": "public/js/vehicle.js",
+	"Sales Order": "public/js/project_booking.js",
+	"Blanket Order": "public/js/blanket_order.js",
+	"Sales Invoice": "public/js/sales_invoice.js",
+	"Customer": "public/js/customer.js",
+}
+doctype_list_js = {
+	"Project Waybill": "public/js/project_waybill_status.js",
+	"Project": "public/js/project_list.js",
+}
+
+doc_events = {
+	"Payment Entry": {
+		"on_submit": "fleeto.api.driver_payment.on_payment_entry_submit",
+		"on_cancel": "fleeto.api.driver_payment.on_payment_entry_cancel",
+	},
+	"Project": {
+		"validate": "fleeto.api.project_route.validate_project_routes",
+	},
+	"Sales Order": {
+		"validate": "fleeto.api.project_booking.validate_sales_order_routes",
+		"on_change": "fleeto.api.project_booking.populate_empty_material_unique_names",
+	},
+	"Sales Invoice": {
+		"on_submit": "fleeto.api.sales_invoice.on_submit_sales_invoice",
+		"on_cancel": "fleeto.api.sales_invoice.on_cancel_sales_invoice",
+	},
+	"Expense Claim": {
+		"validate": [
+			"fleeto.api.trip_expense.validate_expense_claim_trip_cap",
+			"fleeto.api.trip_expense.apply_project_cost_center_on_expense_claim",
+		],
+		"on_submit": "fleeto.api.trip_expense.make_negative_expense_claim_gl_entries",
+		"on_cancel": "fleeto.api.trip_expense.make_negative_expense_claim_gl_entries",
+	},
+	"Vehicle": {
+		"validate": "fleeto.api.vehicle.validate_vehicle_license_plate",
+	},
+	"Purchase Order": {
+		"on_submit": "fleeto.api.invoicing_process.sync_waybill_purchase_order_status",
+		"on_update_after_submit": "fleeto.api.invoicing_process.sync_waybill_purchase_order_status",
+		"on_cancel": "fleeto.api.invoicing_process.sync_waybill_purchase_order_status",
+	},
+	"Driver": {"validate": "fleeto.api.driver_payment.driver_mobile_number_fetch"},
+	"Employee": {"validate": "fleeto.api.driver_payment.employee_mobile_number_fetch"},
+}
+
+override_doctype_class = {
+	"Payment Entry": "fleeto.overrides.payment_entry.FleetoPaymentEntry",
+}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
 
@@ -241,19 +298,20 @@ app_license = "mit"
 # default_log_clearing_doctypes = {
 # 	"Logging DocType Name": 30  # days to retain logs
 # }
-app_include_css = "/assets/fleeto/css/custom_desk.css"
+app_include_css = [
+	"/assets/fleeto/css/custom_desk.css",
+	"/assets/fleeto/css/fleeto_diesel_tab.css",
+]
+# app_include_js = "/assets/fleeto/js/route_fuel_calc.js"
+
+app_include_js = ["/assets/fleeto/js/route_fuel_calc.js", "/assets/fleeto/js/vehicle_entry_quick.js"]
 
 fixtures = [
-    {
-        "dt": "Custom Field",
-        "filters": [
-            ["module", "=", "fleeto"]
-        ]
-    },
-    {
-        "dt": "Property Setter",
-        "filters": [
-            ["module", "=", "fleeto"]
-        ]
-    }
+	{"dt": "Custom Field", "filters": [["module", "=", "fleeto"]]},
+	{"dt": "Property Setter", "filters": [["module", "=", "fleeto"]]},
+	{"dt": "Role", "filters": [["name", "in", ["Fleeto User", "Fleeto Manager"]]]},
+	{"dt": "Role Profile", "filters": [["name", "in", ["Fleeto Operations", "Fleeto Administration"]]]},
+	{"dt": "Custom DocPerm", "filters": [["role", "in", ["Fleeto User", "Fleeto Manager"]]]},
 ]
+
+after_migrate = ["fleeto.api.eir_setup.after_migrate"]

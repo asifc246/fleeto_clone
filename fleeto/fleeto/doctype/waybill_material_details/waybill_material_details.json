@@ -1,0 +1,81 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-09-11 16:48:02.788335",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "material",
+  "customer_name",
+  "qty",
+  "pallet_qty",
+  "unique_name",
+  "material_in",
+  "material_out"
+ ],
+ "fields": [
+  {
+   "allow_on_submit": 1,
+   "fieldname": "material",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Material"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Customer Name"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "qty",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Qty"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "pallet_qty",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Pallet Qty"
+  },
+  {
+   "fieldname": "unique_name",
+   "fieldtype": "Data",
+   "label": "Unique Name",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "material_in",
+   "fieldtype": "Check",
+   "label": "Material In",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "material_out",
+   "fieldtype": "Check",
+   "label": "Material Out",
+   "read_only": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-11-09 21:16:07.403709",
+ "modified_by": "Administrator",
+ "module": "fleeto",
+ "name": "Waybill Material Details",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

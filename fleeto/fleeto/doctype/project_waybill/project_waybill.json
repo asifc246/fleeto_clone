@@ -1,0 +1,1115 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "autoname": "PWB-.YYYY.-.#####",
+ "creation": "2026-06-12 19:30:33.335317",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_break_j8n4",
+  "order_number_or_booking_number_search",
+  "booking_number",
+  "posting_date",
+  "posting_time",
+  "naming_series",
+  "project",
+  "customer",
+  "project_name",
+  "customer_po",
+  "cro_number",
+  "yard",
+  "column_break_kkhc",
+  "operation_type",
+  "material_movement",
+  "sales_invoice",
+  "status",
+  "waybill_type",
+  "invoicing_status",
+  "remarks",
+  "cancel_reason",
+  "cancel_reason_detail",
+  "delivery_number",
+  "yard_location",
+  "column_break_thpv",
+  "container_qty",
+  "containers",
+  "company",
+  "operation_template",
+  "shipment_number",
+  "transportion_system_section",
+  "end",
+  "start",
+  "vechie",
+  "table_nrgx",
+  "section_break_fleet",
+  "driver",
+  "driver_name",
+  "truck_driver_assign",
+  "column_break_tiyi",
+  "driver_iqama_number",
+  "driver_phone_number",
+  "driver_salary_code",
+  "column_break_iexc",
+  "outsource_transport",
+  "vehicle",
+  "transporter",
+  "movement_remarks",
+  "is_internal_supplier",
+  "column_break_wtbr",
+  "documents_status",
+  "trailer_type",
+  "section_break_tezx",
+  "weight",
+  "material",
+  "customer_name",
+  "shipment_type",
+  "connected_waybill",
+  "column_break_izjo",
+  "truck_qty",
+  "pallet_qty",
+  "material_details",
+  "goods_details_section",
+  "to_type",
+  "voy",
+  "vessel_departure_date",
+  "column_break_gigt",
+  "shipping_line",
+  "pol",
+  "collection_point",
+  "column_break_lawq",
+  "vessel",
+  "plant",
+  "section_break_klpk",
+  "route_details",
+  "allow_branch_deliveries",
+  "section_break_baoi",
+  "operations",
+  "section_break_branch_deliveries",
+  "route_branch_details",
+  "section_break_zjiu",
+  "total_diesel_cost",
+  "total_trip_amount",
+  "column_break_rlvc",
+  "total_trip_km",
+  "column_break_nqhj",
+  "legs",
+  "amended_from",
+  "section_break_route",
+  "loading_location",
+  "delivery_location",
+  "column_break_vtzx",
+  "odometer_start",
+  "odometer_end",
+  "section_break_kpis",
+  "loading_arrival_time",
+  "loading_departure_time",
+  "column_break_kpis",
+  "delivery_arrival_time",
+  "delivery_departure_time",
+  "total_billable_hours",
+  "column_break_lhhd",
+  "actual_loading_duration",
+  "actual_delivery_duration",
+  "tab_2_tab",
+  "pod_received",
+  "pod_received_by",
+  "pod_received_on",
+  "pod_attachment",
+  "pod_skipped_by",
+  "pod_skipped_on",
+  "bayan",
+  "bayan_document_no",
+  "column_break_jtcp",
+  "fasah",
+  "fash",
+  "provided_by_customer",
+  "column_break_kcer",
+  "attach_image_bnpp",
+  "column_break_elwy",
+  "attach_unmn",
+  "petroapp_section",
+  "petroapp_sync_status",
+  "petroapp_synced_on",
+  "petroapp_response_message",
+  "diesel_adjustment_tab",
+  "diesel_adjustments",
+  "section_break_diesel_balance",
+  "diesel_original",
+  "diesel_extra",
+  "column_break_diesel_balance",
+  "diesel_deduction",
+  "diesel_final",
+  "section_break_trip_money_adjustments",
+  "trip_money_adjustments",
+  "section_break_trip_money_balance",
+  "trip_money_original",
+  "trip_money_extra",
+  "column_break_trip_money_balance",
+  "trip_money_deduction",
+  "trip_money_final",
+  "section_break_expenses",
+  "trip_expenses_html"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_break_j8n4",
+   "fieldtype": "Section Break",
+   "label": "Basic Information"
+  },
+  {
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "hidden": 1,
+   "label": "Naming Series",
+   "options": "PWB-.YYYY.-.#####\nWB-.YYYY.-.#####"
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Customer",
+   "options": "Customer",
+   "reqd": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "customer_po",
+   "fieldtype": "Data",
+   "in_filter": 1,
+   "in_global_search": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Customer PO / Order Number"
+  },
+  {
+   "allow_on_submit": 1,
+   "default": "Create",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "no_copy": 1,
+   "options": "Create\nLoading\nLeave\nArrive\nDelivered\nCanceled\nDamaged\nInvoiced",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "cancel_reason",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Cancel Reason",
+   "no_copy": 1,
+   "options": "\nVehicle Breakdown\nVehicle Total Loss\nVehicle Accident\nOther",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "depends_on": "eval:doc.cancel_reason==\"Other\"",
+   "fieldname": "cancel_reason_detail",
+   "fieldtype": "Small Text",
+   "label": "Cancel Reason Detail",
+   "mandatory_depends_on": "eval:doc.cancel_reason==\"Other\"",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_fleet",
+   "fieldtype": "Section Break",
+   "label": "Fleet & Personnel"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "truck_driver_assign",
+   "fieldtype": "Link",
+   "label": "Fleet Truck Driver Assign",
+   "options": "Fleet Truck Driver Assign",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "vehicle",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Vehicle",
+   "options": "Vehicle",
+   "reqd": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "driver",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Driver",
+   "options": "Driver",
+   "reqd": 1
+  },
+  {
+   "fieldname": "documents_status",
+   "fieldtype": "Select",
+   "label": "Regulatory Documents Status",
+   "options": "Valid\nExpired\nPending Verification",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_route",
+   "fieldtype": "Section Break",
+   "label": "Route & Mileage"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "loading_location",
+   "fieldtype": "Data",
+   "label": "Loading Location (From)"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "delivery_location",
+   "fieldtype": "Data",
+   "label": "Delivery Location (To)"
+  },
+  {
+   "fieldname": "odometer_start",
+   "fieldtype": "Int",
+   "label": "Odometer Start"
+  },
+  {
+   "fieldname": "odometer_end",
+   "fieldtype": "Int",
+   "label": "Odometer End"
+  },
+  {
+   "fieldname": "section_break_kpis",
+   "fieldtype": "Section Break",
+   "label": "Timestamps & KPIs"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "loading_arrival_time",
+   "fieldtype": "Datetime",
+   "label": "Loading Arrival Time",
+   "no_copy": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "loading_departure_time",
+   "fieldtype": "Datetime",
+   "label": "Loading Departure Time",
+   "no_copy": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "actual_loading_duration",
+   "fieldtype": "Float",
+   "label": "Actual Loading Duration (Hours)",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "bayan_document_no",
+   "fieldtype": "Data",
+   "label": "Bayan Document No.",
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_break_kpis",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "delivery_arrival_time",
+   "fieldtype": "Datetime",
+   "label": "Delivery Arrival Time",
+   "no_copy": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "delivery_departure_time",
+   "fieldtype": "Datetime",
+   "label": "Delivery Departure Time",
+   "no_copy": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "actual_delivery_duration",
+   "fieldtype": "Float",
+   "label": "Actual Delivery Duration (Hours)",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "total_billable_hours",
+   "fieldtype": "Float",
+   "label": "Total Billable Hours",
+   "no_copy": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "default": "0",
+   "fieldname": "pod_received",
+   "fieldtype": "Check",
+   "label": "POD Received",
+   "no_copy": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "depends_on": "eval:doc.pod_received",
+   "fieldname": "pod_received_by",
+   "fieldtype": "Link",
+   "label": "POD Received By",
+   "no_copy": 1,
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "depends_on": "eval:doc.pod_received",
+   "fieldname": "pod_received_on",
+   "fieldtype": "Datetime",
+   "label": "POD Received On",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "pod_attachment",
+   "fieldtype": "Attach",
+   "label": "Proof of Delivery (POD)"
+  },
+  {
+   "allow_on_submit": 1,
+   "depends_on": "eval:!doc.pod_received",
+   "fieldname": "pod_skipped_by",
+   "fieldtype": "Link",
+   "label": "POD Skipped By",
+   "no_copy": 1,
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "depends_on": "eval:!doc.pod_received",
+   "fieldname": "pod_skipped_on",
+   "fieldtype": "Datetime",
+   "label": "POD Skipped On",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_expenses",
+   "fieldtype": "Section Break",
+   "label": "Trip expenses"
+  },
+  {
+   "fieldname": "trip_expenses_html",
+   "fieldtype": "HTML",
+   "no_copy": 1
+  },
+  {
+   "fieldname": "amended_from",
+   "fieldtype": "Link",
+   "label": "Amended From",
+   "no_copy": 1,
+   "options": "Project Waybill",
+   "print_hide": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "section_break_klpk",
+   "fieldtype": "Section Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "route_details",
+   "fieldtype": "Table",
+   "label": "Route Details",
+   "options": "Route Details"
+  },
+  {
+   "default": "0",
+   "fetch_from": "project.custom_allow_branch_deliveries",
+   "fieldname": "allow_branch_deliveries",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Allow Branch Deliveries",
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:doc.allow_branch_deliveries",
+   "fieldname": "section_break_branch_deliveries",
+   "fieldtype": "Section Break",
+   "label": "Branch Deliveries"
+  },
+  {
+   "depends_on": "eval:doc.allow_branch_deliveries",
+   "fieldname": "route_branch_details",
+   "fieldtype": "Table",
+   "label": "Branch Deliveries",
+   "options": "Route Branch Detail"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "total_trip_km",
+   "fieldtype": "Int",
+   "label": "Total Trip KM",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "total_diesel_cost",
+   "fieldtype": "Float",
+   "label": "Total Diesel Cost",
+   "precision": "2"
+  },
+  {
+   "fieldname": "section_break_zjiu",
+   "fieldtype": "Section Break",
+   "label": "Totals"
+  },
+  {
+   "fieldname": "column_break_rlvc",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "total_trip_amount",
+   "fieldtype": "Currency",
+   "label": "Total Trip Amount"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "legs",
+   "fieldtype": "Float",
+   "label": "Legs"
+  },
+  {
+   "fieldname": "tab_2_tab",
+   "fieldtype": "Tab Break",
+   "label": "Document Approve"
+  },
+  {
+   "fieldname": "column_break_jtcp",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "attach_image_bnpp",
+   "fieldtype": "Attach Image"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "attach_unmn",
+   "fieldtype": "Attach"
+  },
+  {
+   "fieldname": "column_break_kcer",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "column_break_elwy",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "bayan",
+   "fieldtype": "Attach",
+   "label": "Bayan"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "fasah",
+   "fieldtype": "Attach",
+   "label": "Fasah"
+  },
+  {
+   "fieldname": "project",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Project",
+   "options": "Project"
+  },
+  {
+   "fieldname": "column_break_iexc",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "default": "0",
+   "fieldname": "outsource_transport",
+   "fieldtype": "Check",
+   "label": "Outsource Transport"
+  },
+  {
+   "fieldname": "column_break_kkhc",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "container_qty",
+   "fieldtype": "Int",
+   "label": "Container Qty"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "containers",
+   "fieldtype": "Table",
+   "label": "Containers",
+   "options": "Waybill Container"
+  },
+  {
+   "fieldname": "trailer_type",
+   "fieldtype": "Select",
+   "label": "Trailer Type",
+   "options": "FLAT BED\nREEFER CONTAINER"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "operation_type",
+   "fieldtype": "Select",
+   "label": "Operation Type",
+   "options": "FULL CONTAINER\nEMPTY CONTAINER\nLIQUID\nPOLYMERS\nPLANT_LIVE LOADING\nGENERAL CARGO"
+  },
+  {
+   "allow_on_submit": 1,
+   "default": "Today",
+   "fieldname": "posting_date",
+   "fieldtype": "Date",
+   "label": "Posting Date",
+   "no_copy": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "fash",
+   "fieldtype": "Data",
+   "label": "Fasah NO"
+  },
+  {
+   "allow_on_submit": 1,
+   "default": "0",
+   "fieldname": "provided_by_customer",
+   "fieldtype": "Check",
+   "label": "Provided by Customer"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_break_baoi",
+   "fieldtype": "Section Break",
+   "label": "Operation Template"
+  },
+  {
+   "fieldname": "operations",
+   "fieldtype": "Table",
+   "label": "Operations",
+   "options": "Operations Table"
+  },
+  {
+   "fieldname": "order_number_or_booking_number_search",
+   "fieldtype": "HTML",
+   "label": "Order Number Or Booking Number Search"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "transporter",
+   "fieldtype": "Link",
+   "label": "Transporter",
+   "options": "Supplier"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "movement_remarks",
+   "fieldtype": "Small Text",
+   "label": "Remarks"
+  },
+  {
+   "fieldname": "booking_number",
+   "fieldtype": "Link",
+   "label": "Booking Number",
+   "options": "Sales Order",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fetch_from": "driver.full_name",
+   "fieldname": "driver_name",
+   "fieldtype": "Data",
+   "label": "Driver Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sales_invoice",
+   "fieldtype": "Link",
+   "label": "Sales Invoice",
+   "no_copy": 1,
+   "options": "Sales Invoice",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "invoicing_status",
+   "fieldtype": "Select",
+   "label": "Invoicing Status",
+   "no_copy": 1,
+   "options": "Uninvoiced\nInvoiced\nNon-chargeable"
+  },
+  {
+   "fieldname": "goods_details_section",
+   "fieldtype": "Section Break",
+   "label": "Goods Details"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "to_type",
+   "fieldtype": "Select",
+   "label": "TO Type",
+   "options": "\nExport\nImport\nInland"
+  },
+  {
+   "fieldname": "column_break_gigt",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "shipping_line",
+   "fieldtype": "Link",
+   "label": "Shipping Line",
+   "options": "Project Shipping Line"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "pol",
+   "fieldtype": "Link",
+   "label": "POL",
+   "options": "Project POL"
+  },
+  {
+   "fieldname": "column_break_lawq",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "vessel",
+   "fieldtype": "Link",
+   "label": "Vessel",
+   "options": "Project Vessel"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "plant",
+   "fieldtype": "Link",
+   "label": "PLant",
+   "options": "Project Plant"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Waybill Remarks"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "voy",
+   "fieldtype": "Data",
+   "label": "VOY"
+  },
+  {
+   "fieldname": "column_break_thpv",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "column_break_wtbr",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "column_break_vtzx",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "column_break_lhhd",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "column_break_nqhj",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "operation_template",
+   "fieldtype": "Link",
+   "label": "Operation Template",
+   "options": "Operation Template"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "vessel_departure_date",
+   "fieldtype": "Date",
+   "label": "Vessel Departure Date"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "cro_number",
+   "fieldtype": "Data",
+   "in_filter": 1,
+   "in_global_search": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "CRO Number"
+  },
+  {
+   "fieldname": "section_break_tezx",
+   "fieldtype": "Section Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "weight",
+   "fieldtype": "Float",
+   "label": "Weight"
+  },
+  {
+   "fieldname": "column_break_izjo",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "truck_qty",
+   "fieldtype": "Int",
+   "label": "Truck Qty"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "pallet_qty",
+   "fieldtype": "Int",
+   "label": "Pallet Qty"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "material_details",
+   "fieldtype": "Table",
+   "label": "Material Details",
+   "options": "Waybill Material Details"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "material",
+   "fieldtype": "Data",
+   "label": "Material"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "shipment_type",
+   "fieldtype": "Select",
+   "label": "Shipment Type",
+   "options": "\nPlastic\nIron\nPlant Bulk"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "delivery_number",
+   "fieldtype": "Data",
+   "label": "Sales Order Number"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "shipment_number",
+   "fieldtype": "Data",
+   "label": "Shipment Number"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "label": "Customer Name"
+  },
+  {
+   "fetch_from": "project.project_name",
+   "fieldname": "project_name",
+   "fieldtype": "Data",
+   "in_filter": 1,
+   "in_global_search": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Project Name"
+  },
+  {
+   "fieldname": "column_break_tiyi",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fetch_from": "driver.custom_iqama_number",
+   "fieldname": "driver_iqama_number",
+   "fieldtype": "Data",
+   "label": "Driver Iqama Number"
+  },
+  {
+   "allow_on_submit": 1,
+   "fetch_from": "driver.custom_primary_phone_number",
+   "fieldname": "driver_phone_number",
+   "fieldtype": "Data",
+   "label": "Driver Phone Number"
+  },
+  {
+   "allow_on_submit": 1,
+   "fetch_from": "driver.custom_salary_code",
+   "fieldname": "driver_salary_code",
+   "fieldtype": "Data",
+   "label": "Driver Salary Code"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "yard",
+   "fieldtype": "Select",
+   "label": "Yard"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "yard_location",
+   "fieldtype": "Data",
+   "label": "Yard Location"
+  },
+  {
+   "default": "Now",
+   "fieldname": "posting_time",
+   "fieldtype": "Time",
+   "label": "Posting Time"
+  },
+  {
+   "allow_on_submit": 1,
+   "default": "0",
+   "fetch_from": "transporter.is_internal_supplier",
+   "fieldname": "is_internal_supplier",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Is Internal Supplier"
+  },
+  {
+   "fieldname": "material_movement",
+   "fieldtype": "Select",
+   "label": "Material Movement",
+   "options": "\nMaterial-In\nMaterial-Out\nDirect",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "collection_point",
+   "fieldtype": "Link",
+   "label": "Collection Point",
+   "options": "Fleeto Collection Point"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "connected_waybill",
+   "fieldtype": "Data",
+   "label": "Connected Waybill",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "waybill_type",
+   "fieldtype": "Select",
+   "label": "Waybill Type",
+   "options": "\nNon-chargeable\nChargeable"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "petroapp_section",
+   "fieldtype": "Section Break",
+   "label": "PetroApp"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "petroapp_sync_status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "no_copy": 1,
+   "options": "\nDiesel posted to PetroApp\nFailed",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "petroapp_synced_on",
+   "fieldtype": "Datetime",
+   "label": "Posted On",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "petroapp_response_message",
+   "fieldtype": "Small Text",
+   "label": "Response",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "diesel_adjustment_tab",
+   "fieldtype": "Tab Break",
+   "label": "Trip and Diesel"
+  },
+  {
+   "allow_on_submit": 1,
+   "description": "Add or remove diesel expense.",
+   "fieldname": "diesel_adjustments",
+   "fieldtype": "Table",
+   "label": "Adjustments",
+   "no_copy": 1,
+   "options": "Waybill Diesel Adjustment"
+  },
+  {
+   "fieldname": "section_break_diesel_balance",
+   "fieldtype": "Section Break",
+   "label": "Diesel balance",
+   "no_copy": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "diesel_original",
+   "fieldtype": "Currency",
+   "label": "Original",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "diesel_extra",
+   "fieldtype": "Currency",
+   "label": "Extra",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_diesel_balance",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "diesel_deduction",
+   "fieldtype": "Currency",
+   "label": "Deduction",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "diesel_final",
+   "fieldtype": "Currency",
+   "label": "Final",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_trip_money_adjustments",
+   "fieldtype": "Section Break",
+   "label": "Trip Money Adjustments"
+  },
+  {
+   "allow_on_submit": 1,
+   "description": "Add or remove trip money.",
+   "fieldname": "trip_money_adjustments",
+   "fieldtype": "Table",
+   "label": "Trip Money Adjustments",
+   "no_copy": 1,
+   "options": "Waybill Trip Money Adjustment"
+  },
+  {
+   "fieldname": "section_break_trip_money_balance",
+   "fieldtype": "Section Break",
+   "label": "Trip money balance",
+   "no_copy": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "trip_money_original",
+   "fieldtype": "Currency",
+   "label": "Original",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "trip_money_extra",
+   "fieldtype": "Currency",
+   "label": "Extra",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_trip_money_balance",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "trip_money_deduction",
+   "fieldtype": "Currency",
+   "label": "Deduction",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "trip_money_final",
+   "fieldtype": "Currency",
+   "label": "Final",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "end",
+   "fieldtype": "Date",
+   "label": "End"
+  },
+  {
+   "fieldname": "start",
+   "fieldtype": "Date",
+   "label": "Start"
+  },
+  {
+   "fieldname": "table_nrgx",
+   "fieldtype": "Table",
+   "options": "Sales Invoice Item"
+  },
+  {
+   "fieldname": "vechie",
+   "fieldtype": "Link",
+   "label": "Vechie",
+   "options": "Vehicle"
+  },
+  {
+   "fieldname": "transportion_system_section",
+   "fieldtype": "Section Break",
+   "hidden": 1,
+   "label": "Transportion System"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "is_submittable": 1,
+ "links": [
+  {
+   "link_doctype": "EIR",
+   "link_fieldname": "project_waybill"
+  }
+ ],
+ "modified": "2026-11-19 13:18:12.986397",
+ "modified_by": "Administrator",
+ "module": "fleeto",
+ "name": "Project Waybill",
+ "naming_rule": "By \"Naming Series\" field",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "track_seen": 1,
+ "track_views": 1
+}
