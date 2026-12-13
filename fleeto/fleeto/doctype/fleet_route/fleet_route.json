@@ -57,7 +57,7 @@
    "fieldname": "operation_subtype",
    "fieldtype": "Link",
    "in_list_view": 1,
-   "label": "Operation SubType",
+   "label": "Activity",
    "options": "Operation SubType"
   },
   {

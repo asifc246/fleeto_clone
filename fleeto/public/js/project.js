@@ -158,7 +158,7 @@ function validate_unique_project_transport_route(frm, cdt, cdn, changed_field) {
 	if (duplicates.length) {
 		frappe.msgprint(
 			__(
-				"This route is already on this project with the same operation type and subtype. Choose a different subtype to add it again."
+				"This route is already on this project with the same operation type and activity. Choose a different activity to add it again."
 			)
 		);
 		frappe.model.set_value(

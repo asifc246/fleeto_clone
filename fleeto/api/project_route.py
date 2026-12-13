@@ -397,7 +397,7 @@ def validate_project_routes(doc, method=None):
             )
             frappe.throw(
                 _(
-                    "Route {0} is duplicated on this project for the same operation type and subtype."
+                    "Route {0} is duplicated on this project for the same operation type and activity."
                 ).format(route_name)
             )
 
