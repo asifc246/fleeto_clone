@@ -2486,7 +2486,7 @@ function can_add_diesel_extra_deduction(frm) {
 function diesel_extra_deduction_blocked_message(frm) {
 	if ((frm.doc.status || "").trim() === "Delivered") {
 		return __(
-			"You are not allowed to add, change, or remove diesel Extra or Deduction after Delivered. Only users listed under Diesel Extra / Deduction After Delivered Users in Fleeto Settings may do that."
+			"You are not allowed to add, change, or remove diesel Extra or Deduction after Delivered. Only users listed under Diesel Extra / Deduction After Delivered Users on the Project may do that."
 		);
 	}
 	return __("You are not allowed to add, change, or remove Extra or Deduction on this project.");

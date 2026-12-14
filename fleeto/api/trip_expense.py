@@ -831,6 +831,7 @@ TRIP_MONEY_ON_DEFAULT = "Arrive"
 TRIP_MONEY_ON_OPTIONS = frozenset({"Arrive", "Leave", "Submit", "Delivered"})
 EXPENSE_EXTRA_DEDUCTION_USERS_FIELD = "custom_expense_extra_deduction_users"
 FUTURE_WAYBILL_USERS_FIELD = "custom_future_waybill_users"
+DIESEL_AFTER_DELIVERED_USERS_FIELD = "custom_diesel_extra_after_delivered_users"
 
 
 def get_project_trip_money_on(project: str | None) -> str:
@@ -921,43 +922,38 @@ def waybill_posting_date_is_future(posting_date) -> bool:
 	return getdate(posting_date) > getdate(nowdate())
 
 
-DIESEL_AFTER_DELIVERED_USERS_FIELD = "diesel_extra_after_delivered_users"
-DIESEL_AFTER_DELIVERED_USER_DOCTYPE = "Fleeto Diesel After Delivered User"
-
-
-def get_diesel_extra_after_delivered_allowed_users() -> list[str]:
-	if not frappe.db.exists("DocType", "Fleeto Settings"):
+def get_diesel_extra_after_delivered_allowed_users(project: str | None) -> list[str]:
+	project = (project or "").strip()
+	if not project or not frappe.get_meta("Project").has_field(DIESEL_AFTER_DELIVERED_USERS_FIELD):
 		return []
-	if not frappe.get_meta("Fleeto Settings").has_field(DIESEL_AFTER_DELIVERED_USERS_FIELD):
-		return []
-	if not frappe.db.exists("DocType", DIESEL_AFTER_DELIVERED_USER_DOCTYPE):
+	if not frappe.db.exists("DocType", "Project Expense Allowed User"):
 		return []
 	return frappe.get_all(
-		DIESEL_AFTER_DELIVERED_USER_DOCTYPE,
+		"Project Expense Allowed User",
 		filters={
-			"parent": "Fleeto Settings",
-			"parenttype": "Fleeto Settings",
+			"parent": project,
+			"parenttype": "Project",
 			"parentfield": DIESEL_AFTER_DELIVERED_USERS_FIELD,
 		},
 		pluck="user",
 	)
 
 
-def user_can_add_diesel_extra_after_delivered() -> bool:
+def user_can_add_diesel_extra_after_delivered(project: str | None) -> bool:
 	if frappe.session.user == "Administrator":
 		return True
-	allowed = [u for u in get_diesel_extra_after_delivered_allowed_users() if u]
+	allowed = [u for u in get_diesel_extra_after_delivered_allowed_users(project) if u]
 	if allowed:
 		return frappe.session.user in allowed
 	return "System Manager" in frappe.get_roles()
 
 
-def assert_user_can_add_diesel_extra_after_delivered():
-	if user_can_add_diesel_extra_after_delivered():
+def assert_user_can_add_diesel_extra_after_delivered(project: str | None):
+	if user_can_add_diesel_extra_after_delivered(project):
 		return
 	frappe.throw(
 		_(
-			"You are not allowed to add, change, or remove diesel Extra or Deduction after Delivered. Only users listed under Diesel Extra / Deduction After Delivered Users in Fleeto Settings may do that."
+			"You are not allowed to add, change, or remove diesel Extra or Deduction after Delivered. Only users listed under Diesel Extra / Deduction After Delivered Users on the Project may do that."
 		),
 		title=_("Not Allowed"),
 	)
@@ -965,13 +961,13 @@ def assert_user_can_add_diesel_extra_after_delivered():
 
 def user_can_add_diesel_extra_deduction(project: str | None, waybill_status: str | None) -> bool:
 	if (waybill_status or "").strip() == "Delivered":
-		return user_can_add_diesel_extra_after_delivered()
+		return user_can_add_diesel_extra_after_delivered(project)
 	return user_can_add_extra_deduction(project)
 
 
 def assert_user_can_add_diesel_extra_deduction(project: str | None, waybill_status: str | None):
 	if (waybill_status or "").strip() == "Delivered":
-		assert_user_can_add_diesel_extra_after_delivered()
+		assert_user_can_add_diesel_extra_after_delivered(project)
 		return
 	assert_user_can_add_extra_deduction(project)
 
@@ -999,8 +995,8 @@ def get_project_expense_perm_settings(project: str | None = None, way_bill_name:
 		"allowed_users": allowed_users,
 		"can_add_extra_deduction": can_add_extra,
 		"can_add_diesel_extra_deduction": can_add_diesel,
-		"can_add_diesel_after_delivered": user_can_add_diesel_extra_after_delivered(),
-		"diesel_after_delivered_users": get_diesel_extra_after_delivered_allowed_users(),
+		"can_add_diesel_after_delivered": user_can_add_diesel_extra_after_delivered(project_name),
+		"diesel_after_delivered_users": get_diesel_extra_after_delivered_allowed_users(project_name),
 		"can_submit_future_waybill": user_can_submit_future_waybill(project_name),
 		"waybill_status": waybill_status,
 		"posts_to_petroapp": posts_to_petroapp,

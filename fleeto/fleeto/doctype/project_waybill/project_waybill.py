@@ -3676,7 +3676,7 @@ def _petroapp_route_diesel_posted(way_bill) -> bool:
 def _assert_diesel_petroapp_allowed_after_delivered(way_bill):
 	if (way_bill.status or "").strip() != "Delivered":
 		return
-	assert_user_can_add_diesel_extra_after_delivered()
+	assert_user_can_add_diesel_extra_after_delivered(way_bill.project)
 
 
 def _assert_adjustment_can_post_to_petroapp(way_bill, *, allow_first_route=False):
