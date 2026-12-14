@@ -33,7 +33,11 @@ def _row_operation_type(row) -> str:
 	return _normalize_operation_type(getattr(row, "custom_operation_type", None))
 
 
-def _pick_route_row_by_operation_type(rows, operation_type: str | None = None):
+def _row_operation_subtype(row) -> str:
+	return (getattr(row, "operation_subtype", None) or getattr(row, "activity", None) or "").strip()
+
+
+def _pick_by_operation_type_only(rows, operation_type: str | None = None):
 	rows = list(rows or [])
 	if not rows:
 		return None
@@ -53,6 +57,25 @@ def _pick_route_row_by_operation_type(rows, operation_type: str | None = None):
 	return None
 
 
+def _pick_route_row_by_operation_type(
+	rows, operation_type: str | None = None, operation_subtype: str | None = None
+):
+	rows = list(rows or [])
+	if not rows:
+		return None
+
+	if operation_subtype is not None:
+		wanted_subtype = operation_subtype.strip()
+		subtype_rows = [row for row in rows if _row_operation_subtype(row) == wanted_subtype]
+		if subtype_rows:
+			picked = _pick_by_operation_type_only(subtype_rows, operation_type)
+			if picked:
+				return picked
+
+	return _pick_by_operation_type_only(rows, operation_type)
+
+
+
 def _route_row_matches_operation_type(row, operation_type: str | None = None) -> bool:
 	wanted = _normalize_operation_type(operation_type)
 	if not wanted or not _is_strict_operation_type(wanted):
@@ -61,18 +84,26 @@ def _route_row_matches_operation_type(row, operation_type: str | None = None) ->
 	return (not row_op) or row_op == wanted
 
 
-def _get_project_route_row(project_doc, transport_route: str, operation_type: str | None = None):
+def _get_project_route_row(
+	project_doc,
+	transport_route: str,
+	operation_type: str | None = None,
+	operation_subtype: str | None = None,
+):
 	transport_route = (transport_route or "").strip()
 	rows = [
 		row
 		for row in (project_doc.get(PROJECT_ROUTE_TABLE_FIELD) or [])
 		if (row.transport_route or "").strip() == transport_route
 	]
-	return _pick_route_row_by_operation_type(rows, operation_type)
+	return _pick_route_row_by_operation_type(rows, operation_type, operation_subtype)
 
 
 def _get_project_route_row_for_project(
-	project: str, transport_route: str, operation_type: str | None = None
+	project: str,
+	transport_route: str,
+	operation_type: str | None = None,
+	operation_subtype: str | None = None,
 ):
 	project = (project or "").strip()
 	transport_route = (transport_route or "").strip()
@@ -84,7 +115,9 @@ def _get_project_route_row_for_project(
 
 	if _project_has_route_table_field():
 		project_doc = frappe.get_doc("Project", project)
-		row = _get_project_route_row(project_doc, transport_route, operation_type)
+		row = _get_project_route_row(
+			project_doc, transport_route, operation_type, operation_subtype
+		)
 		if row:
 			return row
 
@@ -109,6 +142,8 @@ def _get_project_route_row_for_project(
 		]
 		if frappe.db.has_column("Fleet Route", "custom_operation_type"):
 			fields.append("custom_operation_type")
+		if frappe.db.has_column("Fleet Route", "operation_subtype"):
+			fields.append("operation_subtype")
 		available = [field for field in fields if frappe.db.has_column("Fleet Route", field)]
 		filters = {
 			"parent": project,
@@ -119,7 +154,7 @@ def _get_project_route_row_for_project(
 		if frappe.db.has_column("Fleet Route", "parentfield"):
 			filters["parentfield"] = PROJECT_ROUTE_TABLE_FIELD
 		rows = frappe.get_all("Fleet Route", filters=filters, fields=available)
-		row = _pick_route_row_by_operation_type(rows, operation_type)
+		row = _pick_route_row_by_operation_type(rows, operation_type, operation_subtype)
 		return frappe._dict(row) if row else None
 
 	return None
@@ -194,9 +229,14 @@ def _get_customer_route_row_for_customer(customer: str, transport_route: str):
 
 
 def get_project_route_billing_amounts(
-	project: str, transport_route: str, operation_type: str | None = None
+	project: str,
+	transport_route: str,
+	operation_type: str | None = None,
+	operation_subtype: str | None = None,
 ) -> dict:
-	row = _get_project_route_row_for_project(project, transport_route, operation_type)
+	row = _get_project_route_row_for_project(
+		project, transport_route, operation_type, operation_subtype
+	)
 	if not row:
 		return {"revenue": 0, "lolo": 0}
 
@@ -231,6 +271,8 @@ def _project_route_payload(row, transport_route: str, custom_calculation: bool =
 			TRANSPORT_ROUTE_DOCTYPE, transport_route, "route_type"
 		)
 
+	operation_subtype = _row_operation_subtype(row)
+
 	return {
 		"transport_route": transport_route,
 		"route_name": route_name or "",
@@ -247,6 +289,8 @@ def _project_route_payload(row, transport_route: str, custom_calculation: bool =
 		"diesel_liters": diesel_liters,
 		"diesel_amount": diesel_amount,
 		"custom_calculation": cint(custom_calculation),
+		"operation_subtype": operation_subtype,
+		"activity": operation_subtype,
 	}
 
 
@@ -375,11 +419,12 @@ def validate_project_routes(doc, method=None):
     if doc.custom_cstatus and doc.custom_cstatus != "Hold":
         doc.status = doc.custom_cstatus
 
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, str]] = set()
 
     for row in doc.get(PROJECT_ROUTE_TABLE_FIELD) or []:
         transport_route = (row.transport_route or "").strip()
-        operation_type = (row.custom_operation_type or "").strip()
+        operation_type = (row.get("custom_operation_type") or "").strip()
+        operation_subtype = (row.get("operation_subtype") or "").strip()
 
         if not transport_route:
             frappe.throw(_("Route is required for each Fleeto project route row."))
@@ -387,18 +432,17 @@ def validate_project_routes(doc, method=None):
         if not frappe.db.exists(TRANSPORT_ROUTE_DOCTYPE, transport_route):
             frappe.throw(_("Transport Route {0} was not found.").format(transport_route))
 
-        route_key = (transport_route, operation_type)
+        route_key = (transport_route, operation_type, operation_subtype)
 
         if route_key in seen:
             route_name = (
                 frappe.db.get_value(TRANSPORT_ROUTE_DOCTYPE, transport_route, "route_name")
                 or transport_route
             )
-            op_label = f" ({operation_type})" if operation_type else ""
             frappe.throw(
-                _("Route {0}{1} is duplicated on this project.").format(
-                    route_name, op_label
-                )
+                _(
+                    "Route {0} is duplicated on this project for the same operation type and activity."
+                ).format(route_name)
             )
 
         seen.add(route_key)
@@ -433,7 +477,7 @@ def global_transport_route_query(doctype, txt, searchfield, start, page_len, fil
     }
 
     # Customer routes stay unique by transport_route. Project allows the same
-    # route again when custom_operation_type differs, so do not exclude there.
+    # route again when operation type or subtype differs, so do not exclude there.
     skip_existing_exclude = parenttype == "Project" or bool((filters.get("project") or "").strip())
     if parent_doc and not skip_existing_exclude and frappe.db.has_column("Fleet Route", "parent"):
         exclude_query = {"parent": parent_doc}
@@ -572,10 +616,17 @@ def get_project_routes(project: str):
 
 
 @frappe.whitelist()
-def get_project_route_rates(project: str, transport_route: str, operation_type: str | None = None):
+def get_project_route_rates(
+	project: str,
+	transport_route: str,
+	operation_type: str | None = None,
+	operation_subtype: str | None = None,
+):
 	project = (project or "").strip()
 	transport_route = (transport_route or "").strip()
 	operation_type = (operation_type or "").strip() or None
+	if operation_subtype is not None:
+		operation_subtype = (operation_subtype or "").strip()
 	if not project or not transport_route:
 		frappe.throw(_("Project and Route are required."))
 
@@ -584,7 +635,9 @@ def get_project_route_rates(project: str, transport_route: str, operation_type: 
 	if not frappe.db.exists(TRANSPORT_ROUTE_DOCTYPE, transport_route):
 		frappe.throw(_("Transport Route {0} not found.").format(transport_route))
 
-	row = _get_project_route_row_for_project(project, transport_route, operation_type)
+	row = _get_project_route_row_for_project(
+		project, transport_route, operation_type, operation_subtype
+	)
 	if not row:
 		if _is_strict_operation_type(operation_type):
 			frappe.throw(

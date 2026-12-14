@@ -3,47 +3,66 @@ from frappe import _
 from frappe.utils import flt
 
 
-def execute(filters=None):
-	if not filters:
-		filters = {}
+GROUP_FIELD_MAP = {
+	"Waybill": "way_bill",
+	"Vehicle": "vehicle",
+	"Creator": "created_by_full_name",
+}
 
-	columns = get_columns()
+
+def execute(filters=None):
+	filters = filters or {}
+	group_by = filters.get("group_by") or "Waybill"
+	columns = get_columns(group_by)
 	raw_data = get_raw_data(filters)
 
-	if filters.get("group_by_creator", 1):
-		data = group_data_by_creator(raw_data)
+	if group_by == "Waybill":
+		data = group_data_by_key(raw_data, "way_bill", _("No Waybill"))
+	elif group_by == "Vehicle":
+		data = group_data_by_key(raw_data, "vehicle", _("Unassigned Vehicle"))
+	elif group_by == "Creator":
+		data = group_data_by_key(raw_data, "created_by_full_name", _("Unknown Creator"))
 	else:
-		data = list(raw_data)
+		data = [dict(row) for row in raw_data]
 		if data:
 			data.append(get_total_row(raw_data))
 
-	report_summary = get_report_summary(raw_data)
-
-	# Return None for chart
-	return columns, data, None, None, report_summary
+	return columns, data, None, None, get_report_summary(raw_data)
 
 
-def get_columns():
-	return [
-		{
-			"label": _("Expense ID"),
-			"fieldname": "name",
-			"fieldtype": "Link",
-			"options": "Fleet Trip Expense",
-			"width": 145,
-		},
-		{
-			"label": _("Posting Date"),
-			"fieldname": "posting_date",
-			"fieldtype": "Date",
-			"width": 105,
-		},
+def get_columns(group_by=None):
+	columns = [
 		{
 			"label": _("Waybill"),
 			"fieldname": "way_bill",
 			"fieldtype": "Link",
 			"options": "Project Waybill",
-			"width": 135,
+			"width": 140,
+		},
+		{
+			"label": _("W - Posting Date"),
+			"fieldname": "waybill_posting_date",
+			"fieldtype": "Date",
+			"width": 120,
+		},
+		{
+			"label": _("Expense"),
+			"fieldname": "expense",
+			"fieldtype": "Link",
+			"options": "Fleet Trip Expense",
+			"width": 150,
+		},
+		{
+			"label": _("E - Posting Date"),
+			"fieldname": "posting_date",
+			"fieldtype": "Date",
+			"width": 120,
+		},
+		{
+			"label": _("Type"),
+			"fieldname": "expense_kind",
+			"fieldtype": "Data",
+			"width": 110,
 		},
 		{
 			"label": _("Vehicle"),
@@ -53,56 +72,57 @@ def get_columns():
 			"width": 110,
 		},
 		{
-			"label": _("Driver Full Name"),
+			"label": _("Driver"),
 			"fieldname": "driver_full_name",
 			"fieldtype": "Data",
-			"width": 170,
+			"width": 150,
 		},
 		{
-			"label": _("Diesel Amount"),
+			"label": _("Amount"),
 			"fieldname": "amount",
 			"fieldtype": "Currency",
 			"options": "currency",
-			"width": 125,
+			"width": 115,
+		},
+		{
+			"label": _("JE Total"),
+			"fieldname": "je_total",
+			"fieldtype": "Currency",
+			"options": "currency",
+			"width": 115,
+		},
+		{
+			"label": _("Journal Entry"),
+			"fieldname": "journal_entry",
+			"fieldtype": "Link",
+			"options": "Journal Entry",
+			"width": 140,
 		},
 		{
 			"label": _("Paid Amount"),
 			"fieldname": "paid_amount",
 			"fieldtype": "Currency",
 			"options": "currency",
-			"width": 120,
+			"width": 115,
 		},
 		{
 			"label": _("Outstanding"),
 			"fieldname": "outstanding_amount",
 			"fieldtype": "Currency",
 			"options": "currency",
-			"width": 120,
+			"width": 115,
 		},
 		{
 			"label": _("Payment Status"),
 			"fieldname": "payment_status",
 			"fieldtype": "Data",
-			"width": 115,
+			"width": 110,
 		},
 		{
 			"label": _("Created By"),
 			"fieldname": "created_by_full_name",
 			"fieldtype": "Data",
-			"width": 160,
-		},
-		{
-			"label": _("Paid By"),
-			"fieldname": "paid_by_full_name",
-			"fieldtype": "Data",
-			"width": 160,
-		},
-		{
-			"label": _("Payment Ref"),
-			"fieldname": "payment_ref",
-			"fieldtype": "Dynamic Link",
-			"options": "payment_ref_type",
-			"width": 130,
+			"width": 140,
 		},
 		{
 			"label": _("Project"),
@@ -113,49 +133,79 @@ def get_columns():
 		},
 	]
 
+	first_field = GROUP_FIELD_MAP.get(group_by)
+	if not first_field:
+		return columns
+
+	first_col = None
+	rest = []
+	for col in columns:
+		if col["fieldname"] == first_field and first_col is None:
+			first_col = col
+		else:
+			rest.append(col)
+	return [first_col, *rest] if first_col else columns
+
 
 def get_conditions(filters):
-	conditions = ["fte.docstatus < 2", "fte.expense_type = 'Diesel'"]
+	conditions = [
+		"fte.docstatus < 2",
+		"fte.expense_type = 'Diesel'",
+		"(fte.status IS NULL OR fte.status != 'Cancelled')",
+	]
 	values = {}
 
 	if filters.get("company"):
 		conditions.append("fte.company = %(company)s")
 		values["company"] = filters.get("company")
 
-	if filters.get("from_date"):
-		conditions.append("fte.posting_date >= %(from_date)s")
-		values["from_date"] = filters.get("from_date")
-
-	if filters.get("to_date"):
-		conditions.append("fte.posting_date <= %(to_date)s")
-		values["to_date"] = filters.get("to_date")
-
-	if filters.get("vehicle"):
-		conditions.append("fte.vehicle = %(vehicle)s")
-		values["vehicle"] = filters.get("vehicle")
-
-	if filters.get("driver_full_name"):
-		conditions.append("d.full_name LIKE %(driver_full_name)s")
-		values["driver_full_name"] = f"%{filters.get('driver_full_name')}%"
-
-	if filters.get("created_by_full_name"):
-		conditions.append("u_create.full_name LIKE %(created_by_full_name)s")
-		values["created_by_full_name"] = f"%{filters.get('created_by_full_name')}%"
-
-	if filters.get("payment_status"):
-		conditions.append("fte.payment_status = %(payment_status)s")
-		values["payment_status"] = filters.get("payment_status")
+	date_basis = (filters.get("date_basis") or "Expense").strip()
+	if date_basis == "Waybill":
+		if filters.get("waybill_from_date"):
+			conditions.append("pw.posting_date >= %(waybill_from_date)s")
+			values["waybill_from_date"] = filters.get("waybill_from_date")
+		if filters.get("waybill_to_date"):
+			conditions.append("pw.posting_date <= %(waybill_to_date)s")
+			values["waybill_to_date"] = filters.get("waybill_to_date")
+	else:
+		if filters.get("from_date"):
+			conditions.append("fte.posting_date >= %(from_date)s")
+			values["from_date"] = filters.get("from_date")
+		if filters.get("to_date"):
+			conditions.append("fte.posting_date <= %(to_date)s")
+			values["to_date"] = filters.get("to_date")
 
 	if filters.get("way_bill"):
 		conditions.append("fte.way_bill = %(way_bill)s")
 		values["way_bill"] = filters.get("way_bill")
 
+	if filters.get("created_by_full_name"):
+		conditions.append("fte.owner = %(created_by_full_name)s")
+		values["created_by_full_name"] = filters.get("created_by_full_name")
+
+	if filters.get("payment_status"):
+		conditions.append("fte.payment_status = %(payment_status)s")
+		values["payment_status"] = filters.get("payment_status")
+
+	if filters.get("vehicle"):
+		conditions.append(
+			"(fte.vehicle = %(vehicle)s OR ((fte.vehicle IS NULL OR fte.vehicle = '') AND pw.vehicle = %(vehicle)s))"
+		)
+		values["vehicle"] = filters.get("vehicle")
+
+	if filters.get("driver_full_name"):
+		conditions.append(
+			"(fte.driver = %(driver_full_name)s OR ((fte.driver IS NULL OR fte.driver = '') AND pw.driver = %(driver_full_name)s))"
+		)
+		values["driver_full_name"] = filters.get("driver_full_name")
+
 	if filters.get("project"):
-		conditions.append("fte.project = %(project)s")
+		conditions.append(
+			"(fte.project = %(project)s OR ((fte.project IS NULL OR fte.project = '') AND pw.project = %(project)s))"
+		)
 		values["project"] = filters.get("project")
 
-	condition_str = f"WHERE {' AND '.join(conditions)}"
-	return condition_str, values
+	return " AND ".join(conditions), values
 
 
 def get_raw_data(filters):
@@ -221,66 +271,80 @@ def group_data_by_creator(raw_data):
 
 	grouped = OrderedDict()
 	for row in raw_data:
-		creator = row.get("created_by_full_name") or _("System / Unknown")
-		grouped.setdefault(creator, []).append(row)
+		grouped.setdefault(row.get(group_key) or default_label, []).append(row)
 
 	final_data = []
-
-	for creator_name, items in grouped.items():
-		subtotal_amount = sum(flt(item.get("amount")) for item in items)
-		subtotal_paid = sum(flt(item.get("paid_amount")) for item in items)
-		subtotal_outstanding = sum(flt(item.get("outstanding_amount")) for item in items)
+	for group_title, items in grouped.items():
+		totals = _money_fields(items)
 		currency = items[0].get("currency") if items else ""
-
-		# Parent subtotal row
-		final_data.append(
-			{
-				"name": f"<b>{creator_name} ({len(items)})</b>",
-				"created_by_full_name": f"<b>{creator_name}</b>",
-				"amount": subtotal_amount,
-				"paid_amount": subtotal_paid,
-				"outstanding_amount": subtotal_outstanding,
-				"currency": currency,
-				"indent": 0,
-				"has_value": True,
-			}
+		waybill_count = len(
+			{(row.get("way_bill") or "").strip() for row in items if (row.get("way_bill") or "").strip()}
 		)
+		waybill_dates = sorted(
+			{row.get("waybill_posting_date") for row in items if row.get("waybill_posting_date")}
+		)
+		header_waybill_date = None
+		if group_key == "way_bill":
+			header_waybill_date = items[0].get("waybill_posting_date")
+		elif len(waybill_dates) == 1:
+			header_waybill_date = waybill_dates[0]
 
-		# Child transaction rows
+		header = {
+			"name": f"{group_title}_header",
+			"way_bill": (
+				group_title if group_key == "way_bill" else _("{0} waybill(s)").format(waybill_count)
+			),
+			"waybill_posting_date": header_waybill_date,
+			"expense": _("{0} expense(s)").format(len(items)),
+			"posting_date": None,
+			"expense_kind": "",
+			"vehicle": items[0].get("vehicle") or "",
+			"driver_full_name": items[0].get("driver_full_name") or "",
+			"journal_entry": None,
+			"payment_status": "",
+			"created_by_full_name": "",
+			"project": items[0].get("project") or "",
+			"currency": currency,
+			"indent": 0,
+			"is_group_header": 1,
+			"has_value": True,
+			**totals,
+		}
+		if group_key == "vehicle":
+			header["vehicle"] = group_title
+		elif group_key == "created_by_full_name":
+			header["created_by_full_name"] = group_title
+		final_data.append(header)
 		for item in items:
-			child_row = dict(item)
-			child_row["indent"] = 1
-			final_data.append(child_row)
+			child = dict(item)
+			child["indent"] = 1
+			final_data.append(child)
 
-	# Append bottom Grand Total row
 	final_data.append(get_total_row(raw_data))
-
 	return final_data
 
 
 def get_total_row(raw_data):
-	total_amount = sum(flt(row.get("amount")) for row in raw_data)
-	total_paid = sum(flt(row.get("paid_amount")) for row in raw_data)
-	total_outstanding = sum(flt(row.get("outstanding_amount")) for row in raw_data)
+	totals = _money_fields(raw_data)
 	currency = raw_data[0].get("currency") if raw_data else ""
-
 	return {
-		"name": f"<b>{_('Total')}</b>",
+		"name": "grand_total_row",
+		"way_bill": _("Total"),
+		"waybill_posting_date": None,
+		"expense": "",
 		"posting_date": None,
-		"way_bill": "",
+		"expense_kind": "",
 		"vehicle": "",
 		"driver_full_name": "",
-		"amount": total_amount,
-		"paid_amount": total_paid,
-		"outstanding_amount": total_outstanding,
+		"journal_entry": None,
 		"payment_status": "",
 		"created_by_full_name": "",
-		"paid_by_full_name": "",
-		"payment_ref": "",
 		"project": "",
 		"currency": currency,
 		"indent": 0,
+		"is_total_row": 1,
 		"has_value": True,
+		**totals,
 	}
 
 
@@ -288,35 +352,46 @@ def get_report_summary(data):
 	if not data:
 		return []
 
-	total_diesel = sum(flt(row.get("amount")) for row in data)
-	total_paid = sum(flt(row.get("paid_amount")) for row in data)
-	total_outstanding = sum(flt(row.get("outstanding_amount")) for row in data)
+	totals = _money_fields(data)
+	waybills = {(r.get("way_bill") or "").strip() for r in data if (r.get("way_bill") or "").strip()}
 	currency = data[0].get("currency") if data else ""
 
 	return [
 		{
-			"value": total_diesel,
-			"label": _("Total Diesel"),
+			"value": totals["amount"],
+			"label": _("Total Amount"),
 			"datatype": "Currency",
 			"currency": currency,
 		},
 		{
-			"value": total_paid,
+			"value": totals["je_total"],
+			"label": _("JE Total"),
+			"datatype": "Currency",
+			"currency": currency,
+			"indicator": "Blue",
+		},
+		{
+			"value": totals["paid_amount"],
 			"label": _("Total Paid"),
 			"datatype": "Currency",
 			"currency": currency,
 			"indicator": "Green",
 		},
 		{
-			"value": total_outstanding,
+			"value": totals["outstanding_amount"],
 			"label": _("Total Outstanding"),
 			"datatype": "Currency",
 			"currency": currency,
-			"indicator": "Orange" if total_outstanding > 0 else "Green",
+			"indicator": "Orange" if totals["outstanding_amount"] > 0 else "Green",
 		},
 		{
 			"value": len(data),
-			"label": _("Count"),
+			"label": _("Expense Count"),
+			"datatype": "Int",
+		},
+		{
+			"value": len(waybills),
+			"label": _("Waybill Count"),
 			"datatype": "Int",
 		},
 	]

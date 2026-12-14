@@ -2,7 +2,7 @@
  "actions": [],
  "allow_rename": 1,
  "autoname": "PWB-.YYYY.-.#####",
- "creation": "2026-11-17 12:04:13.038137",
+ "creation": "2026-06-12 19:30:33.335317",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -37,11 +37,13 @@
   "operation_template",
   "shipment_number",
   "transportion_system_section",
-  "start",
   "end",
   "monthly_items",
   "container_chargeable_items",
   "chargeable_route_details",
+  "start",
+  "vechie",
+  "table_nrgx",
   "section_break_fleet",
   "driver",
   "driver_name",
@@ -579,7 +581,7 @@
    "fieldname": "operation_type",
    "fieldtype": "Select",
    "label": "Operation Type",
-   "options": "FULL CONTAINER\nEMPTY CONTAINER\nLIQUID\nPOLYMERS\nPLANT_LIVE LOADING"
+   "options": "FULL CONTAINER\nEMPTY CONTAINER\nLIQUID\nPOLYMERS\nPLANT_LIVE LOADING\nGENERAL CARGO"
   },
   {
    "allow_on_submit": 1,
@@ -1063,16 +1065,27 @@
    "read_only": 1
   },
   {
-   "allow_on_submit": 1,
    "fieldname": "end",
    "fieldtype": "Date",
-   "label": "Closing Date"
+   "label": "Closing Date",
+   "allow_on_submit": 1
   },
   {
-   "allow_on_submit": 1,
    "fieldname": "start",
    "fieldtype": "Date",
-   "label": "Start"
+   "label": "Start",
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "table_nrgx",
+   "fieldtype": "Table",
+   "options": "Sales Invoice Item"
+  },
+  {
+   "fieldname": "vechie",
+   "fieldtype": "Link",
+   "label": "Vechie",
+   "options": "Vehicle"
   },
   {
    "fieldname": "transportion_system_section",
@@ -1111,7 +1124,7 @@
    "link_fieldname": "project_waybill"
   }
  ],
- "modified": "2026-11-23 22:09:06.625046",
+ "modified": "2026-12-14 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",

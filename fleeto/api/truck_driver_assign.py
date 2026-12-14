@@ -107,7 +107,6 @@ def sync_trip_allocation(
 
 # 	sync_live_project_for_way_bill(way_bill, pending_way_bill=pending_way_bill)
 
-
 def sync_trip_allocation_for_way_bill(way_bill, previous=None):
 	pending_way_bill = None
 	if getattr(way_bill, "name", None):
@@ -135,7 +134,6 @@ def sync_trip_allocation_for_way_bill(way_bill, previous=None):
 			_restore_fleet_live_project(driver=previous_driver)
 
 	sync_live_project_for_way_bill(way_bill, pending_way_bill=pending_way_bill)
-
 
 def _restore_fleet_live_project(vehicle: str | None = None, driver: str | None = None):
 	"""A vehicle/driver was taken off a waybill: put its live project back to its
@@ -621,9 +619,7 @@ def sync_live_project_for_way_bill(way_bill, pending_way_bill: tuple[str, str] |
 	if not live_project:
 		return
 
-	vehicle = (
-		None if cint(getattr(way_bill, "outsource_transport", 0)) else getattr(way_bill, "vehicle", None)
-	)
+	vehicle = None if cint(getattr(way_bill, "outsource_transport", 0)) else getattr(way_bill, "vehicle", None)
 	_set_live_project_on_fleet(
 		vehicle=vehicle,
 		driver=getattr(way_bill, "driver", None),

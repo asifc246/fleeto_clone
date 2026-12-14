@@ -1,7 +1,7 @@
 import frappe
 from erpnext.accounts.utils import get_currency_precision
 from frappe import _
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, getdate, nowdate
 
 
 def _normalize_expense_type(value: str) -> str:
@@ -281,6 +281,23 @@ def _get_vehicle_dimension_field() -> str | None:
 	)
 
 
+def _get_busnies_line_dimension_field() -> str | None:
+	return frappe.db.get_value(
+		"Accounting Dimension",
+		{"document_type": "Busnies line", "disabled": 0},
+		"fieldname",
+	)
+
+
+def _get_project_busnies_line(project: str | None) -> str | None:
+	project = (project or "").strip()
+	if not project:
+		return None
+	if not frappe.get_meta("Project").has_field("custom_busnies_line"):
+		return None
+	return (frappe.db.get_value("Project", project, "custom_busnies_line") or "").strip() or None
+
+
 def _apply_driver_dimension(row, driver: str, driver_field: str | None):
 	if driver_field and driver:
 		row.set(driver_field, driver)
@@ -289,6 +306,11 @@ def _apply_driver_dimension(row, driver: str, driver_field: str | None):
 def _apply_vehicle_dimension(row, vehicle: str, vehicle_field: str | None):
 	if vehicle_field and vehicle:
 		row.set(vehicle_field, vehicle)
+
+
+def _apply_busnies_line_dimension(row, busnies_line: str | None, busnies_line_field: str | None):
+	if busnies_line_field and busnies_line:
+		row.set(busnies_line_field, busnies_line)
 
 
 def get_driver_accounting_details(driver: str) -> dict:
@@ -391,10 +413,17 @@ def apply_project_cost_center_on_expense_claim(doc, method=None):
 
 	cost_center = _get_project_default_cost_center(project)
 	doc.cost_center = cost_center
+	busnies_line = _get_project_busnies_line(project)
+	busnies_line_field = _get_busnies_line_dimension_field()
+	if busnies_line and busnies_line_field and doc.meta.has_field(busnies_line_field):
+		doc.set(busnies_line_field, busnies_line)
+	detail_meta = frappe.get_meta("Expense Claim Detail")
 	for row in doc.get("expenses") or []:
 		row.cost_center = cost_center
 		if not (row.project or "").strip():
 			row.project = project
+		if busnies_line and busnies_line_field and detail_meta.has_field(busnies_line_field):
+			row.set(busnies_line_field, busnies_line)
 
 
 def _expense_claim_waybill_field() -> str | None:
@@ -537,6 +566,8 @@ def _create_expense_claim_from_way_bill(way_bill, amount, expense_type: str, rem
 		description = _("Trip money deduction")
 	vehicle = (way_bill.vehicle or "").strip()
 	vehicle_field = _get_vehicle_dimension_field()
+	busnies_line = _get_project_busnies_line(project)
+	busnies_line_field = _get_busnies_line_dimension_field()
 
 	claim = frappe.new_doc("Expense Claim")
 	claim.employee = employee
@@ -552,6 +583,8 @@ def _create_expense_claim_from_way_bill(way_bill, amount, expense_type: str, rem
 	claim.set(waybill_field, way_bill.name)
 	if vehicle_field and vehicle and claim.meta.has_field(vehicle_field):
 		claim.set(vehicle_field, vehicle)
+	if busnies_line and busnies_line_field and claim.meta.has_field(busnies_line_field):
+		claim.set(busnies_line_field, busnies_line)
 
 	row = claim.append("expenses", {})
 	row.expense_date = frappe.utils.today()
@@ -567,6 +600,8 @@ def _create_expense_claim_from_way_bill(way_bill, amount, expense_type: str, rem
 	detail_meta = frappe.get_meta("Expense Claim Detail")
 	if vehicle_field and vehicle and detail_meta.has_field(vehicle_field):
 		row.set(vehicle_field, vehicle)
+	if busnies_line and busnies_line_field and detail_meta.has_field(busnies_line_field):
+		row.set(busnies_line_field, busnies_line)
 
 	claim.flags.ignore_permissions = True
 	claim.insert()
@@ -795,6 +830,8 @@ TRIP_MONEY_ON_FIELD = "custom_trip_money_on"
 TRIP_MONEY_ON_DEFAULT = "Arrive"
 TRIP_MONEY_ON_OPTIONS = frozenset({"Arrive", "Leave", "Submit", "Delivered"})
 EXPENSE_EXTRA_DEDUCTION_USERS_FIELD = "custom_expense_extra_deduction_users"
+FUTURE_WAYBILL_USERS_FIELD = "custom_future_waybill_users"
+DIESEL_AFTER_DELIVERED_USERS_FIELD = "custom_diesel_extra_after_delivered_users"
 
 
 def get_project_trip_money_on(project: str | None) -> str:
@@ -837,26 +874,131 @@ def assert_user_can_add_extra_deduction(project: str | None):
 	if user_can_add_extra_deduction(project):
 		return
 	frappe.throw(
-		_("You are not allowed to add Extra or Deduction on this project."),
+		_("You are not allowed to add, change, or remove Extra or Deduction on this project."),
 		title=_("Not Allowed"),
 	)
+
+
+def get_project_future_waybill_allowed_users(project: str | None) -> list[str]:
+	project = (project or "").strip()
+	if not project or not frappe.get_meta("Project").has_field(FUTURE_WAYBILL_USERS_FIELD):
+		return []
+	if not frappe.db.exists("DocType", "Project Expense Allowed User"):
+		return []
+	return frappe.get_all(
+		"Project Expense Allowed User",
+		filters={
+			"parent": project,
+			"parenttype": "Project",
+			"parentfield": FUTURE_WAYBILL_USERS_FIELD,
+		},
+		pluck="user",
+	)
+
+
+def user_can_submit_future_waybill(project: str | None) -> bool:
+	allowed = [u for u in get_project_future_waybill_allowed_users(project) if u]
+	if allowed:
+		return frappe.session.user in allowed
+	if frappe.session.user == "Administrator":
+		return True
+	return "System Manager" in frappe.get_roles()
+
+
+def assert_user_can_submit_future_waybill(project: str | None):
+	if user_can_submit_future_waybill(project):
+		return
+	frappe.throw(
+		_(
+			"You are not allowed to submit a Project Waybill with a future posting date. Only users listed under Allowed Future Waybill Users on the Project may do that."
+		),
+		title=_("Not Allowed"),
+	)
+
+
+def waybill_posting_date_is_future(posting_date) -> bool:
+	if not posting_date:
+		return False
+	return getdate(posting_date) > getdate(nowdate())
+
+
+def get_diesel_extra_after_delivered_allowed_users(project: str | None) -> list[str]:
+	project = (project or "").strip()
+	if not project or not frappe.get_meta("Project").has_field(DIESEL_AFTER_DELIVERED_USERS_FIELD):
+		return []
+	if not frappe.db.exists("DocType", "Project Expense Allowed User"):
+		return []
+	return frappe.get_all(
+		"Project Expense Allowed User",
+		filters={
+			"parent": project,
+			"parenttype": "Project",
+			"parentfield": DIESEL_AFTER_DELIVERED_USERS_FIELD,
+		},
+		pluck="user",
+	)
+
+
+def user_can_add_diesel_extra_after_delivered(project: str | None) -> bool:
+	if frappe.session.user == "Administrator":
+		return True
+	allowed = [u for u in get_diesel_extra_after_delivered_allowed_users(project) if u]
+	if allowed:
+		return frappe.session.user in allowed
+	return "System Manager" in frappe.get_roles()
+
+
+def assert_user_can_add_diesel_extra_after_delivered(project: str | None):
+	if user_can_add_diesel_extra_after_delivered(project):
+		return
+	frappe.throw(
+		_(
+			"You are not allowed to add, change, or remove diesel Extra or Deduction after Delivered. Only users listed under Diesel Extra / Deduction After Delivered Users on the Project may do that."
+		),
+		title=_("Not Allowed"),
+	)
+
+
+def user_can_add_diesel_extra_deduction(project: str | None, waybill_status: str | None) -> bool:
+	if (waybill_status or "").strip() == "Delivered":
+		return user_can_add_diesel_extra_after_delivered(project)
+	return user_can_add_extra_deduction(project)
+
+
+def assert_user_can_add_diesel_extra_deduction(project: str | None, waybill_status: str | None):
+	if (waybill_status or "").strip() == "Delivered":
+		assert_user_can_add_diesel_extra_after_delivered(project)
+		return
+	assert_user_can_add_extra_deduction(project)
 
 
 @frappe.whitelist()
 def get_project_expense_perm_settings(project: str | None = None, way_bill_name: str | None = None):
 	project_name = (project or "").strip()
 	way_bill_name = (way_bill_name or "").strip()
+	waybill_status = ""
 	if not project_name and way_bill_name:
 		project_name = (frappe.db.get_value("Project Waybill", way_bill_name, "project") or "").strip()
+	if way_bill_name and frappe.db.exists("Project Waybill", way_bill_name):
+		waybill_status = (
+			frappe.db.get_value("Project Waybill", way_bill_name, "status") or ""
+		).strip()
 	allowed_users = get_project_extra_deduction_allowed_users(project_name)
 	posts_to_petroapp = 0
 	if project_name and frappe.get_meta("Project").has_field("custom_post_to_petroapp"):
 		posts_to_petroapp = cint(frappe.db.get_value("Project", project_name, "custom_post_to_petroapp") or 0)
+	can_add_extra = user_can_add_extra_deduction(project_name)
+	can_add_diesel = user_can_add_diesel_extra_deduction(project_name, waybill_status)
 	return {
 		"project": project_name,
 		"trip_money_on": get_project_trip_money_on(project_name),
 		"allowed_users": allowed_users,
-		"can_add_extra_deduction": user_can_add_extra_deduction(project_name),
+		"can_add_extra_deduction": can_add_extra,
+		"can_add_diesel_extra_deduction": can_add_diesel,
+		"can_add_diesel_after_delivered": user_can_add_diesel_extra_after_delivered(project_name),
+		"diesel_after_delivered_users": get_diesel_extra_after_delivered_allowed_users(project_name),
+		"can_submit_future_waybill": user_can_submit_future_waybill(project_name),
+		"waybill_status": waybill_status,
 		"posts_to_petroapp": posts_to_petroapp,
 		"session_user": frappe.session.user,
 	}
@@ -985,6 +1127,8 @@ def _append_journal_row(
 	driver_field: str | None = None,
 	vehicle: str | None = None,
 	vehicle_field: str | None = None,
+	busnies_line: str | None = None,
+	busnies_line_field: str | None = None,
 	party_type: str | None = None,
 	party: str | None = None,
 	apply_dimensions: bool = True,
@@ -1002,6 +1146,7 @@ def _append_journal_row(
 	if apply_dimensions:
 		_apply_driver_dimension(row, driver, driver_field)
 		_apply_vehicle_dimension(row, vehicle, vehicle_field)
+		_apply_busnies_line_dimension(row, busnies_line, busnies_line_field)
 		if project:
 			row.project = project
 		if cost_center:
@@ -1042,6 +1187,8 @@ def _create_journal_entry(trip_expense, way_bill):
 		)
 
 	vehicle_field = _get_vehicle_dimension_field()
+	busnies_line = _get_project_busnies_line(project)
+	busnies_line_field = _get_busnies_line_dimension_field()
 	fleet_remark = _get_way_bill_expense_remark(way_bill)
 	row_remark = (trip_expense.remarks or "").strip() or fleet_remark or expense_type
 
@@ -1074,6 +1221,8 @@ def _create_journal_entry(trip_expense, way_bill):
 		cost_center=cost_center,
 		vehicle=vehicle,
 		vehicle_field=vehicle_field,
+		busnies_line=busnies_line,
+		busnies_line_field=busnies_line_field,
 		apply_dimensions=True,
 	)
 

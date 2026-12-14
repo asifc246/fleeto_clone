@@ -32,6 +32,11 @@ DIESEL_EXPENSE_TYPE = "Diesel"
 # (used by the Excel column picker so hidden columns can still be exported)
 ALL_OPTIONAL_COLUMNS = {"show_material_columns": 1, "show_revenue_lolo": 1}
 
+# Excel number formats for date / time columns of the export
+EXCEL_DATE_FORMAT = "dd-mm-yyyy"
+EXCEL_TIME_FORMAT = "hh:mm:ss"
+EXCEL_DATETIME_FORMAT = "dd-mm-yyyy hh:mm:ss"
+
 
 def can_view_dashboard():
 	"""Dashboard cards are hidden for everyone except the role set in
@@ -278,6 +283,12 @@ def get_columns(filters=None):
 			"hidden": hide_shipping_line,
 		},
 		{
+			"label": _("Remarks"),
+			"fieldname": "remarks",
+			"fieldtype": "Data",
+			"width": 250,
+		},
+		{
 			"label": _("Vessel"),
 			"fieldname": "vessel",
 			"fieldtype": "Data",
@@ -323,6 +334,12 @@ def get_columns(filters=None):
 			"width": 120,
 		},
 		{"label": _("Transporter"), "fieldname": "transporter_name", "fieldtype": "Data", "width": 220},
+		{
+			"label": _("Movement Remarks"),
+			"fieldname": "movement_remarks",
+			"fieldtype": "Data",
+			"width": 250,
+		},
 		{"label": _("Trailer Type"), "fieldname": "trailer_type", "fieldtype": "Data", "width": 110},
 		{"label": _("Assignment Type"), "fieldname": "assignment_type", "fieldtype": "Data", "width": 130},
 		{"label": _("Bayan Number"), "fieldname": "bayan_number", "fieldtype": "Data", "width": 110},
@@ -410,6 +427,8 @@ def get_columns(filters=None):
 			"width": 110,
 			"hidden": hide_rev_lolo,
 		},
+		
+		
 	]
 
 
@@ -598,6 +617,8 @@ def get_data(filters, needed_fields=None):
 	plant_expr = "pw.plant" if pw_meta.has_field("plant") else "NULL"
 	vessel_dep_expr = "pw.vessel_departure_date" if pw_meta.has_field("vessel_departure_date") else "NULL"
 	invoicing_status_expr = "pw.invoicing_status" if pw_meta.has_field("invoicing_status") else "NULL"
+	remarks_expr = "pw.remarks" if pw_meta.has_field("remarks") else "NULL"
+	movement_remarks_expr = "pw.movement_remarks" if pw_meta.has_field("movement_remarks") else "NULL"
 
 	driver_iqama_expr = (
 		"pw.driver_iqama_number"
@@ -829,7 +850,9 @@ def get_data(filters, needed_fields=None):
 			pw.total_trip_amount AS total_trip_amount,
 			pw.total_diesel_cost AS total_diesel_cost,
 			NULL AS trip_amount_status,
-			NULL AS diesel_money_status
+			NULL AS diesel_money_status,
+			{remarks_expr} AS remarks,
+			{movement_remarks_expr} AS movement_remarks
 		FROM `tabProject Waybill` pw
 		LEFT JOIN `tabDriver` drv ON drv.name = pw.driver
 		LEFT JOIN `tabVehicle` veh ON veh.name = pw.vehicle
@@ -1264,6 +1287,15 @@ def export_styled_excel(filters=None, columns=None):
 			align, fmt = right_align, "#,##0.00"
 		elif ftype == "Int":
 			align, fmt = center_align, "#,##0"
+		elif ftype == "Date":
+			# the style array copied onto each cell replaces openpyxl's automatic date format,
+			# so without an explicit format Excel shows the raw serial number (e.g. 46344)
+			align, fmt = left_align, EXCEL_DATE_FORMAT
+		elif ftype == "Time":
+			# MySQL TIME comes back as timedelta = fraction of a day (e.g. 0.6159...)
+			align, fmt = left_align, EXCEL_TIME_FORMAT
+		elif ftype == "Datetime":
+			align, fmt = left_align, EXCEL_DATETIME_FORMAT
 		else:
 			align, fmt = left_align, None
 		regular_styles.append(make_style(align=align, fmt=fmt))
