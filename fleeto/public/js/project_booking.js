@@ -15,7 +15,8 @@ const STANDARD_ACTIVITIES = [
     "Full Delivery",
     "Port Shuttling",
     "Pull Out",
-    "Live Loading"
+    "Live Loading",
+    "Backload"
 ];
 
 
@@ -32,7 +33,8 @@ const ALL_ACTIVITIES = [
     "Damage Delivery",
     "Damage Return",
     "Damage Repair",
-    "Live Loading"
+    "Live Loading",
+    "Backload"
 ];
 
 const MATERIAL_ACTIVITIES = ["", "Inbound", "Outbound", "Direct"];

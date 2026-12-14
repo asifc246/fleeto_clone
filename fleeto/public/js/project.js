@@ -468,6 +468,7 @@ async function render_project_pricing_ui(frm) {
 		"Damage Return",
 		"Damage Repair",
 		"Live Loading",
+		"Backload",
 	]
 		.map((a) => `<option value="${a}">${a}</option>`)
 		.join("");
@@ -664,6 +665,7 @@ async function render_project_pricing_ui(frm) {
 				"Damage Return",
 				"Damage Repair",
 				"Live Loading",
+				"Backload",
 			]
 				.map((a) => {
 					let sel = curr_act === a ? "selected" : "";

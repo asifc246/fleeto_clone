@@ -16,6 +16,7 @@ const STANDARD_ACTIVITIES = [
 	"Port Shuttling",
 	"Pull Out",
 	"Live Loading",
+	"Backload",
 ];
 
 const ALL_ACTIVITIES = [
@@ -32,6 +33,7 @@ const ALL_ACTIVITIES = [
 	"Damage Return",
 	"Damage Repair",
 	"Live Loading",
+	"Backload",
 ];
 
 // Indicator colours (local copy so this file does not depend on another script)
@@ -5328,6 +5330,7 @@ function show_multi_selection_dialog(
 			"Damage Return",
 			"Damage Repair",
 			"Live Loading",
+			"Backload",
 		];
 
 		const allowed_activities = is_material_mode

@@ -303,7 +303,7 @@ async function render_sales_invoice_pricing_ui(frm) {
 	const act_options = [
 		'Empty Collection', 'Empty Delivery', 'Full Receive', 'Full Collection',
 		'Full Delivery', 'Port Shuttling', 'Pull Out', 'Damage Collection',
-		'Damage Delivery', 'Damage Return', 'Damage Repair', 'Live Loading'
+		'Damage Delivery', 'Damage Return', 'Damage Repair', 'Live Loading', 'Backload'
 	].map(a => `<option value="${a}">${a}</option>`).join('');
 	const ctype_options = ['ALL', '20DC', '40DC', '20HC', '40HC'].map(c => `<option value="${c}">${c === 'ALL' ? 'All Types' : c}</option>`).join('');
 
@@ -461,7 +461,7 @@ async function render_sales_invoice_pricing_ui(frm) {
 		let act_opts = [
 			'Empty Collection', 'Empty Delivery', 'Full Receive', 'Full Collection',
 			'Full Delivery', 'Port Shuttling', 'Pull Out', 'Damage Collection',
-			'Damage Delivery', 'Damage Return', 'Damage Repair', 'Live Loading'
+			'Damage Delivery', 'Damage Return', 'Damage Repair', 'Live Loading', 'Backload'
 		].map(a => {
 			let sel = curr_act === a ? 'selected' : '';
 			return `<option value="${a}" ${sel}>${a}</option>`;
