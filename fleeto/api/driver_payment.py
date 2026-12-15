@@ -231,38 +231,6 @@ def _trip_expense_has_submitted_journal(trip_expense) -> bool:
 	return int(frappe.db.get_value("Journal Entry", journal_entry, "docstatus") or 0) == 1
 
 
-def _fake_pay_single_diesel_expense(trip_expense) -> dict:
-	trip_expense.check_permission("write")
-
-	if int(trip_expense.docstatus or 0) != 1:
-		frappe.throw(_("Diesel Trip Expense must be posted before it can be marked paid."))
-
-	if not _trip_expense_has_submitted_journal(trip_expense):
-		frappe.throw(_("Diesel expense accrual Journal Entry must be submitted before marking paid."))
-
-	payable_amount = get_trip_expense_payable_amount(trip_expense)
-	outstanding = max(payable_amount - flt(trip_expense.paid_amount), 0)
-	if outstanding <= 0:
-		return {
-			"trip_expense": trip_expense.name,
-			"paid_amount": payable_amount,
-			"payment_status": "Paid",
-			"already_paid": True,
-		}
-
-	sync_trip_expense_payment_amounts(
-		trip_expense.name,
-		paid_amount=payable_amount,
-		sync_payment_entry=False,
-	)
-	return {
-		"trip_expense": trip_expense.name,
-		"paid_amount": payable_amount,
-		"payment_status": "Paid",
-		"already_paid": False,
-	}
-
-
 def sync_trip_expense_payment_amounts(
 	trip_expense_name: str,
 	payment_entry: str | None = None,
@@ -270,17 +238,17 @@ def sync_trip_expense_payment_amounts(
 	*,
 	sync_payment_entry: bool = False,
 ):
+	from fleeto.api.trip_expense import payment_status_for_expense_type
+
 	trip_expense = frappe.get_doc(FLEET_TRIP_EXPENSE_DOCTYPE, trip_expense_name)
 	amount = flt(trip_expense.amount)
+	if _is_diesel_expense(trip_expense.expense_type):
+		amount = get_trip_expense_payable_amount(trip_expense) or amount
 	paid_amount = flt(paid_amount) if paid_amount is not None else flt(trip_expense.paid_amount)
 	outstanding_amount = max(amount - paid_amount, 0)
-
-	if paid_amount <= 0:
-		payment_status = "Unpaid"
-	elif outstanding_amount > 0:
-		payment_status = "Partially Paid"
-	else:
-		payment_status = "Paid"
+	payment_status = payment_status_for_expense_type(
+		trip_expense.expense_type, paid_amount, outstanding_amount
+	)
 
 	updates = {
 		"paid_amount": paid_amount,
@@ -676,6 +644,15 @@ def get_trip_expense_cap_status(
 		"title": title,
 	}
 
+	if amount < 0:
+		return {
+			**base,
+			"allowed": True,
+			"requires_confirmation": False,
+			"blocked": False,
+			"message": _("Deduction reduces posted trip money."),
+		}
+
 	if cap <= 0 and amount > 0:
 		return {
 			**base,
@@ -893,8 +870,6 @@ def get_diesel_payment_status(way_bill_name: str):
 
 	if payable_posted and total_outstanding <= 0:
 		payment_status = "Paid"
-	elif total_paid > 0 and total_outstanding > 0:
-		payment_status = "Partially Paid"
 	else:
 		payment_status = "Unpaid"
 
@@ -952,61 +927,52 @@ def get_diesel_payment_status(way_bill_name: str):
 
 @frappe.whitelist()
 def fake_pay_diesel(way_bill_name: str | None = None, trip_expense_name: str | None = None):
-	"""Mark diesel trip expense(s) as paid without creating a Payment Entry (temporary)."""
-	way_bill_name = (way_bill_name or "").strip()
+	frappe.throw(
+		_("Diesel is marked Paid only after PetroApp accepts that expense."),
+		title=_("PetroApp Required"),
+	)
+
+
+def _diesel_adjustment_expense_names(way_bill_name: str) -> set[str]:
+	if not frappe.db.exists("DocType", "Waybill Diesel Adjustment"):
+		return set()
+	names = frappe.get_all(
+		"Waybill Diesel Adjustment",
+		filters={"parent": way_bill_name, "parenttype": "Project Waybill"},
+		pluck="trip_expense",
+	)
+	return {(name or "").strip() for name in names if (name or "").strip()}
+
+
+def mark_diesel_expense_paid(trip_expense_name: str) -> bool:
 	trip_expense_name = (trip_expense_name or "").strip()
+	if not trip_expense_name or not frappe.db.exists(FLEET_TRIP_EXPENSE_DOCTYPE, trip_expense_name):
+		return False
+	trip_expense = frappe.get_doc(FLEET_TRIP_EXPENSE_DOCTYPE, trip_expense_name)
+	if int(trip_expense.docstatus or 0) != 1 or not _trip_expense_has_submitted_journal(trip_expense):
+		return False
+	payable_amount = get_trip_expense_payable_amount(trip_expense)
+	if payable_amount <= 0:
+		return False
+	if max(payable_amount - flt(trip_expense.paid_amount), 0) <= 0:
+		return True
+	sync_trip_expense_payment_amounts(
+		trip_expense.name,
+		paid_amount=payable_amount,
+		sync_payment_entry=False,
+	)
+	return True
 
-	if trip_expense_name:
-		trip_expense = frappe.get_doc(FLEET_TRIP_EXPENSE_DOCTYPE, trip_expense_name)
-		if not _is_diesel_expense(trip_expense.expense_type):
-			frappe.throw(_("Only diesel trip expenses can be marked paid with this action."))
-		result = _fake_pay_single_diesel_expense(trip_expense)
-		if result.get("already_paid"):
-			frappe.throw(_("Diesel expense is already fully paid."), title=_("Already Paid"))
-		return {
-			"trip_expense": result["trip_expense"],
-			"trip_expenses": [result["trip_expense"]],
-			"paid_count": 1,
-			"paid_amount": result["paid_amount"],
-			"payment_status": "Paid",
-			"message": _("Diesel expense marked as paid (no accounting entry)."),
-		}
 
-	if not way_bill_name:
-		frappe.throw(_("Project Waybill or Trip Expense is required."))
-
-	trip_expenses = get_diesel_trip_expenses(way_bill_name, submitted_only=True)
-	if not trip_expenses:
-		frappe.throw(_("No diesel trip expense found for this Project Waybill."))
-
-	paid_rows = []
-	skipped_already_paid = 0
-	total_paid_amount = 0.0
-
-	for trip_expense in trip_expenses:
-		if not _trip_expense_has_submitted_journal(trip_expense):
-			frappe.throw(
-				_("Diesel Trip Expense {0} has no submitted Journal Entry.").format(trip_expense.name)
-			)
-		result = _fake_pay_single_diesel_expense(trip_expense)
-		if result.get("already_paid"):
-			skipped_already_paid += 1
+def mark_waybill_diesel_paid(way_bill_name: str) -> list[str]:
+	skip = _diesel_adjustment_expense_names(way_bill_name)
+	paid = []
+	for trip_expense in get_diesel_trip_expenses(way_bill_name, submitted_only=True):
+		if trip_expense.name in skip:
 			continue
-		paid_rows.append(result["trip_expense"])
-		total_paid_amount += flt(result["paid_amount"])
-
-	if not paid_rows:
-		frappe.throw(_("Diesel expense is already fully paid."), title=_("Already Paid"))
-
-	return {
-		"trip_expense": paid_rows[-1],
-		"trip_expenses": paid_rows,
-		"paid_count": len(paid_rows),
-		"skipped_already_paid": skipped_already_paid,
-		"paid_amount": total_paid_amount,
-		"payment_status": "Paid",
-		"message": _("Marked {0} diesel expense(s) as paid (no accounting entry).").format(len(paid_rows)),
-	}
+		if mark_diesel_expense_paid(trip_expense.name):
+			paid.append(trip_expense.name)
+	return paid
 
 
 def _build_payment_entry(

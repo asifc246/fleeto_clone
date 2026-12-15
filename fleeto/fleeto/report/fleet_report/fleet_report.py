@@ -1,19 +1,18 @@
 import io
-from copy import copy
 import json
 import re
 from collections import defaultdict
-
-import openpyxl
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.utils import get_column_letter
+from copy import copy
 
 import frappe
+import openpyxl
 from frappe import _
 from frappe.utils import flt
 from frappe.utils.pdf import get_pdf
 from openpyxl.chart import DoughnutChart, Reference
 from openpyxl.chart.series import DataPoint
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 
 TRUCK_OWNER_ID_ON_ESTIMARA = "7011038994"
 
@@ -32,6 +31,11 @@ DIESEL_EXPENSE_TYPE = "Diesel"
 # Optional columns hidden by default; passing this to get_columns() reveals all of them
 # (used by the Excel column picker so hidden columns can still be exported)
 ALL_OPTIONAL_COLUMNS = {"show_material_columns": 1, "show_revenue_lolo": 1}
+
+# Excel number formats for date / time columns of the export
+EXCEL_DATE_FORMAT = "dd-mm-yyyy"
+EXCEL_TIME_FORMAT = "hh:mm:ss"
+EXCEL_DATETIME_FORMAT = "dd-mm-yyyy hh:mm:ss"
 
 
 def can_view_dashboard():
@@ -181,47 +185,161 @@ def get_columns(filters=None):
 	return [
 		{"label": _("Select"), "fieldname": "_select", "fieldtype": "Data", "width": 45, "sortable": False},
 		{"label": _("Date"), "fieldname": "posting_date", "fieldtype": "Date", "width": 110},
-		{"label": _("Waybill Number"), "fieldname": "waybill_number", "fieldtype": "Link", "options": "Project Waybill", "width": 150},
+		{"label": _("Time"), "fieldname": "posting_time", "fieldtype": "Time", "width": 110},
+		{
+			"label": _("Waybill Number"),
+			"fieldname": "waybill_number",
+			"fieldtype": "Link",
+			"options": "Project Waybill",
+			"width": 150,
+		},
 		{"label": _("Created By"), "fieldname": "created_by", "fieldtype": "Data", "width": 130},
 		{"label": _("Location of User"), "fieldname": "user_location", "fieldtype": "Data", "width": 170},
-		{"label": _("Project"), "fieldname": "project", "fieldtype": "Link", "options": "Project", "width": 150},
-		{"label": _("Customer"), "fieldname": "customer", "fieldtype": "Link", "options": "Customer", "width": 150},
+		{
+			"label": _("Project"),
+			"fieldname": "project",
+			"fieldtype": "Link",
+			"options": "Project",
+			"width": 150,
+		},
+		{
+			"label": _("Customer"),
+			"fieldname": "customer",
+			"fieldtype": "Link",
+			"options": "Customer",
+			"width": 150,
+		},
 		{"label": _("Order Number"), "fieldname": "customer_po", "fieldtype": "Data", "width": 220},
-		{"label": _("Booking Number"), "fieldname": "booking_number", "fieldtype": "Link", "options": "Sales Order", "width": 190},
+		{
+			"label": _("Booking Number"),
+			"fieldname": "booking_number",
+			"fieldtype": "Link",
+			"options": "Sales Order",
+			"width": 190,
+		},
 		# {"label": _("Order Number / CR Number"), "fieldname": "order_cr_number", "fieldtype": "Data", "width": 180},
-
 		{"label": _("Operation Type"), "fieldname": "operation_type", "fieldtype": "Data", "width": 150},
-		{"label": _("Material Movement"), "fieldname": "material_movement", "fieldtype": "Data", "width": 130, "hidden": hide_material},
+		{
+			"label": _("Material Movement"),
+			"fieldname": "material_movement",
+			"fieldtype": "Data",
+			"width": 130,
+			"hidden": hide_material,
+		},
 		{"label": _("Delivery Number"), "fieldname": "delivery_number", "fieldtype": "Data", "width": 120},
 		{"label": _("Shipment Number"), "fieldname": "shipment_number", "fieldtype": "Data", "width": 120},
 		{"label": _("Route"), "fieldname": "route", "fieldtype": "Data", "width": 250},
 		{"label": _("Loading"), "fieldname": "loading_location", "fieldtype": "Data", "width": 190},
 		{"label": _("Off Loading"), "fieldname": "off_loading_location", "fieldtype": "Data", "width": 190},
 		{"label": _("Activity"), "fieldname": "activity", "fieldtype": "Data", "width": 180},
-
-		{"label": _("Material"), "fieldname": "material", "fieldtype": "Data", "width": 150, "hidden": hide_material},
-		{"label": _("Material Weight / Qty"), "fieldname": "weight", "fieldtype": "Float", "width": 110, "precision": 2, "hidden": hide_material},
-		{"label": _("Pallet Qty"), "fieldname": "pallet_qty", "fieldtype": "Int", "width": 95, "hidden": hide_material},
-		{"label": _("Truck Qty"), "fieldname": "truck_qty", "fieldtype": "Int", "width": 90, "hidden": hide_material},
-		{"label": _("Material Details Breakdown"), "fieldname": "material_breakdown", "fieldtype": "Data", "width": 200, "hidden": hide_material},
-		{"label": _("To Type"), "fieldname": "to_type", "fieldtype": "Data", "width": 95, "hidden": hide_to_type},
-		{"label": _("Shipping Line"), "fieldname": "shipping_line", "fieldtype": "Data", "width": 115, "hidden": hide_shipping_line},
-		{"label": _("Vessel"), "fieldname": "vessel", "fieldtype": "Data", "width": 120, "hidden": hide_vessel},
-		{"label": _("Voyage (VOY)"), "fieldname": "voy", "fieldtype": "Data", "width": 105, "hidden": hide_voy},
+		{
+			"label": _("Material"),
+			"fieldname": "material",
+			"fieldtype": "Data",
+			"width": 150,
+			"hidden": hide_material,
+		},
+		{
+			"label": _("Material Weight / Qty"),
+			"fieldname": "weight",
+			"fieldtype": "Float",
+			"width": 110,
+			"precision": 2,
+			"hidden": hide_material,
+		},
+		{
+			"label": _("Pallet Qty"),
+			"fieldname": "pallet_qty",
+			"fieldtype": "Int",
+			"width": 95,
+			"hidden": hide_material,
+		},
+		{
+			"label": _("Truck Qty"),
+			"fieldname": "truck_qty",
+			"fieldtype": "Int",
+			"width": 90,
+			"hidden": hide_material,
+		},
+		{
+			"label": _("Material Details Breakdown"),
+			"fieldname": "material_breakdown",
+			"fieldtype": "Data",
+			"width": 200,
+			"hidden": hide_material,
+		},
+		{
+			"label": _("To Type"),
+			"fieldname": "to_type",
+			"fieldtype": "Data",
+			"width": 95,
+			"hidden": hide_to_type,
+		},
+		{
+			"label": _("Shipping Line"),
+			"fieldname": "shipping_line",
+			"fieldtype": "Data",
+			"width": 115,
+			"hidden": hide_shipping_line,
+		},
+		{
+			"label": _("Remarks"),
+			"fieldname": "remarks",
+			"fieldtype": "Data",
+			"width": 250,
+		},
+		{
+			"label": _("Vessel"),
+			"fieldname": "vessel",
+			"fieldtype": "Data",
+			"width": 120,
+			"hidden": hide_vessel,
+		},
+		{
+			"label": _("Voyage (VOY)"),
+			"fieldname": "voy",
+			"fieldtype": "Data",
+			"width": 105,
+			"hidden": hide_voy,
+		},
 		{"label": _("POL"), "fieldname": "pol", "fieldtype": "Data", "width": 135, "hidden": hide_pol},
 		{"label": _("Plant"), "fieldname": "plant", "fieldtype": "Data", "width": 120, "hidden": hide_plant},
-		{"label": _("Vessel Departure Date"), "fieldname": "vessel_departure_date", "fieldtype": "Date", "width": 135, "hidden": hide_vessel_dep},
+		{
+			"label": _("Vessel Departure Date"),
+			"fieldname": "vessel_departure_date",
+			"fieldtype": "Date",
+			"width": 135,
+			"hidden": hide_vessel_dep,
+		},
 		{"label": _("Container Qty"), "fieldname": "container_qty", "fieldtype": "Int", "width": 95},
 		{"label": _("Container Number"), "fieldname": "container_number", "fieldtype": "Data", "width": 160},
 		{"label": _("Container Types"), "fieldname": "container_types", "fieldtype": "Data", "width": 120},
-		{"label": _("Total Container Weight"), "fieldname": "container_weights", "fieldtype": "Float", "width": 120, "precision": 2},
+		{
+			"label": _("Total Container Weight"),
+			"fieldname": "container_weights",
+			"fieldtype": "Float",
+			"width": 120,
+			"precision": 2,
+		},
 		{"label": _("Driver Name"), "fieldname": "driver_name", "fieldtype": "Data", "width": 180},
 		{"label": _("Contact Number"), "fieldname": "contact_number", "fieldtype": "Data", "width": 140},
 		{"label": _("Driver Iqama"), "fieldname": "driver_iqama_number", "fieldtype": "Data", "width": 150},
 		# {"label": _("Truck Owner ID on Estimara"), "fieldname": "truck_owner_id", "fieldtype": "Data", "width": 130},
 		{"label": _("Truck Number"), "fieldname": "truck_number", "fieldtype": "Data", "width": 150},
-		{"label": _("Vehicle Group"), "fieldname": "vehicle_group", "fieldtype": "Link", "options": "Vehicle Group", "width": 120},
+		{
+			"label": _("Vehicle Group"),
+			"fieldname": "vehicle_group",
+			"fieldtype": "Link",
+			"options": "Vehicle Group",
+			"width": 120,
+		},
 		{"label": _("Transporter"), "fieldname": "transporter_name", "fieldtype": "Data", "width": 220},
+		{
+			"label": _("Movement Remarks"),
+			"fieldname": "movement_remarks",
+			"fieldtype": "Data",
+			"width": 250,
+		},
 		{"label": _("Trailer Type"), "fieldname": "trailer_type", "fieldtype": "Data", "width": 110},
 		{"label": _("Assignment Type"), "fieldname": "assignment_type", "fieldtype": "Data", "width": 130},
 		{"label": _("Bayan Number"), "fieldname": "bayan_number", "fieldtype": "Data", "width": 110},
@@ -229,27 +347,95 @@ def get_columns(filters=None):
 		{"label": _("Provided By"), "fieldname": "provided_by", "fieldtype": "Data", "width": 110},
 		{"label": _("Status"), "fieldname": "status", "fieldtype": "Data", "width": 130},
 		{"label": _("Invoicing Status"), "fieldname": "invoicing_status", "fieldtype": "Data", "width": 150},
-
-		{"label": _("Loading Arrival Time"), "fieldname": "loading_arrival_time", "fieldtype": "Datetime", "width": 150},
-		{"label": _("Loading Departure Time"), "fieldname": "loading_departure_time", "fieldtype": "Datetime", "width": 160},
-		{"label": _("Loading Duration"), "fieldname": "loading_duration", "fieldtype": "Float", "width": 100, "precision": 2},
-		{"label": _("Delivery Arrival Time"), "fieldname": "delivery_arrival_time", "fieldtype": "Datetime", "width": 155},
-		{"label": _("Delivery Departure Time"), "fieldname": "delivery_departure_time", "fieldtype": "Datetime", "width": 165},
-		{"label": _("Delivery Duration"), "fieldname": "delivery_duration", "fieldtype": "Float", "width": 100, "precision": 2},
-		{"label": _("Billable Hours"), "fieldname": "total_billable_hours", "fieldtype": "Float", "width": 110, "precision": 2},
-		{"label": _("Trip KM"), "fieldname": "total_trip_km", "fieldtype": "Float", "width": 100, "precision": 2},
+		{
+			"label": _("Loading Arrival Time"),
+			"fieldname": "loading_arrival_time",
+			"fieldtype": "Datetime",
+			"width": 150,
+		},
+		{
+			"label": _("Loading Departure Time"),
+			"fieldname": "loading_departure_time",
+			"fieldtype": "Datetime",
+			"width": 160,
+		},
+		{
+			"label": _("Loading Duration"),
+			"fieldname": "loading_duration",
+			"fieldtype": "Float",
+			"width": 100,
+			"precision": 2,
+		},
+		{
+			"label": _("Delivery Arrival Time"),
+			"fieldname": "delivery_arrival_time",
+			"fieldtype": "Datetime",
+			"width": 155,
+		},
+		{
+			"label": _("Delivery Departure Time"),
+			"fieldname": "delivery_departure_time",
+			"fieldtype": "Datetime",
+			"width": 165,
+		},
+		{
+			"label": _("Delivery Duration"),
+			"fieldname": "delivery_duration",
+			"fieldtype": "Float",
+			"width": 100,
+			"precision": 2,
+		},
+		{
+			"label": _("Billable Hours"),
+			"fieldname": "total_billable_hours",
+			"fieldtype": "Float",
+			"width": 110,
+			"precision": 2,
+		},
+		{
+			"label": _("Trip KM"),
+			"fieldname": "total_trip_km",
+			"fieldtype": "Float",
+			"width": 100,
+			"precision": 2,
+		},
 		{"label": _("Trip Amount"), "fieldname": "total_trip_amount", "fieldtype": "Currency", "width": 110},
-		{"label": _("Trip Amount Status"), "fieldname": "trip_amount_status", "fieldtype": "Data", "width": 130},
+		{
+			"label": _("Trip Amount Status"),
+			"fieldname": "trip_amount_status",
+			"fieldtype": "Data",
+			"width": 130,
+		},
 		{"label": _("Diesel Cost"), "fieldname": "total_diesel_cost", "fieldtype": "Currency", "width": 110},
-		{"label": _("Diesel Money Status"), "fieldname": "diesel_money_status", "fieldtype": "Data", "width": 135},
-		{"label": _("Revenue"), "fieldname": "route_revenue", "fieldtype": "Currency", "width": 110, "hidden": hide_rev_lolo},
-		{"label": _("LOLO Charge"), "fieldname": "route_lolo", "fieldtype": "Currency", "width": 110, "hidden": hide_rev_lolo},
+		{
+			"label": _("Diesel Money Status"),
+			"fieldname": "diesel_money_status",
+			"fieldtype": "Data",
+			"width": 135,
+		},
+		{
+			"label": _("Revenue"),
+			"fieldname": "route_revenue",
+			"fieldtype": "Currency",
+			"width": 110,
+			"hidden": hide_rev_lolo,
+		},
+		{
+			"label": _("LOLO Charge"),
+			"fieldname": "route_lolo",
+			"fieldtype": "Currency",
+			"width": 110,
+			"hidden": hide_rev_lolo,
+		},
+		
+		
 	]
 
 
 # ---------------------------------------------------------------------------
 # Trip Amount / Diesel Money payment status
 # ---------------------------------------------------------------------------
+
 
 def get_expense_claim_waybill_field():
 	"""Link field on Expense Claim that points to Project Waybill.
@@ -277,10 +463,6 @@ def get_diesel_status_groups_sql(with_names=False):
 				WHEN SUM(CASE WHEN fte.payment_status = 'Paid'
 					OR (IFNULL(fte.amount, 0) > 0 AND IFNULL(fte.paid_amount, 0) >= fte.amount)
 					THEN 1 ELSE 0 END) = COUNT(fte.name) THEN 'Paid'
-				WHEN SUM(CASE WHEN IFNULL(fte.paid_amount, 0) > 0
-					OR IFNULL(fte.payment_entry, '') != ''
-					OR fte.payment_status IN ('Paid', 'Partially Paid')
-					THEN 1 ELSE 0 END) > 0 THEN 'Partly Paid'
 				ELSE 'Unpaid'
 			END AS status
 		FROM `tabFleet Trip Expense` fte
@@ -346,7 +528,7 @@ def build_payment_status_condition(group_sql, statuses, key):
 
 def add_report_indexes():
 	"""Run once (bench console or a patch): indexes the columns the status lookups filter on.
-	  bench --site <site> execute fleeto.fleeto.report.fleet_report.fleet_report.add_report_indexes
+	bench --site <site> execute fleeto.fleeto.report.fleet_report.fleet_report.add_report_indexes
 	"""
 	if frappe.db.table_exists("Fleet Trip Expense"):
 		frappe.db.add_index("Fleet Trip Expense", ["way_bill"])
@@ -403,9 +585,7 @@ def get_data(filters, needed_fields=None):
 	has_order_cr_number = has_booking_number and frappe.get_meta("Sales Order").has_field(
 		"custom_order_number_or_cro_number"
 	)
-	order_cr_number_expr = (
-		"so.custom_order_number_or_cro_number" if has_order_cr_number else "NULL"
-	)
+	order_cr_number_expr = "so.custom_order_number_or_cro_number" if has_order_cr_number else "NULL"
 	sales_order_join = (
 		"LEFT JOIN `tabSales Order` so ON so.name = pw.booking_number" if has_booking_number else ""
 	)
@@ -437,11 +617,17 @@ def get_data(filters, needed_fields=None):
 	plant_expr = "pw.plant" if pw_meta.has_field("plant") else "NULL"
 	vessel_dep_expr = "pw.vessel_departure_date" if pw_meta.has_field("vessel_departure_date") else "NULL"
 	invoicing_status_expr = "pw.invoicing_status" if pw_meta.has_field("invoicing_status") else "NULL"
+	remarks_expr = "pw.remarks" if pw_meta.has_field("remarks") else "NULL"
+	movement_remarks_expr = "pw.movement_remarks" if pw_meta.has_field("movement_remarks") else "NULL"
 
 	driver_iqama_expr = (
 		"pw.driver_iqama_number"
 		if pw_meta.has_field("driver_iqama_number")
-		else ("drv.custom_iqama_number" if frappe.get_meta("Driver").has_field("custom_iqama_number") else "NULL")
+		else (
+			"drv.custom_iqama_number"
+			if frappe.get_meta("Driver").has_field("custom_iqama_number")
+			else "NULL"
+		)
 	)
 
 	has_user_location = frappe.get_meta("User").has_field("location")
@@ -579,9 +765,7 @@ def get_data(filters, needed_fields=None):
 	has_tda = frappe.db.table_exists("Fleet Truck Driver Assign")
 	tda_meta = frappe.get_meta("Fleet Truck Driver Assign") if has_tda else None
 	has_assignment_flags = (
-		tda_meta.has_field("fully_assign") and tda_meta.has_field("temporary_assign")
-		if tda_meta
-		else False
+		tda_meta.has_field("fully_assign") and tda_meta.has_field("temporary_assign") if tda_meta else False
 	)
 	assignment_type_expr = (
 		"""CASE
@@ -597,6 +781,7 @@ def get_data(filters, needed_fields=None):
 		SELECT
 			'' AS _select,
 			pw.posting_date AS posting_date,
+			pw.posting_time AS posting_time,
 			pw.name AS waybill_number,
 			pw.project AS project_name_raw,
 			COALESCE(proj.project_type, proj_by_name.project_type, '') AS project_type_raw,
@@ -665,7 +850,9 @@ def get_data(filters, needed_fields=None):
 			pw.total_trip_amount AS total_trip_amount,
 			pw.total_diesel_cost AS total_diesel_cost,
 			NULL AS trip_amount_status,
-			NULL AS diesel_money_status
+			NULL AS diesel_money_status,
+			{remarks_expr} AS remarks,
+			{movement_remarks_expr} AS movement_remarks
 		FROM `tabProject Waybill` pw
 		LEFT JOIN `tabDriver` drv ON drv.name = pw.driver
 		LEFT JOIN `tabVehicle` veh ON veh.name = pw.vehicle
@@ -691,12 +878,24 @@ def get_data(filters, needed_fields=None):
 	diesel_map = get_payment_status_map(diesel_status_sql, wb_names)
 	for r in rows:
 		r["trip_amount_status"] = trip_map.get(r.waybill_number, "Not Created") if trip_status_sql else None
-		r["diesel_money_status"] = diesel_map.get(r.waybill_number, "Not Created") if diesel_status_sql else None
+		r["diesel_money_status"] = (
+			diesel_map.get(r.waybill_number, "Not Created") if diesel_status_sql else None
+		)
 
 	route_details = frappe.get_all(
 		"Route Details",
 		filters={"parent": ["in", wb_names]},
-		fields=["parent", "idx", "route_master", "route_name", "loading", "off_loading", "activity", "revenue", "lolo"],
+		fields=[
+			"parent",
+			"idx",
+			"route_master",
+			"route_name",
+			"loading",
+			"off_loading",
+			"activity",
+			"revenue",
+			"lolo",
+		],
 		order_by="idx asc",
 	)
 
@@ -716,7 +915,9 @@ def get_data(filters, needed_fields=None):
 				parent_row["route"] = leg.route_name or leg.route_master or parent_row.get("route")
 				parent_row["loading_location"] = leg.loading or parent_row.get("loading_location")
 				parent_row["off_loading_location"] = leg.off_loading or parent_row.get("off_loading_location")
-				parent_row["route_revenue"] = leg.revenue if leg.revenue is not None else parent_row.get("route_revenue")
+				parent_row["route_revenue"] = (
+					leg.revenue if leg.revenue is not None else parent_row.get("route_revenue")
+				)
 				parent_row["route_lolo"] = leg.lolo if leg.lolo is not None else parent_row.get("route_lolo")
 				parent_row["activity"] = leg.activity or parent_row.get("activity")
 			expanded_rows.append(parent_row)
@@ -728,16 +929,18 @@ def get_data(filters, needed_fields=None):
 				continue
 			for idx, leg in enumerate(legs, 1):
 				child_row = dict(parent_row)
-				child_row.update({
-					"_is_leg_row": 1,
-					"_select": "",
-					"route": f"Leg {idx}: {leg.route_name or leg.route_master or ''}",
-					"loading_location": leg.loading or "",
-					"off_loading_location": leg.off_loading or "",
-					"activity": leg.activity or "",
-					"route_revenue": leg.revenue or 0,
-					"route_lolo": leg.lolo or 0,
-				})
+				child_row.update(
+					{
+						"_is_leg_row": 1,
+						"_select": "",
+						"route": f"Leg {idx}: {leg.route_name or leg.route_master or ''}",
+						"loading_location": leg.loading or "",
+						"off_loading_location": leg.off_loading or "",
+						"activity": leg.activity or "",
+						"route_revenue": leg.revenue or 0,
+						"route_lolo": leg.lolo or 0,
+					}
+				)
 				expanded_rows.append(child_row)
 
 	return expanded_rows
@@ -914,13 +1117,17 @@ def get_conditions(filters):
 	# Uncorrelated grouped sub-selects, so they also work for the dashboard queries.
 	trip_statuses = parse_multiselect_values(filters.get("trip_amount_status"))
 	if trip_statuses:
-		cond, vals = build_payment_status_condition(get_trip_status_groups_sql(), trip_statuses, "filter_trip_status")
+		cond, vals = build_payment_status_condition(
+			get_trip_status_groups_sql(), trip_statuses, "filter_trip_status"
+		)
 		conditions += cond
 		values.update(vals)
 
 	diesel_statuses = parse_multiselect_values(filters.get("diesel_money_status"))
 	if diesel_statuses:
-		cond, vals = build_payment_status_condition(get_diesel_status_groups_sql(), diesel_statuses, "filter_diesel_status")
+		cond, vals = build_payment_status_condition(
+			get_diesel_status_groups_sql(), diesel_statuses, "filter_diesel_status"
+		)
 		conditions += cond
 		values.update(vals)
 
@@ -981,6 +1188,7 @@ def get_export_column_options(filters=None):
 # Prepared Report toggle (can be switched from the report itself)
 # ---------------------------------------------------------------------------
 
+
 @frappe.whitelist()
 def get_prepared_report_state():
 	"""Current 'Prepared Report' flag of this report + whether the user may change it."""
@@ -1021,7 +1229,8 @@ def export_styled_excel(filters=None, columns=None):
 		# user-picked columns: keep the report's column order, ignore unknown names
 		picked = set(selected_fieldnames)
 		columns = [
-			c for c in get_columns(ALL_OPTIONAL_COLUMNS)
+			c
+			for c in get_columns(ALL_OPTIONAL_COLUMNS)
 			if c.get("fieldname") in picked and c.get("fieldname") != "_select"
 		]
 		if not columns:
@@ -1030,10 +1239,7 @@ def export_styled_excel(filters=None, columns=None):
 		columns = get_columns(filters)
 
 	# Skip the select column and every column hidden by the report filters
-	export_cols = [
-		c for c in columns
-		if c.get("fieldname") != "_select" and not c.get("hidden")
-	]
+	export_cols = [c for c in columns if c.get("fieldname") != "_select" and not c.get("hidden")]
 	headers = [c.get("label") for c in export_cols]
 
 	# only the exported columns are computed by the query (the heavy sub-selects are skipped)
@@ -1081,6 +1287,15 @@ def export_styled_excel(filters=None, columns=None):
 			align, fmt = right_align, "#,##0.00"
 		elif ftype == "Int":
 			align, fmt = center_align, "#,##0"
+		elif ftype == "Date":
+			# the style array copied onto each cell replaces openpyxl's automatic date format,
+			# so without an explicit format Excel shows the raw serial number (e.g. 46344)
+			align, fmt = left_align, EXCEL_DATE_FORMAT
+		elif ftype == "Time":
+			# MySQL TIME comes back as timedelta = fraction of a day (e.g. 0.6159...)
+			align, fmt = left_align, EXCEL_TIME_FORMAT
+		elif ftype == "Datetime":
+			align, fmt = left_align, EXCEL_DATETIME_FORMAT
 		else:
 			align, fmt = left_align, None
 		regular_styles.append(make_style(align=align, fmt=fmt))
@@ -1117,7 +1332,14 @@ def export_styled_excel(filters=None, columns=None):
 		cell = ws.cell(row=header_row, column=col_num, value=h)
 		cell._style = copy(header_style)
 
-	leg_fields = {"route", "loading_location", "off_loading_location", "activity", "route_revenue", "route_lolo"}
+	leg_fields = {
+		"route",
+		"loading_location",
+		"off_loading_location",
+		"activity",
+		"route_revenue",
+		"route_lolo",
+	}
 	fieldnames = [c.get("fieldname") for c in export_cols]
 	max_len = [len(str(h or "")) for h in headers]  # widest value per column, tracked while writing
 
@@ -1213,7 +1435,7 @@ def get_user_activity_summary(created_by_rows, project_rows=None):
 
 	# owner -> [{"project": name, "waybills": n}, ...] (already ordered by waybill count)
 	projects_by_owner = defaultdict(list)
-	for pr in (project_rows or []):
+	for pr in project_rows or []:
 		projects_by_owner[pr.get("owner")].append(
 			{"project": pr.get("project"), "waybills": int(pr.get("waybills") or 0)}
 		)
@@ -1362,9 +1584,7 @@ def get_dashboard_summary(filters=None):
 
 	has_asset_field = frappe.get_meta("Vehicle").has_field("custom_is_asset")
 	if has_asset_field:
-		own_total_fleet = frappe.db.count(
-			"Vehicle", filters={"docstatus": ["<", 2], "custom_is_asset": 1}
-		)
+		own_total_fleet = frappe.db.count("Vehicle", filters={"docstatus": ["<", 2], "custom_is_asset": 1})
 
 		own_assigned_row = frappe.db.sql(
 			"""
@@ -1501,6 +1721,7 @@ def get_dashboard_summary(filters=None):
 # exported cards always match the dashboard on screen.
 # ---------------------------------------------------------------------------
 
+
 def _pct(part, total):
 	return round(flt(part) / flt(total) * 100) if flt(total) > 0 else 0
 
@@ -1535,46 +1756,181 @@ def get_dashboard_cards(d):
 		{
 			"title": "Trip Status",
 			"cards": [
-				card("Total Trips", d["total_trips"], "#eef0f2", "#3b4353", "All statuses", "🚚", 100 if total else 0),
-				card("Ready to Dispatch", d["ready_to_dispatch"], "#e3edfb", "#1c5ab5", of_trips(d["ready_to_dispatch"]), "🕒", _pct(d["ready_to_dispatch"], total)),
-				card("In Transit", d["in_transit"], "#fdecd2", "#a15c07", of_trips(d["in_transit"]), "🛣️", _pct(d["in_transit"], total)),
-				card("At Site", d["at_site"], "#dcf3f1", "#106b63", of_trips(d["at_site"]), "📍", _pct(d["at_site"], total)),
-				card("Delivered", d["delivered"], "#dff5e3", "#1e7d34", of_trips(d["delivered"]), "✅", _pct(d["delivered"], total)),
-				card("Pending Trips", d["pending_trips"], "#fbe2e0", "#b5341c", of_trips(d["pending_trips"]), "⚠️", _pct(d["pending_trips"], total)),
+				card(
+					"Total Trips",
+					d["total_trips"],
+					"#eef0f2",
+					"#3b4353",
+					"All statuses",
+					"🚚",
+					100 if total else 0,
+				),
+				card(
+					"Ready to Dispatch",
+					d["ready_to_dispatch"],
+					"#e3edfb",
+					"#1c5ab5",
+					of_trips(d["ready_to_dispatch"]),
+					"🕒",
+					_pct(d["ready_to_dispatch"], total),
+				),
+				card(
+					"In Transit",
+					d["in_transit"],
+					"#fdecd2",
+					"#a15c07",
+					of_trips(d["in_transit"]),
+					"🛣️",
+					_pct(d["in_transit"], total),
+				),
+				card(
+					"At Site",
+					d["at_site"],
+					"#dcf3f1",
+					"#106b63",
+					of_trips(d["at_site"]),
+					"📍",
+					_pct(d["at_site"], total),
+				),
+				card(
+					"Delivered",
+					d["delivered"],
+					"#dff5e3",
+					"#1e7d34",
+					of_trips(d["delivered"]),
+					"✅",
+					_pct(d["delivered"], total),
+				),
+				card(
+					"Pending Trips",
+					d["pending_trips"],
+					"#fbe2e0",
+					"#b5341c",
+					of_trips(d["pending_trips"]),
+					"⚠️",
+					_pct(d["pending_trips"], total),
+				),
 			],
 		},
 		{
 			"title": "Fleet (Filtered)",
 			"cards": [
-				card("Total Trucks", d["total_trucks"], "#ece7fb", "#5b34b5", "Active assignments", "🚛", 100 if tt else 0),
-				card("Active Trucks", d["active_trucks"], "#e3edfb", "#1c5ab5",
-					f"In current filter · {_pct(d['active_trucks'], tt)}% utilization", "⚙️", _pct(d["active_trucks"], tt)),
-				card("Available Trucks", d["available_trucks"], "#dff5e3", "#1e7d34",
-					f"In current filter · {_pct(d['available_trucks'], tt)}% idle", "🅿️", _pct(d["available_trucks"], tt)),
+				card(
+					"Total Trucks",
+					d["total_trucks"],
+					"#ece7fb",
+					"#5b34b5",
+					"Active assignments",
+					"🚛",
+					100 if tt else 0,
+				),
+				card(
+					"Active Trucks",
+					d["active_trucks"],
+					"#e3edfb",
+					"#1c5ab5",
+					f"In current filter · {_pct(d['active_trucks'], tt)}% utilization",
+					"⚙️",
+					_pct(d["active_trucks"], tt),
+				),
+				card(
+					"Available Trucks",
+					d["available_trucks"],
+					"#dff5e3",
+					"#1e7d34",
+					f"In current filter · {_pct(d['available_trucks'], tt)}% idle",
+					"🅿️",
+					_pct(d["available_trucks"], tt),
+				),
 			],
 		},
 		{
 			"title": "Fleet Overview — All Trucks (company-wide, not affected by filters)",
 			"cards": [
-				card("Total Fleet", d["total_fleet"], "#ece7fb", "#5b34b5", "All vehicles", "🚛", 100 if tf else 0),
-				card("Assigned", d["assigned_trucks"], "#e3edfb", "#1c5ab5", "Active project/customer assignment", "🔗", _pct(d["assigned_trucks"], tf)),
-				card("Unassigned", d["unassigned_trucks"], "#fdecd2", "#a15c07", "No active assignment", "⛔", _pct(d["unassigned_trucks"], tf)),
-				card("Available Now", d["available_now"], "#dff5e3", "#1e7d34", "Not on a live trip right now", "🅿️", _pct(d["available_now"], tf)),
+				card(
+					"Total Fleet",
+					d["total_fleet"],
+					"#ece7fb",
+					"#5b34b5",
+					"All vehicles",
+					"🚛",
+					100 if tf else 0,
+				),
+				card(
+					"Assigned",
+					d["assigned_trucks"],
+					"#e3edfb",
+					"#1c5ab5",
+					"Active project/customer assignment",
+					"🔗",
+					_pct(d["assigned_trucks"], tf),
+				),
+				card(
+					"Unassigned",
+					d["unassigned_trucks"],
+					"#fdecd2",
+					"#a15c07",
+					"No active assignment",
+					"⛔",
+					_pct(d["unassigned_trucks"], tf),
+				),
+				card(
+					"Available Now",
+					d["available_now"],
+					"#dff5e3",
+					"#1e7d34",
+					"Not on a live trip right now",
+					"🅿️",
+					_pct(d["available_now"], tf),
+				),
 			],
 		},
 		{
 			"title": "Own Fleet (Asset Trucks)",
 			"cards": [
-				card("Own Fleet", d["own_total_fleet"], "#e0f2fe", "#0369a1", "Total own asset vehicles", "🏢", 100 if own else 0),
-				card("Own Assigned", d["own_assigned_trucks"], "#ede9fe", "#6d28d9", "Own trucks assigned", "🔗", _pct(d["own_assigned_trucks"], own)),
-				card("Own Active", d["own_active_trucks"], "#fef3c7", "#b45309", "Own trucks on trip", "⚙️", _pct(d["own_active_trucks"], own)),
-				card("Own Available", d["own_available_now"], "#dcfce7", "#15803d", "Own unassigned & ready", "🅿️", _pct(d["own_available_now"], own)),
+				card(
+					"Own Fleet",
+					d["own_total_fleet"],
+					"#e0f2fe",
+					"#0369a1",
+					"Total own asset vehicles",
+					"🏢",
+					100 if own else 0,
+				),
+				card(
+					"Own Assigned",
+					d["own_assigned_trucks"],
+					"#ede9fe",
+					"#6d28d9",
+					"Own trucks assigned",
+					"🔗",
+					_pct(d["own_assigned_trucks"], own),
+				),
+				card(
+					"Own Active",
+					d["own_active_trucks"],
+					"#fef3c7",
+					"#b45309",
+					"Own trucks on trip",
+					"⚙️",
+					_pct(d["own_active_trucks"], own),
+				),
+				card(
+					"Own Available",
+					d["own_available_now"],
+					"#dcfce7",
+					"#15803d",
+					"Own unassigned & ready",
+					"🅿️",
+					_pct(d["own_available_now"], own),
+				),
 			],
 		},
 	]
 
 
 # ------------------------------- Excel sheet -------------------------------
+
 
 def add_dashboard_sheet(wb, filters, d):
 	"""Second sheet: looks like the on-screen dashboard (coloured cards, pipeline strip,
@@ -1612,7 +1968,9 @@ def add_dashboard_sheet(wb, filters, d):
 		ws.row_dimensions[r].height = 22
 		r += 1
 		if subtitle:
-			ws.cell(row=r, column=1, value=subtitle).font = Font(name="Calibri", size=10, italic=True, color="64748B")
+			ws.cell(row=r, column=1, value=subtitle).font = Font(
+				name="Calibri", size=10, italic=True, color="64748B"
+			)
 			r += 1
 		state["r"] = r
 
@@ -1625,7 +1983,8 @@ def add_dashboard_sheet(wb, filters, d):
 			cell.font = Font(name="Calibri", size=size, bold=bold, color=hx(fg))
 			cell.alignment = Alignment(horizontal="left", vertical="center", indent=1, wrap_text=True)
 			cell.border = Border(
-				left=gap, right=gap,
+				left=gap,
+				right=gap,
 				top=gap if k == 0 else None,
 				bottom=gap if k == len(lines) - 1 else None,
 			)
@@ -1647,14 +2006,16 @@ def add_dashboard_sheet(wb, filters, d):
 				bar = "█" * filled + "░" * (20 - filled)
 			label = f"{cd.get('icon', '')}  {cd['label']}".strip()
 			block(
-				row, col,
+				row,
+				col,
 				[
 					(label, 11, False, 24),
 					(cd["value"], 26, True, 38),
 					(bar, 9, False, 12),
 					(cd.get("sub") or "", 9, False, 28),
 				],
-				cd["bg"], cd["fg"],
+				cd["bg"],
+				cd["fg"],
 			)
 		state["r"] = r0 + ((len(cards) - 1) // NCOLS + 1) * 5
 
@@ -1771,9 +2132,11 @@ def add_dashboard_sheet(wb, filters, d):
 		r0 = state["r"]
 		for i, row in enumerate(creators):
 			block(
-				r0 + i // NCOLS, (i % NCOLS) + 1,
+				r0 + i // NCOLS,
+				(i % NCOLS) + 1,
 				[(f"{row.get('label') or ''}   ·   {row.get('value') or 0}", 11, False, 30)],
-				"#F4F5F7", "#3B4353",
+				"#F4F5F7",
+				"#3B4353",
 			)
 		state["r"] = r0 + (len(creators) - 1) // NCOLS + 2
 
@@ -1781,17 +2144,50 @@ def add_dashboard_sheet(wb, filters, d):
 	ua = d.get("user_activity")
 	if ua:
 		section(f"User Activity · {ua['module_profile']} module profile")
-		card_grid([
-			{"label": "Total users", "value": ua["total_users"], "bg": "#e0f2fe", "fg": "#0369a1", "sub": "", "pct": None},
-			{"label": "Active users (created waybills)", "value": ua["active_count"], "bg": "#dcfce7", "fg": "#15803d", "sub": "", "pct": None},
-			{"label": "Silent users (no waybills)", "value": ua["silent_count"], "bg": "#fef3c7", "fg": "#b45309", "sub": "", "pct": None},
-			{"label": "Waybills by these users", "value": ua["total_waybills"], "bg": "#eef0f2", "fg": "#3b4353", "sub": "", "pct": None},
-		])
+		card_grid(
+			[
+				{
+					"label": "Total users",
+					"value": ua["total_users"],
+					"bg": "#e0f2fe",
+					"fg": "#0369a1",
+					"sub": "",
+					"pct": None,
+				},
+				{
+					"label": "Active users (created waybills)",
+					"value": ua["active_count"],
+					"bg": "#dcfce7",
+					"fg": "#15803d",
+					"sub": "",
+					"pct": None,
+				},
+				{
+					"label": "Silent users (no waybills)",
+					"value": ua["silent_count"],
+					"bg": "#fef3c7",
+					"fg": "#b45309",
+					"sub": "",
+					"pct": None,
+				},
+				{
+					"label": "Waybills by these users",
+					"value": ua["total_waybills"],
+					"bg": "#eef0f2",
+					"fg": "#3b4353",
+					"sub": "",
+					"pct": None,
+				},
+			]
+		)
 
 		section(f"Role Profile wise count ({len(ua['role_wise'])})")
 		table(
 			["Role Profile", "Users", "Active", "Silent", "Waybills"],
-			[[x["role_profile"], x["total"], x["active"], x["silent"], x["waybills"]] for x in ua["role_wise"]],
+			[
+				[x["role_profile"], x["total"], x["active"], x["silent"], x["waybills"]]
+				for x in ua["role_wise"]
+			],
 			spans=[(1, 2), (3, 3), (4, 4), (5, 5), (6, 6)],
 			num_cols=(1, 2, 3, 4),
 		)
@@ -1801,7 +2197,9 @@ def add_dashboard_sheet(wb, filters, d):
 			["#", "Name", "Role Profile", "Projects", "Waybills"],
 			[
 				[
-					i, u["full_name"], u["role_profile"],
+					i,
+					u["full_name"],
+					u["role_profile"],
 					", ".join(f"{p['project']} ({p['waybills']})" for p in u["projects"]) or "-",
 					u["waybills"],
 				]
@@ -1823,6 +2221,7 @@ def add_dashboard_sheet(wb, filters, d):
 
 
 # --------------------------------- PDF ---------------------------------
+
 
 def _cards_html(cards, per_row=4):
 	esc = frappe.utils.escape_html
@@ -1953,7 +2352,7 @@ def build_dashboard_pdf_html(filters, d):
 	# creators (list: name + count)
 	creators = d.get("created_by_breakdown") or []
 	parts.append(
-		f'<h2 {h2}>Waybills by Creator ({len(creators)})</h2>'
+		f"<h2 {h2}>Waybills by Creator ({len(creators)})</h2>"
 		+ _simple_table(
 			["#", "Creator", "Waybills"],
 			[[i, c.get("label") or "", c.get("value") or 0] for i, c in enumerate(creators, 1)],
@@ -1967,17 +2366,40 @@ def build_dashboard_pdf_html(filters, d):
 	if ua:
 		stats = [
 			{"label": "Total users", "value": ua["total_users"], "bg": "#e0f2fe", "fg": "#0369a1", "sub": ""},
-			{"label": "Active users (created waybills)", "value": ua["active_count"], "bg": "#dcfce7", "fg": "#15803d", "sub": ""},
-			{"label": "Silent users (no waybills)", "value": ua["silent_count"], "bg": "#fef3c7", "fg": "#b45309", "sub": ""},
-			{"label": "Waybills by these users", "value": ua["total_waybills"], "bg": "#eef0f2", "fg": "#3b4353", "sub": ""},
+			{
+				"label": "Active users (created waybills)",
+				"value": ua["active_count"],
+				"bg": "#dcfce7",
+				"fg": "#15803d",
+				"sub": "",
+			},
+			{
+				"label": "Silent users (no waybills)",
+				"value": ua["silent_count"],
+				"bg": "#fef3c7",
+				"fg": "#b45309",
+				"sub": "",
+			},
+			{
+				"label": "Waybills by these users",
+				"value": ua["total_waybills"],
+				"bg": "#eef0f2",
+				"fg": "#3b4353",
+				"sub": "",
+			},
 		]
-		parts.append(f'<h2 {h2}>User Activity · {esc(ua["module_profile"])} module profile</h2>{_cards_html(stats, 4)}')
+		parts.append(
+			f'<h2 {h2}>User Activity · {esc(ua["module_profile"])} module profile</h2>{_cards_html(stats, 4)}'
+		)
 
 		parts.append(
 			f"<h2 {h2}>Role Profile wise count</h2>"
 			+ _simple_table(
 				["Role Profile", "Users", "Active", "Silent", "Waybills"],
-				[[x["role_profile"], x["total"], x["active"], x["silent"], x["waybills"]] for x in ua["role_wise"]],
+				[
+					[x["role_profile"], x["total"], x["active"], x["silent"], x["waybills"]]
+					for x in ua["role_wise"]
+				],
 				num_cols=(1, 2, 3, 4),
 				widths=(40, 15, 15, 15, 15),
 			)
@@ -2167,16 +2589,19 @@ def create_sales_invoice_from_report(customer, project, waybills, from_date=None
 	for item in items:
 		qty = flt(unique_vehicle_count or 1)
 		rate = flt(item.get("rate", 0))
-		si_doc.append("items", {
-			"item_code": item.get("item_code"),
-			"item_name": item.get("item_name"),
-			"qty": qty,
-			"rate": rate,
-			"price_list_rate": rate,
-			"amount": qty * rate,
-			"uom": item.get("uom") or "Nos",
-			"custom_waybills": item.get("custom_waybills"),
-		})
+		si_doc.append(
+			"items",
+			{
+				"item_code": item.get("item_code"),
+				"item_name": item.get("item_name"),
+				"qty": qty,
+				"rate": rate,
+				"price_list_rate": rate,
+				"amount": qty * rate,
+				"uom": item.get("uom") or "Nos",
+				"custom_waybills": item.get("custom_waybills"),
+			},
+		)
 
 	si_doc.set_missing_values()
 	si_doc.calculate_taxes_and_totals()
@@ -2246,7 +2671,11 @@ def create_sales_invoice_from_staged_batches(customer, project, batches):
 				{"waybills": tuple(raw_waybills)},
 				as_list=True,
 			)
-			qty = flt(len(vehicles_in_batch)) if vehicles_in_batch else flt(batch.get("qty") or len(raw_waybills))
+			qty = (
+				flt(len(vehicles_in_batch))
+				if vehicles_in_batch
+				else flt(batch.get("qty") or len(raw_waybills))
+			)
 		else:
 			qty = flt(batch.get("qty") or 1)
 
@@ -2273,16 +2702,19 @@ def create_sales_invoice_from_staged_batches(customer, project, batches):
 
 		custom_waybills_str = ", ".join(wb_display_list)
 
-		si_doc.append("items", {
-			"item_code": item_code,
-			"item_name": item_name,
-			"qty": qty,
-			"rate": rate,
-			"price_list_rate": rate,
-			"amount": qty * rate,
-			"uom": uom,
-			"custom_waybills": custom_waybills_str,
-		})
+		si_doc.append(
+			"items",
+			{
+				"item_code": item_code,
+				"item_name": item_name,
+				"qty": qty,
+				"rate": rate,
+				"price_list_rate": rate,
+				"amount": qty * rate,
+				"uom": uom,
+				"custom_waybills": custom_waybills_str,
+			},
+		)
 
 	si_doc.set_missing_values()
 	si_doc.calculate_taxes_and_totals()

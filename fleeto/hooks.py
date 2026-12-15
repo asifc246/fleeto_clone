@@ -87,6 +87,8 @@ doc_events = {
 			"fleeto.api.trip_expense.validate_expense_claim_trip_cap",
 			"fleeto.api.trip_expense.apply_project_cost_center_on_expense_claim",
 		],
+		"on_submit": "fleeto.api.trip_expense.make_negative_expense_claim_gl_entries",
+		"on_cancel": "fleeto.api.trip_expense.make_negative_expense_claim_gl_entries",
 	},
 	"Vehicle": {
 		"validate": "fleeto.api.vehicle.validate_vehicle_license_plate",
@@ -299,7 +301,10 @@ override_doctype_class = {
 # default_log_clearing_doctypes = {
 # 	"Logging DocType Name": 30  # days to retain logs
 # }
-app_include_css = "/assets/fleeto/css/custom_desk.css"
+app_include_css = [
+	"/assets/fleeto/css/custom_desk.css",
+	"/assets/fleeto/css/fleeto_diesel_tab.css",
+]
 # app_include_js = "/assets/fleeto/js/route_fuel_calc.js"
 
 app_include_js = [

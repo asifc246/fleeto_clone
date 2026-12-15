@@ -1,6 +1,7 @@
 frappe.ui.form.on("Project", {
 	onload(frm) {
 		setup_project_route_queries(frm);
+		set_inbound_loading_options(frm);
 		set_inbound_route_filter(frm);
 	},
 
@@ -47,6 +48,7 @@ frappe.ui.form.on("Project", {
 		init_project_trip_state(frm);
 		render_project_pricing_ui(frm);
 		setup_field_copy_buttons(frm);
+		set_inbound_loading_options(frm);
 		set_inbound_route_filter(frm);
 		set_status_indicator(frm);
 
@@ -72,12 +74,21 @@ frappe.ui.form.on("Project", {
 			frm.set_value("custom_trip_pricing_rules", JSON.stringify(frm.project_trip_rules));
 		}
 	},
-	
+	custom_fleeto_project_routes_remove(frm) {
+        set_inbound_loading_options(frm);
+    },
 });
 
 frappe.ui.form.on("Fleet Route", {
 	transport_route(frm, cdt, cdn) {
 		validate_unique_project_transport_route(frm, cdt, cdn);
+		set_inbound_loading_options(frm); 
+	},
+	custom_operation_type(frm, cdt, cdn) {
+		validate_unique_project_transport_route(frm, cdt, cdn);
+	},
+	operation_subtype(frm, cdt, cdn) {
+		validate_unique_project_transport_route(frm, cdt, cdn, "operation_subtype");
 	},
 	km(frm, cdt, cdn) {
 		calculate_project_route_row_fuel(frm, cdt, cdn);
@@ -88,6 +99,33 @@ frappe.ui.form.on("Fleet Route", {
 	diesel_price(frm, cdt, cdn) {
 		calculate_project_route_row_fuel(frm, cdt, cdn);
 	},
+	loading(frm)         { set_inbound_loading_options(frm); },
+    custom_fleeto_project_routes_add(frm) { set_inbound_loading_options(frm); }
+});
+
+frappe.ui.form.on('Project Inbound Route', {
+    loading_location(frm, cdt, cdn) {
+        const row = locals[cdt][cdn];
+        const allowed = get_routes_for_loading(frm, row.loading_location);
+
+        if (row.transport_route && !allowed.includes(row.transport_route)) {
+            frappe.model.set_value(cdt, cdn, 'transport_route', '');
+        }
+        // Only one possible route for this loading -> pick it automatically
+        if (!row.transport_route && allowed.length === 1) {
+            frappe.model.set_value(cdt, cdn, 'transport_route', allowed[0]);
+        }
+    },
+    transport_route(frm, cdt, cdn) {
+        const row = locals[cdt][cdn];
+        if (row.transport_route && !row.loading_location) {
+            const src = (frm.doc.custom_fleeto_project_routes || [])
+                .find(r => r.transport_route === row.transport_route);
+            if (src && src.loading) {
+                frappe.model.set_value(cdt, cdn, 'loading_location', (src.loading || '').trim());
+            }
+        }
+    }
 });
 
 function setup_project_route_queries(frm) {
@@ -99,19 +137,36 @@ function setup_project_route_queries(frm) {
 	}));
 }
 
-function validate_unique_project_transport_route(frm, cdt, cdn) {
+function validate_unique_project_transport_route(frm, cdt, cdn, changed_field) {
 	const row = locals[cdt][cdn];
 	const transport_route = (row.transport_route || "").trim();
+	const operation_type = (row.custom_operation_type || "").trim();
+	const operation_subtype = (row.operation_subtype || "").trim();
+
 	if (!transport_route) {
 		return;
 	}
 
 	const duplicates = (frm.doc.custom_fleeto_project_routes || []).filter(
-		(item) => (item.transport_route || "").trim() === transport_route && item.name !== row.name
+		(item) =>
+			(item.transport_route || "").trim() === transport_route &&
+			(item.custom_operation_type || "").trim() === operation_type &&
+			(item.operation_subtype || "").trim() === operation_subtype &&
+			item.name !== row.name
 	);
+
 	if (duplicates.length) {
-		frappe.msgprint(__("This route is already configured on this project."));
-		frappe.model.set_value(cdt, cdn, "transport_route", "");
+		frappe.msgprint(
+			__(
+				"This route is already on this project with the same operation type and activity. Choose a different activity to add it again."
+			)
+		);
+		frappe.model.set_value(
+			cdt,
+			cdn,
+			changed_field === "operation_subtype" ? "operation_subtype" : "transport_route",
+			""
+		);
 	}
 }
 
@@ -397,7 +452,7 @@ async function render_project_pricing_ui(frm) {
 		off_loading: r.off_loading || "",
 	}));
 
-	const op_options = ["Full Container", "Empty Container","Liquid","Polymers","Plant_Live Loading"]
+	const op_options = ["Full Container", "Empty Container","Liquid","Polymers","Plant_Live Loading","General Cargo"]
 		.map((o) => `<option value="${o}">${o}</option>`)
 		.join("");
 	const act_options = [
@@ -413,6 +468,7 @@ async function render_project_pricing_ui(frm) {
 		"Damage Return",
 		"Damage Repair",
 		"Live Loading",
+		"Backload",
 	]
 		.map((a) => `<option value="${a}">${a}</option>`)
 		.join("");
@@ -589,7 +645,7 @@ async function render_project_pricing_ui(frm) {
 				})
 				.join("");
 
-			let op_opts = ["Full Container", "Empty Container","Liquid","Polymers","Plant_Live Loading"]
+			let op_opts = ["Full Container", "Empty Container","Liquid","Polymers","Plant_Live Loading","General Cargo"]
 				.map((o) => {
 					let sel = curr_op === o ? "selected" : "";
 					return '<option value="' + o + '" ' + sel + ">" + o + "</option>";
@@ -609,6 +665,7 @@ async function render_project_pricing_ui(frm) {
 				"Damage Return",
 				"Damage Repair",
 				"Live Loading",
+				"Backload",
 			]
 				.map((a) => {
 					let sel = curr_act === a ? "selected" : "";
@@ -2120,4 +2177,57 @@ function open_status_dialog(frm) {
         },
     });
     d.show();
+}
+
+/** Unique, trimmed loading values from the project routes table */
+function get_unique_loadings(frm) {
+    const seen = new Map();
+    (frm.doc.custom_fleeto_project_routes || []).forEach(r => {
+        const v = (r.loading || '').trim();
+        if (v && !seen.has(v.toUpperCase())) seen.set(v.toUpperCase(), v);
+    });
+    return [...seen.values()];
+}
+
+/** Transport routes in the project routes table whose loading = given loading */
+function get_routes_for_loading(frm, loading) {
+    const key = (loading || '').trim().toUpperCase();
+    if (!key) return [];
+    return [...new Set(
+        (frm.doc.custom_fleeto_project_routes || [])
+            .filter(r => (r.loading || '').trim().toUpperCase() === key && r.transport_route)
+            .map(r => r.transport_route)
+    )];
+}
+
+function set_inbound_loading_options(frm) {
+    const grid = frm.fields_dict.custom_inbound_routes && frm.fields_dict.custom_inbound_routes.grid;
+    if (!grid) return;
+    const options = [''].concat(get_unique_loadings(frm)).join('\n');
+    grid.update_docfield_property('loading_location', 'options', options);
+    frm.refresh_field('custom_inbound_routes');
+}
+
+function set_inbound_route_filter(frm) {
+    frm.set_query('transport_route', 'custom_inbound_routes', function(doc, cdt, cdn) {
+        const row = locals[cdt][cdn];
+        const allowed = get_routes_for_loading(frm, row.loading_location);
+        return { filters: { name: ['in', allowed.length ? allowed : ['']] } };
+    });
+}
+
+function validate_inbound_routes(frm) {
+    const seen = new Set();
+    for (const row of (frm.doc.custom_inbound_routes || [])) {
+        const key = (row.loading_location || '').trim().toUpperCase();
+        if (seen.has(key)) {
+            frappe.throw(__('Row #{0}: Loading Location {1} is already mapped.', [row.idx, row.loading_location]));
+        }
+        seen.add(key);
+
+        if (!get_routes_for_loading(frm, row.loading_location).includes(row.transport_route)) {
+            frappe.throw(__('Row #{0}: Route {1} does not have loading {2} in the project routes.',
+                [row.idx, row.transport_route, row.loading_location]));
+        }
+    }
 }

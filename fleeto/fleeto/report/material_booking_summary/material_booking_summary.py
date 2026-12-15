@@ -115,23 +115,535 @@ def build_waybill_route_exists(extra_wb_conditions=None, extra_rd_conditions=Non
     )"""
 
 
+# def get_data(filters):
+#     conditions = ["so.docstatus = 1"]
+#     values = {}
+
+#     if filters.get("project"):
+#         conditions.append("so.custom_booking_project = %(project)s")
+#         values["project"] = filters.get("project")
+
+#     if filters.get("sales_order"):
+#         conditions.append("so.name LIKE %(sales_order)s")
+#         values["sales_order"] = f"%{filters.get('sales_order')}%"
+#     if filters.get("project_name"):
+#         conditions.append("so.custom_project_name LIKE %(project_name)s")
+#         values["project_name"] = f"%{filters.get('project_name')}%"
+#     if filters.get("customer"):
+#         conditions.append("so.customer = %(customer)s")
+#         values["customer"] = filters.get("customer")
+#     if filters.get("from_date"):
+#         conditions.append("DATE(so.custom_booking_date) >= %(from_date)s")
+#         values["from_date"] = filters.get("from_date")
+#     if filters.get("to_date"):
+#         conditions.append("DATE(so.custom_booking_date) <= %(to_date)s")
+#         values["to_date"] = filters.get("to_date")
+
+#     if filters.get("custom_order_number_or_cro_number"):
+#         conditions.append("so.custom_order_number_or_cro_number LIKE %(custom_order_number_or_cro_number)s")
+#         values["custom_order_number_or_cro_number"] = f"%{filters.get('custom_order_number_or_cro_number')}%"
+
+#     if filters.get("custom_shipment_number"):
+#         conditions.append("so.custom_shipment_number LIKE %(custom_shipment_number)s")
+#         values["custom_shipment_number"] = f"%{filters.get('custom_shipment_number')}%"
+
+#     if filters.get("custom_delivery_number"):
+#         conditions.append("so.custom_delivery_number LIKE %(custom_delivery_number)s")
+#         values["custom_delivery_number"] = f"%{filters.get('custom_delivery_number')}%"
+
+#     # ------------------------------------------------------------------
+#     # NEW FILTER: Customer Name (Sales Order customer name OR any booking material's customer name)
+#     # ------------------------------------------------------------------
+#     if filters.get("customer_name"):
+#         conditions.append("""(
+#             so.customer_name LIKE %(customer_name)s
+#             OR EXISTS (
+#                 SELECT 1 FROM `tabBooking Material Details` bmd
+#                 WHERE bmd.parent = so.name
+#                   AND bmd.parenttype = 'Sales Order'
+#                   AND bmd.customer_name LIKE %(customer_name)s
+#             )
+#         )""")
+#         values["customer_name"] = f"%{filters.get('customer_name')}%"
+
+#     # ------------------------------------------------------------------
+#     # NEW FILTERS: Project Waybill / Route / Route Activity
+#     # All of these are matched together against the SAME waybill (and the SAME route row),
+#     # so e.g. Route = X and Activity = Outbound means "route X used as Outbound".
+#     # ------------------------------------------------------------------
+#     extra_wb = []
+#     extra_rd = []
+
+#     if filters.get("project_waybill"):
+#         extra_wb.append("pwb.name = %(project_waybill)s")
+#         values["project_waybill"] = filters.get("project_waybill")
+
+#     if filters.get("route"):
+#         extra_rd.append("rd.route_master = %(route)s")
+#         values["route"] = filters.get("route")
+
+#     if filters.get("route_activity"):
+#         extra_rd.append("rd.activity = %(route_activity)s")
+#         values["route_activity"] = filters.get("route_activity")
+
+#     if extra_wb or extra_rd:
+#         conditions.append(build_waybill_route_exists(extra_wb, extra_rd))
+
+#     # ------------------------------------------------------------------
+#     # NEW FILTERS: Loading / Off-loading
+#     # Matches the Sales Order's own loading / off-loading OR the route legs of its waybills
+#     # ------------------------------------------------------------------
+#     if filters.get("loading"):
+#         route_loading_exists = build_waybill_route_exists([], ["rd.loading LIKE %(loading)s"])
+#         conditions.append(f"(so.custom_loading LIKE %(loading)s OR {route_loading_exists})")
+#         values["loading"] = f"%{filters.get('loading')}%"
+
+#     if filters.get("off_loading"):
+#         route_off_loading_exists = build_waybill_route_exists([], ["rd.off_loading LIKE %(off_loading)s"])
+#         conditions.append(f"(so.custom_off_loading LIKE %(off_loading)s OR {route_off_loading_exists})")
+#         values["off_loading"] = f"%{filters.get('off_loading')}%"
+
+#     where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+
+#     sales_orders = frappe.db.sql(f"""
+#         SELECT
+#             so.name,
+#             so.customer,
+#             so.customer_name,
+#             so.custom_booking_project,
+#             so.custom_project_name,
+#             so.transaction_date,
+#             so.delivery_date,
+#             so.custom_booking_date,
+#             so.status,
+#             so.custom_order_number_or_cro_number,
+#             so.custom_cro_number,
+#             so.custom_container_qty,
+#             so.custom_container_type,
+#             so.custom_weight,
+#             so.custom_truck_qty,
+#             so.custom_pallet_qty,
+#             so.custom_material,
+#             so.custom_trailer_type,
+#             so.custom_remarks,
+#             so.custom_shipping_line,
+#             so.custom_pol,
+#             so.custom_plant,
+#             so.custom_loading,
+#             so.custom_off_loading,
+#             so.custom_yard,
+#             so.custom_operation_type,
+#             so.custom_shipment_number,
+#             so.custom_delivery_number,
+#             so.custom_shipment_type
+#         FROM `tabSales Order` so
+#         {where_clause}
+#         ORDER BY so.custom_booking_date DESC, so.creation DESC
+#     """, values, as_dict=True)
+
+#     if not sales_orders:
+#         return []
+
+#     so_names = [so.name for so in sales_orders]
+
+#     materials = frappe.get_all(
+#         "Booking Material Details",
+#         filters={"parent": ["in", so_names], "parenttype": "Sales Order"},
+#         fields=["name", "parent", "material", "customer_name", "qty", "pallet_qty", "unique_name", "idx"],
+#         order_by="idx asc"
+#     )
+
+#     mat_map = {}
+#     for mat in materials:
+#         mat_map.setdefault(mat.parent, []).append(mat)
+
+#     waybills = frappe.db.sql("""
+#         SELECT 
+#             pwb.name,
+#             pwb.booking_number,
+#             pwb.material_movement,
+#             pwb.posting_date,
+#             pwb.posting_time,
+#             pwb.driver,
+#             pwb.driver_name,
+#             pwb.vehicle,
+#             pwb.transporter,
+#             pwb.trailer_type,
+#             pwb.weight,
+#             pwb.status,
+#             pwb.operation_type,
+#             pwb.driver_iqama_number,
+#             pwb.driver_phone_number
+#         FROM `tabProject Waybill` pwb
+#         WHERE pwb.booking_number IN %(orders)s AND pwb.docstatus < 2
+#         ORDER BY pwb.posting_date ASC, pwb.posting_time ASC
+#     """, {"orders": so_names}, as_dict=True)
+
+#     pwb_names = [w.name for w in waybills]
+#     wb_dict = {w.name: w for w in waybills}
+
+#     driver_ids = list({w.driver for w in waybills if w.driver})
+#     driver_meta_map = {}
+#     if driver_ids:
+#         driver_records = frappe.get_all(
+#             "Driver",
+#             filters={"name": ["in", driver_ids]},
+#             fields=["name", "custom_iqama_number", "custom_primary_phone_number", "cell_number"]
+#         )
+#         for d in driver_records:
+#             driver_meta_map[d.name] = {
+#                 "iqama": d.get("custom_iqama_number") or "",
+#                 "phone": d.get("custom_primary_phone_number") or d.get("cell_number") or ""
+#             }
+
+#     in_wb_item_map = {}
+#     out_wb_item_map = {}
+#     direct_wb_item_map = {}
+
+#     if pwb_names:
+#         waybill_mats = frappe.get_all(
+#             "Waybill Material Details",
+#             filters={"parent": ["in", pwb_names], "parenttype": "Project Waybill"},
+#             fields=["parent", "material", "customer_name", "unique_name", "material_in", "material_out", "idx"]
+#         )
+
+#         for wm in waybill_mats:
+#             wb = wb_dict.get(wm.parent)
+#             if not wb:
+#                 continue
+
+#             b_no = wb.booking_number
+#             u_key = (wm.unique_name or "").strip()
+#             wb_movement = (wb.material_movement or "").strip().lower()
+
+#             is_direct = (
+#                 wb_movement == "direct" or 
+#                 (cint(wm.material_in) == 1 and cint(wm.material_out) == 1)
+#             )
+#             is_in = is_direct or (cint(wm.material_in) == 1 and cint(wm.material_out) == 0) or ("in" in wb_movement and "out" not in wb_movement)
+#             is_out = is_direct or (cint(wm.material_out) == 1 and cint(wm.material_in) == 0) or ("out" in wb_movement and "in" not in wb_movement)
+
+#             if u_key:
+#                 if is_direct:
+#                     direct_wb_item_map[(b_no, u_key)] = wb
+#                 elif is_in:
+#                     in_wb_item_map[(b_no, u_key)] = wb
+#                 elif is_out:
+#                     out_wb_item_map[(b_no, u_key)] = wb
+#             else:
+#                 fallback_idx_key = f"ROW-{cint(wm.idx)}"
+#                 if is_direct:
+#                     direct_wb_item_map[(b_no, fallback_idx_key)] = wb
+#                 elif is_in:
+#                     in_wb_item_map[(b_no, fallback_idx_key)] = wb
+#                 elif is_out:
+#                     out_wb_item_map[(b_no, fallback_idx_key)] = wb
+
+#     routes_map = {}
+#     if pwb_names:
+#         routes = frappe.get_all(
+#             "Route Details",
+#             filters={"parent": ["in", pwb_names], "parenttype": "Project Waybill"},
+#             fields=["parent", "loading", "off_loading", "activity", "idx"],
+#             order_by="idx asc"
+#         )
+#         for r in routes:
+#             routes_map.setdefault(r.parent, []).append(r)
+
+#     def resolve_driver_info(wb_obj):
+#         if not wb_obj:
+#             return "", ""
+#         iqama = wb_obj.get("driver_iqama_number")
+#         phone = wb_obj.get("driver_phone_number")
+#         drv_id = wb_obj.get("driver")
+        
+#         fallback = driver_meta_map.get(drv_id, {})
+#         if not iqama:
+#             iqama = fallback.get("iqama", "")
+#         if not phone:
+#             phone = fallback.get("phone", "")
+#         return iqama or "-", phone or "-"
+
+#     data = []
+
+#     for so in sales_orders:
+#         so_mat_list = mat_map.get(so.name, [])
+#         total_materials = len(so_mat_list) if so_mat_list else cint(so.custom_truck_qty or 1)
+
+#         completed_in = 0
+#         completed_out = 0
+
+#         for idx, m in enumerate(so_mat_list):
+#             u_k = (m.unique_name or "").strip()
+#             row_k = u_k if u_k else f"ROW-{idx + 1}"
+
+#             is_dir = direct_wb_item_map.get((so.name, row_k))
+#             has_in = is_dir or in_wb_item_map.get((so.name, row_k))
+#             has_out = is_dir or out_wb_item_map.get((so.name, row_k))
+
+#             if has_in: completed_in += 1
+#             if has_out: completed_out += 1
+
+#         balance_in = max(total_materials - completed_in, 0)
+#         balance_out = max(total_materials - completed_out, 0)
+
+#         status_in = "Completed" if balance_in == 0 else "Pending"
+#         status_out = "Completed" if balance_out == 0 else "Pending"
+
+#         items = so_mat_list if so_mat_list else [{
+#             "material": so.custom_material or "",
+#             "customer_name": so.customer_name or so.customer or "",
+#             "qty": flt(so.custom_weight or 0),
+#             "pallet_qty": flt(so.custom_pallet_qty or 0),
+#             "unique_name": ""
+#         }]
+
+#         for idx, mat in enumerate(items):
+#             u_key = (mat.get("unique_name") or "").strip()
+#             row_key = u_key if u_key else f"ROW-{idx + 1}"
+
+#             is_first_material = (idx == 0)
+
+#             wb_direct = direct_wb_item_map.get((so.name, row_key))
+#             wb_in = in_wb_item_map.get((so.name, row_key))
+#             wb_out = out_wb_item_map.get((so.name, row_key))
+
+#             wb_in_active = wb_direct or wb_in
+#             wb_out_active = wb_direct or wb_out
+
+#             # ---------------- Inbound Details ----------------
+#             waybill_in_link = None
+#             waybill_in_clean = ""
+#             transporter_in_val = None
+#             vehicle_in_val = None
+#             driver_in_val = None
+#             driver_iqama_in_val = None
+#             driver_phone_in_val = None
+#             posting_date_in = None
+#             posting_time_in = None
+#             op_act_in = None
+#             route_act_in = None
+#             loading_in = None
+#             offloading_in = None
+
+#             if wb_in_active:
+#                 waybill_in_clean = wb_in_active.name
+#                 waybill_in_link = f"<a href='/app/project-waybill/{wb_in_active.name}' target='_blank'><b>{wb_in_active.name}</b></a>"
+#                 transporter_in_val = wb_in_active.transporter or "-"
+#                 vehicle_in_val = wb_in_active.vehicle
+#                 driver_in_val = f"{wb_in_active.driver_name or wb_in_active.driver or '-'}"
+#                 driver_iqama_in_val, driver_phone_in_val = resolve_driver_info(wb_in_active)
+#                 posting_date_in = wb_in_active.posting_date
+#                 posting_time_in = wb_in_active.posting_time
+#                 op_act_in = "Direct" if wb_direct else (wb_in_active.material_movement or "Material-In")
+
+#                 r_list_in = routes_map.get(wb_in_active.name, [])
+#                 if r_list_in:
+#                     loading_in = r_list_in[0].loading
+#                     offloading_in = r_list_in[0].off_loading
+#                     route_act_in = "Direct" if wb_direct else (r_list_in[0].activity or "Inbound")
+
+#             # ---------------- Outbound Details ----------------
+#             waybill_out_link = None
+#             waybill_out_clean = ""
+#             transporter_out_val = None
+#             vehicle_out_val = None
+#             driver_out_val = None
+#             driver_iqama_out_val = None
+#             driver_phone_out_val = None
+#             posting_date_out = None
+#             posting_time_out = None
+#             op_act_out = None
+#             route_act_out = None
+#             loading_out = None
+#             offloading_out = None
+
+#             if wb_out_active:
+#                 waybill_out_clean = wb_out_active.name
+#                 waybill_out_link = f"<a href='/app/project-waybill/{wb_out_active.name}' target='_blank'><b>{wb_out_active.name}</b></a>"
+#                 transporter_out_val = wb_out_active.transporter or "-"
+#                 vehicle_out_val = wb_out_active.vehicle
+#                 driver_out_val = f"{wb_out_active.driver_name or wb_out_active.driver or '-'}"
+#                 driver_iqama_out_val, driver_phone_out_val = resolve_driver_info(wb_out_active)
+#                 posting_date_out = wb_out_active.posting_date
+#                 posting_time_out = wb_out_active.posting_time
+#                 op_act_out = "Direct" if wb_direct else (wb_out_active.material_movement or "Material-Out")
+
+#                 r_list_out = routes_map.get(wb_out_active.name, [])
+#                 if r_list_out:
+#                     loading_out = r_list_out[0].loading
+#                     offloading_out = r_list_out[0].off_loading
+#                     route_act_out = "Direct" if wb_direct else (r_list_out[0].activity or "Outbound")
+
+#             has_in_done = (wb_in_active is not None and getattr(wb_in_active, "name", None) is not None)
+#             has_out_done = (wb_out_active is not None and getattr(wb_out_active, "name", None) is not None)
+
+#             ref_driver = (wb_in.driver if wb_in else "") or (wb_direct.driver if wb_direct else "")
+#             ref_driver_name = (wb_in.driver_name if wb_in else "") or (wb_direct.driver_name if wb_direct else "")
+#             ref_vehicle = (wb_in.vehicle if wb_in else "") or (wb_direct.vehicle if wb_direct else "")
+#             ref_transporter = (wb_in.transporter if wb_in else "") or (wb_direct.transporter if wb_direct else "")
+
+#             if has_in_done and has_out_done:
+#                 if wb_direct:
+#                     st = wb_direct.status or "Completed"
+#                     dispatch_btn_html = f'<span class="badge badge-success" style="font-size:10.5px; padding:3px 7px;">Direct: {st}</span>'
+#                 else:
+#                     st_in = wb_in.status if wb_in else "Done"
+#                     st_out = wb_out.status if wb_out else "Done"
+#                     dispatch_btn_html = f'<span class="badge badge-success" style="font-size:10px; padding:3px 6px;">In: {st_in} | Out: {st_out}</span>'
+#             elif has_in_done and not has_out_done:
+#                 dispatch_btn_html = f"""
+#                     <button class="btn btn-xs btn-primary dispatch-booking-btn" 
+#                         data-order="{so.name}" 
+#                         data-movement="Material-Out" 
+#                         data-unique-name="{frappe.utils.escape_html(u_key)}"
+#                         data-has-any-waybill="1"
+#                         data-in-driver="{frappe.utils.escape_html(ref_driver)}"
+#                         data-in-driver-name="{frappe.utils.escape_html(ref_driver_name)}"
+#                         data-in-vehicle="{frappe.utils.escape_html(ref_vehicle)}"
+#                         data-in-transporter="{frappe.utils.escape_html(ref_transporter)}"
+#                         style="font-weight:600; font-size:11px; padding: 2px 8px;">
+#                         <i class="fa fa-plus"></i> {_("Create Outbound")}
+#                     </button>
+#                 """
+#             else:
+#                 dispatch_btn_html = f"""
+#                     <button class="btn btn-xs btn-default dispatch-booking-btn" 
+#                         data-order="{so.name}" 
+#                         data-movement="Material-In" 
+#                         data-unique-name="{frappe.utils.escape_html(u_key)}"
+#                         data-has-any-waybill="0"
+#                         data-in-driver=""
+#                         data-in-driver-name=""
+#                         data-in-vehicle=""
+#                         data-in-transporter=""
+#                         style="font-weight:600; font-size:11px; padding: 2px 8px;">
+#                         <i class="fa fa-plus text-primary"></i> {_("Create Waybill")}
+#                     </button>
+#                 """
+
+#             sales_order_col_html = ""
+#             if is_first_material:
+#                 sales_order_col_html = f"""
+#                     <div style="display: flex; align-items: center; gap: 5px;">
+#                         <button class="btn btn-xs btn-info btn-view-dashboard-row" 
+#                             data-order="{so.name}" 
+#                             title="{_('View In Dashboard')}"
+#                             style="padding: 1px 6px; font-size: 10px; font-weight: 700; border-radius: 3px;">
+#                             <i class="fa fa-eye"></i> {_("View")}
+#                         </button>
+#                         <a href="/app/sales-order/{so.name}" target="_blank" style="font-weight: 700; color: #1e293b;">{so.name}</a>
+#                     </div>
+#                 """
+
+#             row = {
+#                 "_parent_so": so.name,
+#                 "sales_order": so.name,
+#                 "sales_order_display": sales_order_col_html,
+#                 "booking_date": so.custom_booking_date,
+#                 "project_name": so.custom_project_name or "-",
+#                 "yard": so.custom_yard or "-",
+#                 "operation_type": so.custom_operation_type or "-",
+#                 "cro_or_order_no": so.custom_order_number_or_cro_number or "-",
+#                 "cro_number": so.custom_cro_number or "-",
+#                 "shipment_number": so.custom_shipment_number or "-",
+#                 "delivery_number": so.custom_delivery_number or "-",
+#                 "shipment_type": so.custom_shipment_type or "-",
+#                 "plant": so.custom_plant or "-",
+
+#                 # New Values Placed After Plant
+#                 "so_loading": so.custom_loading or "-",
+#                 "so_off_loading": so.custom_off_loading or "-",
+
+#                 "in_est_qty": total_materials if is_first_material else None,
+#                 "in_completed_qty": completed_in if is_first_material else None,
+#                 "in_balance_qty": balance_in if is_first_material else None,
+#                 "in_status": status_in if is_first_material else "",
+
+#                 "out_est_qty": total_materials if is_first_material else None,
+#                 "out_completed_qty": completed_out if is_first_material else None,
+#                 "out_balance_qty": balance_out if is_first_material else None,
+#                 "out_status": status_out if is_first_material else "",
+
+#                 "action_btns": dispatch_btn_html,
+
+#                 "material": mat.get("material"),
+#                 "material_customer_name": mat.get("customer_name"),
+#                 "qty": mat.get("qty"),
+#                 "pallet_qty": mat.get("pallet_qty"),
+#                 "unique_name": u_key,
+#                 "custom_truck_qty": so.custom_truck_qty if is_first_material else None,
+
+#                 # Inbound Details
+#                 "waybill_in": waybill_in_link,
+#                 "waybill_in_clean": waybill_in_clean,
+#                 "transporter_in": transporter_in_val,
+#                 "vehicle_in": vehicle_in_val,
+#                 "driver_in": driver_in_val,
+#                 "driver_iqama_in": driver_iqama_in_val,
+#                 "driver_phone_in": driver_phone_in_val,
+#                 "posting_date_in": posting_date_in,
+#                 "posting_time_in": posting_time_in,
+#                 "operation_activity_in": op_act_in,
+#                 "route_activity_in": route_act_in,
+#                 "loading_in": loading_in,
+#                 "offloading_in": offloading_in,
+
+#                 # Outbound Details
+#                 "waybill_out": waybill_out_link,
+#                 "waybill_out_clean": waybill_out_clean,
+#                 "transporter_out": transporter_out_val,
+#                 "vehicle_out": vehicle_out_val,
+#                 "driver_out": driver_out_val,
+#                 "driver_iqama_out": driver_iqama_out_val,
+#                 "driver_phone_out": driver_phone_out_val,
+#                 "posting_date_out": posting_date_out,
+#                 "posting_time_out": posting_time_out,
+#                 "operation_activity_out": op_act_out,
+#                 "route_activity_out": route_act_out,
+#                 "loading_out": loading_out,
+#                 "offloading_out": offloading_out
+#             }
+
+#             data.append(row)
+
+#     return data
+
+def parse_multiselect(value):
+    """Accepts a list, a JSON list string or a comma-separated string."""
+    if not value:
+        return []
+    if isinstance(value, str):
+        value = value.strip()
+        value = frappe.parse_json(value) if value.startswith("[") else value.split(",")
+    return [str(v).strip() for v in value if str(v).strip()]
+
+
 def get_data(filters):
     conditions = ["so.docstatus = 1"]
     values = {}
 
-    if filters.get("project"):
-        conditions.append("so.custom_booking_project = %(project)s")
-        values["project"] = filters.get("project")
+    exact_filters = {
+        "project": "so.custom_booking_project",
+        "customer": "so.customer",
+    }
+    for key, field in exact_filters.items():
+        if filters.get(key):
+            conditions.append(f"{field} = %({key})s")
+            values[key] = filters.get(key)
 
-    if filters.get("sales_order"):
-        conditions.append("so.name LIKE %(sales_order)s")
-        values["sales_order"] = f"%{filters.get('sales_order')}%"
-    if filters.get("project_name"):
-        conditions.append("so.custom_project_name LIKE %(project_name)s")
-        values["project_name"] = f"%{filters.get('project_name')}%"
-    if filters.get("customer"):
-        conditions.append("so.customer = %(customer)s")
-        values["customer"] = filters.get("customer")
+    like_filters = {
+        "sales_order": "so.name",
+        "project_name": "so.custom_project_name",
+        "custom_order_number_or_cro_number": "so.custom_order_number_or_cro_number",
+        "custom_shipment_number": "so.custom_shipment_number",
+        "custom_delivery_number": "so.custom_delivery_number",
+    }
+    for key, field in like_filters.items():
+        if filters.get(key):
+            conditions.append(f"{field} LIKE %({key})s")
+            values[key] = f"%{filters.get(key)}%"
+
     if filters.get("from_date"):
         conditions.append("DATE(so.custom_booking_date) >= %(from_date)s")
         values["from_date"] = filters.get("from_date")
@@ -139,21 +651,6 @@ def get_data(filters):
         conditions.append("DATE(so.custom_booking_date) <= %(to_date)s")
         values["to_date"] = filters.get("to_date")
 
-    if filters.get("custom_order_number_or_cro_number"):
-        conditions.append("so.custom_order_number_or_cro_number LIKE %(custom_order_number_or_cro_number)s")
-        values["custom_order_number_or_cro_number"] = f"%{filters.get('custom_order_number_or_cro_number')}%"
-
-    if filters.get("custom_shipment_number"):
-        conditions.append("so.custom_shipment_number LIKE %(custom_shipment_number)s")
-        values["custom_shipment_number"] = f"%{filters.get('custom_shipment_number')}%"
-
-    if filters.get("custom_delivery_number"):
-        conditions.append("so.custom_delivery_number LIKE %(custom_delivery_number)s")
-        values["custom_delivery_number"] = f"%{filters.get('custom_delivery_number')}%"
-
-    # ------------------------------------------------------------------
-    # NEW FILTER: Customer Name (Sales Order customer name OR any booking material's customer name)
-    # ------------------------------------------------------------------
     if filters.get("customer_name"):
         conditions.append("""(
             so.customer_name LIKE %(customer_name)s
@@ -166,78 +663,47 @@ def get_data(filters):
         )""")
         values["customer_name"] = f"%{filters.get('customer_name')}%"
 
-    # ------------------------------------------------------------------
-    # NEW FILTERS: Project Waybill / Route / Route Activity
-    # All of these are matched together against the SAME waybill (and the SAME route row),
-    # so e.g. Route = X and Activity = Outbound means "route X used as Outbound".
-    # ------------------------------------------------------------------
     extra_wb = []
     extra_rd = []
 
     if filters.get("project_waybill"):
         extra_wb.append("pwb.name = %(project_waybill)s")
         values["project_waybill"] = filters.get("project_waybill")
-
     if filters.get("route"):
         extra_rd.append("rd.route_master = %(route)s")
         values["route"] = filters.get("route")
-
     if filters.get("route_activity"):
         extra_rd.append("rd.activity = %(route_activity)s")
         values["route_activity"] = filters.get("route_activity")
 
+    vehicles = parse_multiselect(filters.get("vehicle"))
+    if vehicles:
+        extra_wb.append("pwb.vehicle IN %(vehicles)s")
+        values["vehicles"] = tuple(vehicles)
+
     if extra_wb or extra_rd:
         conditions.append(build_waybill_route_exists(extra_wb, extra_rd))
 
-    # ------------------------------------------------------------------
-    # NEW FILTERS: Loading / Off-loading
-    # Matches the Sales Order's own loading / off-loading OR the route legs of its waybills
-    # ------------------------------------------------------------------
-    if filters.get("loading"):
-        route_loading_exists = build_waybill_route_exists([], ["rd.loading LIKE %(loading)s"])
-        conditions.append(f"(so.custom_loading LIKE %(loading)s OR {route_loading_exists})")
-        values["loading"] = f"%{filters.get('loading')}%"
-
-    if filters.get("off_loading"):
-        route_off_loading_exists = build_waybill_route_exists([], ["rd.off_loading LIKE %(off_loading)s"])
-        conditions.append(f"(so.custom_off_loading LIKE %(off_loading)s OR {route_off_loading_exists})")
-        values["off_loading"] = f"%{filters.get('off_loading')}%"
-
-    where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    for key in ("loading", "off_loading"):
+        if filters.get(key):
+            route_exists = build_waybill_route_exists([], [f"rd.{key} LIKE %({key})s"])
+            conditions.append(f"(so.custom_{key} LIKE %({key})s OR {route_exists})")
+            values[key] = f"%{filters.get(key)}%"
 
     sales_orders = frappe.db.sql(f"""
         SELECT
-            so.name,
-            so.customer,
-            so.customer_name,
-            so.custom_booking_project,
-            so.custom_project_name,
-            so.transaction_date,
-            so.delivery_date,
-            so.custom_booking_date,
-            so.status,
-            so.custom_order_number_or_cro_number,
-            so.custom_cro_number,
-            so.custom_container_qty,
-            so.custom_container_type,
-            so.custom_weight,
-            so.custom_truck_qty,
-            so.custom_pallet_qty,
-            so.custom_material,
-            so.custom_trailer_type,
-            so.custom_remarks,
-            so.custom_shipping_line,
-            so.custom_pol,
-            so.custom_plant,
-            so.custom_loading,
-            so.custom_off_loading,
-            so.custom_yard,
-            so.custom_operation_type,
-            so.custom_shipment_number,
-            so.custom_delivery_number,
-            so.custom_shipment_type
+            so.name, so.customer, so.customer_name, so.custom_booking_project,
+            so.custom_project_name, so.transaction_date, so.delivery_date,
+            so.custom_booking_date, so.status, so.custom_order_number_or_cro_number,
+            so.custom_cro_number, so.custom_container_qty, so.custom_container_type,
+            so.custom_weight, so.custom_truck_qty, so.custom_pallet_qty,
+            so.custom_material, so.custom_trailer_type, so.custom_remarks,
+            so.custom_shipping_line, so.custom_pol, so.custom_plant,
+            so.custom_loading, so.custom_off_loading, so.custom_yard,
+            so.custom_operation_type, so.custom_shipment_number,
+            so.custom_delivery_number, so.custom_shipment_type
         FROM `tabSales Order` so
-        {where_clause}
+        WHERE {' AND '.join(conditions)}
         ORDER BY so.custom_booking_date DESC, so.creation DESC
     """, values, as_dict=True)
 
@@ -246,37 +712,23 @@ def get_data(filters):
 
     so_names = [so.name for so in sales_orders]
 
-    materials = frappe.get_all(
+    mat_map = {}
+    for mat in frappe.get_all(
         "Booking Material Details",
         filters={"parent": ["in", so_names], "parenttype": "Sales Order"},
         fields=["name", "parent", "material", "customer_name", "qty", "pallet_qty", "unique_name", "idx"],
         order_by="idx asc"
-    )
-
-    mat_map = {}
-    for mat in materials:
+    ):
         mat_map.setdefault(mat.parent, []).append(mat)
 
     waybills = frappe.db.sql("""
-        SELECT 
-            pwb.name,
-            pwb.booking_number,
-            pwb.material_movement,
-            pwb.posting_date,
-            pwb.posting_time,
-            pwb.driver,
-            pwb.driver_name,
-            pwb.vehicle,
-            pwb.transporter,
-            pwb.trailer_type,
-            pwb.weight,
-            pwb.status,
-            pwb.operation_type,
-            pwb.driver_iqama_number,
-            pwb.driver_phone_number
-        FROM `tabProject Waybill` pwb
-        WHERE pwb.booking_number IN %(orders)s AND pwb.docstatus < 2
-        ORDER BY pwb.posting_date ASC, pwb.posting_time ASC
+        SELECT
+            name, booking_number, material_movement, posting_date, posting_time,
+            driver, driver_name, vehicle, transporter, trailer_type, weight,
+            status, operation_type, driver_iqama_number, driver_phone_number
+        FROM `tabProject Waybill`
+        WHERE booking_number IN %(orders)s AND docstatus < 2
+        ORDER BY posting_date ASC, posting_time ASC
     """, {"orders": so_names}, as_dict=True)
 
     pwb_names = [w.name for w in waybills]
@@ -285,112 +737,99 @@ def get_data(filters):
     driver_ids = list({w.driver for w in waybills if w.driver})
     driver_meta_map = {}
     if driver_ids:
-        driver_records = frappe.get_all(
+        for d in frappe.get_all(
             "Driver",
             filters={"name": ["in", driver_ids]},
             fields=["name", "custom_iqama_number", "custom_primary_phone_number", "cell_number"]
-        )
-        for d in driver_records:
+        ):
             driver_meta_map[d.name] = {
                 "iqama": d.get("custom_iqama_number") or "",
                 "phone": d.get("custom_primary_phone_number") or d.get("cell_number") or ""
             }
 
-    in_wb_item_map = {}
-    out_wb_item_map = {}
-    direct_wb_item_map = {}
+    in_map, out_map, direct_map = {}, {}, {}
+    routes_map = {}
 
     if pwb_names:
-        waybill_mats = frappe.get_all(
+        for wm in frappe.get_all(
             "Waybill Material Details",
             filters={"parent": ["in", pwb_names], "parenttype": "Project Waybill"},
             fields=["parent", "material", "customer_name", "unique_name", "material_in", "material_out", "idx"]
-        )
-
-        for wm in waybill_mats:
+        ):
             wb = wb_dict.get(wm.parent)
             if not wb:
                 continue
 
-            b_no = wb.booking_number
-            u_key = (wm.unique_name or "").strip()
-            wb_movement = (wb.material_movement or "").strip().lower()
+            movement = (wb.material_movement or "").strip().lower()
+            m_in, m_out = cint(wm.material_in), cint(wm.material_out)
+            key = (wb.booking_number, (wm.unique_name or "").strip() or f"ROW-{cint(wm.idx)}")
 
-            is_direct = (
-                wb_movement == "direct" or 
-                (cint(wm.material_in) == 1 and cint(wm.material_out) == 1)
-            )
-            is_in = is_direct or (cint(wm.material_in) == 1 and cint(wm.material_out) == 0) or ("in" in wb_movement and "out" not in wb_movement)
-            is_out = is_direct or (cint(wm.material_out) == 1 and cint(wm.material_in) == 0) or ("out" in wb_movement and "in" not in wb_movement)
+            if movement == "direct" or (m_in == 1 and m_out == 1):
+                direct_map[key] = wb
+            elif (m_in == 1 and m_out == 0) or ("in" in movement and "out" not in movement):
+                in_map[key] = wb
+            elif (m_out == 1 and m_in == 0) or ("out" in movement and "in" not in movement):
+                out_map[key] = wb
 
-            if u_key:
-                if is_direct:
-                    direct_wb_item_map[(b_no, u_key)] = wb
-                elif is_in:
-                    in_wb_item_map[(b_no, u_key)] = wb
-                elif is_out:
-                    out_wb_item_map[(b_no, u_key)] = wb
-            else:
-                fallback_idx_key = f"ROW-{cint(wm.idx)}"
-                if is_direct:
-                    direct_wb_item_map[(b_no, fallback_idx_key)] = wb
-                elif is_in:
-                    in_wb_item_map[(b_no, fallback_idx_key)] = wb
-                elif is_out:
-                    out_wb_item_map[(b_no, fallback_idx_key)] = wb
-
-    routes_map = {}
-    if pwb_names:
-        routes = frappe.get_all(
+        for r in frappe.get_all(
             "Route Details",
             filters={"parent": ["in", pwb_names], "parenttype": "Project Waybill"},
             fields=["parent", "loading", "off_loading", "activity", "idx"],
             order_by="idx asc"
-        )
-        for r in routes:
+        ):
             routes_map.setdefault(r.parent, []).append(r)
 
-    def resolve_driver_info(wb_obj):
-        if not wb_obj:
-            return "", ""
-        iqama = wb_obj.get("driver_iqama_number")
-        phone = wb_obj.get("driver_phone_number")
-        drv_id = wb_obj.get("driver")
-        
-        fallback = driver_meta_map.get(drv_id, {})
-        if not iqama:
-            iqama = fallback.get("iqama", "")
-        if not phone:
-            phone = fallback.get("phone", "")
-        return iqama or "-", phone or "-"
+    def side_values(side, wb, is_direct):
+        keys = ["waybill", "transporter", "vehicle", "driver", "driver_iqama", "driver_phone",
+                "posting_date", "posting_time", "operation_activity", "route_activity",
+                "loading", "offloading"]
+        out = {f"{k}_{side}": None for k in keys}
+        out[f"waybill_{side}_clean"] = ""
+        if not wb:
+            return out
+
+        fallback = driver_meta_map.get(wb.driver, {})
+        out.update({
+            f"waybill_{side}_clean": wb.name,
+            f"waybill_{side}": f"<a href='/app/project-waybill/{wb.name}' target='_blank'><b>{wb.name}</b></a>",
+            f"transporter_{side}": wb.transporter or "-",
+            f"vehicle_{side}": wb.vehicle,
+            f"driver_{side}": f"{wb.driver_name or wb.driver or '-'}",
+            f"driver_iqama_{side}": wb.driver_iqama_number or fallback.get("iqama") or "-",
+            f"driver_phone_{side}": wb.driver_phone_number or fallback.get("phone") or "-",
+            f"posting_date_{side}": wb.posting_date,
+            f"posting_time_{side}": wb.posting_time,
+            f"operation_activity_{side}": "Direct" if is_direct else (
+                wb.material_movement or ("Material-In" if side == "in" else "Material-Out")),
+        })
+
+        legs = routes_map.get(wb.name, [])
+        if legs:
+            out[f"loading_{side}"] = legs[0].loading
+            out[f"offloading_{side}"] = legs[0].off_loading
+            out[f"route_activity_{side}"] = "Direct" if is_direct else (
+                legs[0].activity or ("Inbound" if side == "in" else "Outbound"))
+        return out
 
     data = []
+    esc = frappe.utils.escape_html
 
     for so in sales_orders:
         so_mat_list = mat_map.get(so.name, [])
-        total_materials = len(so_mat_list) if so_mat_list else cint(so.custom_truck_qty or 1)
+        total = len(so_mat_list) if so_mat_list else cint(so.custom_truck_qty or 1)
 
-        completed_in = 0
-        completed_out = 0
-
+        completed_in = completed_out = 0
         for idx, m in enumerate(so_mat_list):
-            u_k = (m.unique_name or "").strip()
-            row_k = u_k if u_k else f"ROW-{idx + 1}"
+            k = (so.name, (m.unique_name or "").strip() or f"ROW-{idx + 1}")
+            if k in direct_map or k in in_map:
+                completed_in += 1
+            if k in direct_map or k in out_map:
+                completed_out += 1
 
-            is_dir = direct_wb_item_map.get((so.name, row_k))
-            has_in = is_dir or in_wb_item_map.get((so.name, row_k))
-            has_out = is_dir or out_wb_item_map.get((so.name, row_k))
+        balance_in = max(total - completed_in, 0)
+        balance_out = max(total - completed_out, 0)
 
-            if has_in: completed_in += 1
-            if has_out: completed_out += 1
-
-        balance_in = max(total_materials - completed_in, 0)
-        balance_out = max(total_materials - completed_out, 0)
-
-        status_in = "Completed" if balance_in == 0 else "Pending"
-        status_out = "Completed" if balance_out == 0 else "Pending"
-
-        items = so_mat_list if so_mat_list else [{
+        items = so_mat_list or [{
             "material": so.custom_material or "",
             "customer_name": so.customer_name or so.customer or "",
             "qty": flt(so.custom_weight or 0),
@@ -398,136 +837,52 @@ def get_data(filters):
             "unique_name": ""
         }]
 
+        so_row_added = False
+
         for idx, mat in enumerate(items):
             u_key = (mat.get("unique_name") or "").strip()
-            row_key = u_key if u_key else f"ROW-{idx + 1}"
+            k = (so.name, u_key or f"ROW-{idx + 1}")
 
-            is_first_material = (idx == 0)
+            wb_direct = direct_map.get(k)
+            wb_in = in_map.get(k)
+            wb_out = out_map.get(k)
+            active_in = wb_direct or wb_in
+            active_out = wb_direct or wb_out
 
-            wb_direct = direct_wb_item_map.get((so.name, row_key))
-            wb_in = in_wb_item_map.get((so.name, row_key))
-            wb_out = out_wb_item_map.get((so.name, row_key))
+            if vehicles and not any(w and w.vehicle in vehicles for w in (active_in, active_out)):
+                continue
 
-            wb_in_active = wb_direct or wb_in
-            wb_out_active = wb_direct or wb_out
+            first = not so_row_added
+            so_row_added = True
 
-            # ---------------- Inbound Details ----------------
-            waybill_in_link = None
-            waybill_in_clean = ""
-            transporter_in_val = None
-            vehicle_in_val = None
-            driver_in_val = None
-            driver_iqama_in_val = None
-            driver_phone_in_val = None
-            posting_date_in = None
-            posting_time_in = None
-            op_act_in = None
-            route_act_in = None
-            loading_in = None
-            offloading_in = None
-
-            if wb_in_active:
-                waybill_in_clean = wb_in_active.name
-                waybill_in_link = f"<a href='/app/project-waybill/{wb_in_active.name}' target='_blank'><b>{wb_in_active.name}</b></a>"
-                transporter_in_val = wb_in_active.transporter or "-"
-                vehicle_in_val = wb_in_active.vehicle
-                driver_in_val = f"{wb_in_active.driver_name or wb_in_active.driver or '-'}"
-                driver_iqama_in_val, driver_phone_in_val = resolve_driver_info(wb_in_active)
-                posting_date_in = wb_in_active.posting_date
-                posting_time_in = wb_in_active.posting_time
-                op_act_in = "Direct" if wb_direct else (wb_in_active.material_movement or "Material-In")
-
-                r_list_in = routes_map.get(wb_in_active.name, [])
-                if r_list_in:
-                    loading_in = r_list_in[0].loading
-                    offloading_in = r_list_in[0].off_loading
-                    route_act_in = "Direct" if wb_direct else (r_list_in[0].activity or "Inbound")
-
-            # ---------------- Outbound Details ----------------
-            waybill_out_link = None
-            waybill_out_clean = ""
-            transporter_out_val = None
-            vehicle_out_val = None
-            driver_out_val = None
-            driver_iqama_out_val = None
-            driver_phone_out_val = None
-            posting_date_out = None
-            posting_time_out = None
-            op_act_out = None
-            route_act_out = None
-            loading_out = None
-            offloading_out = None
-
-            if wb_out_active:
-                waybill_out_clean = wb_out_active.name
-                waybill_out_link = f"<a href='/app/project-waybill/{wb_out_active.name}' target='_blank'><b>{wb_out_active.name}</b></a>"
-                transporter_out_val = wb_out_active.transporter or "-"
-                vehicle_out_val = wb_out_active.vehicle
-                driver_out_val = f"{wb_out_active.driver_name or wb_out_active.driver or '-'}"
-                driver_iqama_out_val, driver_phone_out_val = resolve_driver_info(wb_out_active)
-                posting_date_out = wb_out_active.posting_date
-                posting_time_out = wb_out_active.posting_time
-                op_act_out = "Direct" if wb_direct else (wb_out_active.material_movement or "Material-Out")
-
-                r_list_out = routes_map.get(wb_out_active.name, [])
-                if r_list_out:
-                    loading_out = r_list_out[0].loading
-                    offloading_out = r_list_out[0].off_loading
-                    route_act_out = "Direct" if wb_direct else (r_list_out[0].activity or "Outbound")
-
-            has_in_done = (wb_in_active is not None and getattr(wb_in_active, "name", None) is not None)
-            has_out_done = (wb_out_active is not None and getattr(wb_out_active, "name", None) is not None)
-
-            ref_driver = (wb_in.driver if wb_in else "") or (wb_direct.driver if wb_direct else "")
-            ref_driver_name = (wb_in.driver_name if wb_in else "") or (wb_direct.driver_name if wb_direct else "")
-            ref_vehicle = (wb_in.vehicle if wb_in else "") or (wb_direct.vehicle if wb_direct else "")
-            ref_transporter = (wb_in.transporter if wb_in else "") or (wb_direct.transporter if wb_direct else "")
-
-            if has_in_done and has_out_done:
+            if active_in and active_out:
                 if wb_direct:
-                    st = wb_direct.status or "Completed"
-                    dispatch_btn_html = f'<span class="badge badge-success" style="font-size:10.5px; padding:3px 7px;">Direct: {st}</span>'
+                    btn = f'<span class="badge badge-success" style="font-size:10.5px; padding:3px 7px;">Direct: {wb_direct.status or "Completed"}</span>'
                 else:
-                    st_in = wb_in.status if wb_in else "Done"
-                    st_out = wb_out.status if wb_out else "Done"
-                    dispatch_btn_html = f'<span class="badge badge-success" style="font-size:10px; padding:3px 6px;">In: {st_in} | Out: {st_out}</span>'
-            elif has_in_done and not has_out_done:
-                dispatch_btn_html = f"""
-                    <button class="btn btn-xs btn-primary dispatch-booking-btn" 
-                        data-order="{so.name}" 
-                        data-movement="Material-Out" 
-                        data-unique-name="{frappe.utils.escape_html(u_key)}"
-                        data-has-any-waybill="1"
-                        data-in-driver="{frappe.utils.escape_html(ref_driver)}"
-                        data-in-driver-name="{frappe.utils.escape_html(ref_driver_name)}"
-                        data-in-vehicle="{frappe.utils.escape_html(ref_vehicle)}"
-                        data-in-transporter="{frappe.utils.escape_html(ref_transporter)}"
-                        style="font-weight:600; font-size:11px; padding: 2px 8px;">
-                        <i class="fa fa-plus"></i> {_("Create Outbound")}
-                    </button>
-                """
+                    btn = f'<span class="badge badge-success" style="font-size:10px; padding:3px 6px;">In: {wb_in.status} | Out: {wb_out.status}</span>'
             else:
-                dispatch_btn_html = f"""
-                    <button class="btn btn-xs btn-default dispatch-booking-btn" 
-                        data-order="{so.name}" 
-                        data-movement="Material-In" 
-                        data-unique-name="{frappe.utils.escape_html(u_key)}"
-                        data-has-any-waybill="0"
-                        data-in-driver=""
-                        data-in-driver-name=""
-                        data-in-vehicle=""
-                        data-in-transporter=""
+                has_in = bool(active_in)
+                ref = (lambda f: esc((wb_in.get(f) if wb_in else "") or "")) if has_in else (lambda f: "")
+                btn = f"""
+                    <button class="btn btn-xs {'btn-primary' if has_in else 'btn-default'} dispatch-booking-btn"
+                        data-order="{so.name}"
+                        data-movement="{'Material-Out' if has_in else 'Material-In'}"
+                        data-unique-name="{esc(u_key)}"
+                        data-has-any-waybill="{1 if has_in else 0}"
+                        data-in-driver="{ref('driver')}"
+                        data-in-driver-name="{ref('driver_name')}"
+                        data-in-vehicle="{ref('vehicle')}"
+                        data-in-transporter="{ref('transporter')}"
                         style="font-weight:600; font-size:11px; padding: 2px 8px;">
-                        <i class="fa fa-plus text-primary"></i> {_("Create Waybill")}
+                        <i class="fa fa-plus"></i> {_("Create Outbound") if has_in else _("Create Waybill")}
                     </button>
                 """
 
-            sales_order_col_html = ""
-            if is_first_material:
-                sales_order_col_html = f"""
+            so_html = ""
+            if first:
+                so_html = f"""
                     <div style="display: flex; align-items: center; gap: 5px;">
-                        <button class="btn btn-xs btn-info btn-view-dashboard-row" 
-                            data-order="{so.name}" 
+                        <button class="btn btn-xs btn-info btn-view-dashboard-row" data-order="{so.name}"
                             title="{_('View In Dashboard')}"
                             style="padding: 1px 6px; font-size: 10px; font-weight: 700; border-radius: 3px;">
                             <i class="fa fa-eye"></i> {_("View")}
@@ -539,7 +894,7 @@ def get_data(filters):
             row = {
                 "_parent_so": so.name,
                 "sales_order": so.name,
-                "sales_order_display": sales_order_col_html,
+                "sales_order_display": so_html,
                 "booking_date": so.custom_booking_date,
                 "project_name": so.custom_project_name or "-",
                 "yard": so.custom_yard or "-",
@@ -550,61 +905,26 @@ def get_data(filters):
                 "delivery_number": so.custom_delivery_number or "-",
                 "shipment_type": so.custom_shipment_type or "-",
                 "plant": so.custom_plant or "-",
-
-                # New Values Placed After Plant
                 "so_loading": so.custom_loading or "-",
                 "so_off_loading": so.custom_off_loading or "-",
-
-                "in_est_qty": total_materials if is_first_material else None,
-                "in_completed_qty": completed_in if is_first_material else None,
-                "in_balance_qty": balance_in if is_first_material else None,
-                "in_status": status_in if is_first_material else "",
-
-                "out_est_qty": total_materials if is_first_material else None,
-                "out_completed_qty": completed_out if is_first_material else None,
-                "out_balance_qty": balance_out if is_first_material else None,
-                "out_status": status_out if is_first_material else "",
-
-                "action_btns": dispatch_btn_html,
-
+                "in_est_qty": total if first else None,
+                "in_completed_qty": completed_in if first else None,
+                "in_balance_qty": balance_in if first else None,
+                "in_status": ("Completed" if balance_in == 0 else "Pending") if first else "",
+                "out_est_qty": total if first else None,
+                "out_completed_qty": completed_out if first else None,
+                "out_balance_qty": balance_out if first else None,
+                "out_status": ("Completed" if balance_out == 0 else "Pending") if first else "",
+                "action_btns": btn,
                 "material": mat.get("material"),
                 "material_customer_name": mat.get("customer_name"),
                 "qty": mat.get("qty"),
                 "pallet_qty": mat.get("pallet_qty"),
                 "unique_name": u_key,
-                "custom_truck_qty": so.custom_truck_qty if is_first_material else None,
-
-                # Inbound Details
-                "waybill_in": waybill_in_link,
-                "waybill_in_clean": waybill_in_clean,
-                "transporter_in": transporter_in_val,
-                "vehicle_in": vehicle_in_val,
-                "driver_in": driver_in_val,
-                "driver_iqama_in": driver_iqama_in_val,
-                "driver_phone_in": driver_phone_in_val,
-                "posting_date_in": posting_date_in,
-                "posting_time_in": posting_time_in,
-                "operation_activity_in": op_act_in,
-                "route_activity_in": route_act_in,
-                "loading_in": loading_in,
-                "offloading_in": offloading_in,
-
-                # Outbound Details
-                "waybill_out": waybill_out_link,
-                "waybill_out_clean": waybill_out_clean,
-                "transporter_out": transporter_out_val,
-                "vehicle_out": vehicle_out_val,
-                "driver_out": driver_out_val,
-                "driver_iqama_out": driver_iqama_out_val,
-                "driver_phone_out": driver_phone_out_val,
-                "posting_date_out": posting_date_out,
-                "posting_time_out": posting_time_out,
-                "operation_activity_out": op_act_out,
-                "route_activity_out": route_act_out,
-                "loading_out": loading_out,
-                "offloading_out": offloading_out
+                "custom_truck_qty": so.custom_truck_qty if first else None,
             }
-
+            row.update(side_values("in", active_in, bool(wb_direct)))
+            row.update(side_values("out", active_out, bool(wb_direct)))
             data.append(row)
 
     return data
@@ -919,3 +1239,62 @@ def export_template_excel(filters=None):
     frappe.response['filename'] = f"Truck_Dispatch_Template_{nowdate()}.xlsx"
     frappe.response['filecontent'] = output.getvalue()
     frappe.response['type'] = 'binary'
+
+@frappe.whitelist()
+def get_project_inbound_routes(project=None):
+    """
+    Returns {LOADING_UPPER: route_details} for a Material project.
+    Each Project Inbound Route row is resolved against custom_fleeto_project_routes,
+    and the route's loading must match the mapped loading location.
+    """
+    if not project:
+        return {}
+
+    frappe.has_permission("Project", "read", project, throw=True)
+
+    if frappe.db.get_value("Project", project, "custom_fleet_operation_type") != "Material":
+        return {}
+
+    mappings = frappe.get_all(
+        "Project Inbound Route",
+        filters={"parent": project, "parenttype": "Project", "parentfield": "custom_inbound_routes"},
+        fields=["loading_location", "transport_route"],
+        order_by="idx asc",
+    )
+    if not mappings:
+        return {}
+
+    route_rows = frappe.get_all(
+        "Fleet Route",
+        filters={"parent": project, "parenttype": "Project", "parentfield": "custom_fleeto_project_routes"},
+        fields=["transport_route", "route_name", "loading", "off_loading", "km", "fuel_average",
+                "diesel_liters", "diesel_price", "diesel_amount", "trip_amount",
+                "required_time", "route_type"],
+    )
+    route_index = {(r.transport_route or "").strip(): r for r in route_rows}
+
+    result = {}
+    for m in mappings:
+        key = (m.loading_location or "").strip().upper()
+        row = route_index.get((m.transport_route or "").strip())
+        if not key or not row:
+            continue
+        # the route's own loading must correspond to the mapped loading location
+        if (row.loading or "").strip().upper() != key:
+            continue
+
+        result[key] = {
+            "route": row.transport_route,
+            "route_name": row.route_name or row.transport_route,
+            "loading": (row.loading or "").strip(),
+            "off_loading": (row.off_loading or "").strip(),
+            "km": flt(row.km),
+            "fuel_average": flt(row.fuel_average),
+            "diesel_liters": flt(row.diesel_liters),
+            "diesel_price": flt(row.diesel_price),
+            "diesel_amount": flt(row.diesel_amount),
+            "trip_amount": flt(row.trip_amount),
+            "required_time": flt(row.required_time),
+            "route_type": row.route_type or "OneWay",
+        }
+    return result

@@ -4,7 +4,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, now_datetime
 
 from fleeto.api.driver_payment import get_payment_entry_for_trip_expense, validate_trip_expense_cap
 from fleeto.api.trip_expense import assert_waybill_allows_trip_expenses, get_expense_accrual_accounts
@@ -21,12 +21,19 @@ class FleetTripExpense(Document):
 		self._sync_status_from_docstatus()
 		self._validate_no_edit_after_submit()
 
+	def before_insert(self):
+		if not (self.made_by or "").strip():
+			self.made_by = frappe.session.user
+		if not self.made_on:
+			self.made_on = now_datetime()
+
 	def on_submit(self):
 		self._validate_journal_entry_exists_for_submit()
 		self.db_set("status", "Posted", update_modified=False)
 
 	def before_cancel(self):
 		self._validate_no_submitted_payment_entry()
+		self._undo_petroapp_diesel_post()
 
 	def on_cancel(self):
 		self._cancel_linked_journal_entry()
@@ -35,12 +42,26 @@ class FleetTripExpense(Document):
 				"status": "Cancelled",
 				"outstanding_amount": 0,
 				"payment_entry": None,
+				"cancelled_by": frappe.session.user,
+				"cancelled_on": now_datetime(),
 			},
 			update_modified=False,
 		)
 
+	def _undo_petroapp_diesel_post(self):
+		if (self.expense_type or "").strip() != "Diesel":
+			return
+		from fleeto.fleeto.doctype.project_waybill.project_waybill import (
+			undo_diesel_expense_on_petroapp,
+		)
+
+		undo_diesel_expense_on_petroapp(self)
+
 	def _validate_amount(self):
-		if flt(self.amount) <= 0:
+		amount = flt(self.amount)
+		expense_type = (self.expense_type or "").strip()
+		allows_negative = expense_type in ("Diesel", "Trip Money")
+		if amount == 0 or (amount < 0 and not allows_negative):
 			frappe.throw(_("Trip Expense amount must be greater than zero."))
 
 	def _sync_from_way_bill(self):
@@ -74,7 +95,7 @@ class FleetTripExpense(Document):
 		get_expense_accrual_accounts(self.company, self.expense_type)
 
 	def _validate_trip_expense_cap(self):
-		if not self.way_bill:
+		if not self.way_bill or self.flags.get("ignore_diesel_cap") or frappe.flags.get("ignore_diesel_cap"):
 			return
 		validate_trip_expense_cap(
 			self.way_bill,
@@ -84,13 +105,12 @@ class FleetTripExpense(Document):
 		)
 
 	def _sync_payment_amounts(self):
+		from fleeto.api.trip_expense import payment_status_for_expense_type
+
 		self.outstanding_amount = max(flt(self.amount) - flt(self.paid_amount), 0)
-		if flt(self.paid_amount) <= 0:
-			self.payment_status = "Unpaid"
-		elif self.outstanding_amount > 0:
-			self.payment_status = "Partially Paid"
-		else:
-			self.payment_status = "Paid"
+		self.payment_status = payment_status_for_expense_type(
+			self.expense_type, self.paid_amount, self.outstanding_amount
+		)
 
 	def _sync_status_from_docstatus(self):
 		status_by_docstatus = {0: "Draft", 1: "Posted", 2: "Cancelled"}
@@ -113,6 +133,11 @@ class FleetTripExpense(Document):
 		journal_entry_name = (self.journal_entry or "").strip()
 		if not journal_entry_name or not frappe.db.exists("Journal Entry", journal_entry_name):
 			return
+
+		from fleeto.api.trip_expense import unlink_diesel_adjustment_refs
+
+		unlink_diesel_adjustment_refs(trip_expense_name=self.name, journal_entry=journal_entry_name)
+		self.db_set("journal_entry", None, update_modified=False)
 
 		journal_entry = frappe.get_doc("Journal Entry", journal_entry_name)
 		journal_entry.flags.ignore_permissions = True

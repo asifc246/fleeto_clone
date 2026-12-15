@@ -122,7 +122,7 @@
    "fieldname": "activity",
    "fieldtype": "Select",
    "label": "Activity",
-   "options": "\nEmpty Collection\nEmpty Delivery\nFull Receive\nFull Collection\nFull Delivery\nPort Shuttling\nPull Out\nDamage Collection\nDamage Delivery\nDamage Return\nDamage Repair\nLive Loading\nInbound\nOutbound\nDirect",
+   "options": "\nEmpty Collection\nEmpty Delivery\nFull Receive\nFull Collection\nFull Delivery\nPort Shuttling\nPull Out\nDamage Collection\nDamage Delivery\nDamage Return\nDamage Repair\nLive Loading\nInbound\nOutbound\nDirect\nBackload",
    "reqd": 1
   },
   {
@@ -152,13 +152,14 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-10-03 09:23:41.737620",
+ "modified": "2026-12-14 08:50:43.652514",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Booking Route Details",
  "owner": "Administrator",
  "permissions": [],
  "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": []
