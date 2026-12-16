@@ -311,6 +311,7 @@ app_include_js = [
 	"/assets/fleeto/js/route_fuel_calc.js",
 	"/assets/fleeto/js/vehicle_entry_quick.js",
 	"/assets/fleeto/js/container_damage.js",
+	"/assets/fleeto/js/yard_slot_dialog.js",
 ]
 
 fixtures = [

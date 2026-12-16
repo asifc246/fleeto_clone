@@ -15,7 +15,6 @@
   "condition",
   "inspected_by",
   "grade",
-  "yard_location",
   "steel_floor",
   "column_break_fldh",
   "yard",
@@ -38,6 +37,16 @@
   "cancel_reason",
   "cancel_reason_detail",
   "cancel_by",
+  "section_break_slot",
+  "yard_block",
+  "column_break_row",
+  "yard_row",
+  "column_break_bay",
+  "yard_bay",
+  "column_break_tier",
+  "yard_tier",
+  "column_break_loc",
+  "yard_location",
   "section_break_stay",
   "stay_tariff_link",
   "stay_tariff",
@@ -125,10 +134,60 @@
    "options": "Container Grade"
   },
   {
+   "fieldname": "section_break_slot",
+   "fieldtype": "Section Break",
+   "label": "Yard Slot"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "yard_block",
+   "fieldtype": "Link",
+   "label": "Block",
+   "options": "Yard Block"
+  },
+  {
+   "fieldname": "column_break_row",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "yard_row",
+   "fieldtype": "Int",
+   "label": "Row",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "column_break_bay",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "yard_bay",
+   "fieldtype": "Int",
+   "label": "Bay",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "column_break_tier",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "yard_tier",
+   "fieldtype": "Int",
+   "label": "Tier",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "column_break_loc",
+   "fieldtype": "Column Break"
+  },
+  {
    "allow_on_submit": 1,
    "fieldname": "yard_location",
    "fieldtype": "Data",
-   "label": "Yard Location"
+   "label": "Yard Location",
+   "read_only": 1
   },
   {
    "fieldname": "column_break_fldh",
@@ -362,7 +421,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-10-14 12:09:25.432519",
+ "modified": "2026-12-16 09:50:00.000000",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "EIR",

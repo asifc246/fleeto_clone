@@ -10,6 +10,15 @@ frappe.ui.form.on("Inbound Entry", {
 		setup_container_link_validation(frm);
 	},
 	refresh(frm) {
+		if (frm.fields_dict.container_qty) {
+			const locked = cint(frm.doc.docstatus) === 2;
+			frm.set_df_property("container_qty", "read_only", locked ? 1 : 0);
+			frm.set_df_property("container_type", "read_only", locked ? 1 : 0);
+		}
+		if ((frm.doc.container_type || "").trim() && !frm._inbound_type_reset) {
+			frm.doc.container_type = "";
+			frm.refresh_field("container_type");
+		}
 		setup_container_link_validation(frm);
 		setup_container_status_colors(frm);
 		update_inbound_summary(frm);
@@ -19,11 +28,33 @@ frappe.ui.form.on("Inbound Entry", {
 	eta(frm) {
 		update_inbound_summary(frm);
 	},
+	container_qty(frm) {
+		if (frm._inbound_qty_sync || cint(frm.doc.docstatus) === 2) {
+			return;
+		}
+		populate_inbound_containers(frm);
+	},
+	container_type(frm) {
+		if (frm._inbound_type_reset || cint(frm.doc.docstatus) === 2) {
+			return;
+		}
+		const chosen = (frm.doc.container_type || "").trim();
+		if (!chosen) {
+			return;
+		}
+		open_inbound_assign_dialog(frm, chosen);
+		frm._inbound_type_reset = 1;
+		frm.set_value("container_type", "").then(() => {
+			frm._inbound_type_reset = 0;
+		});
+	},
 	containers_add(frm) {
 		setup_container_link_validation(frm);
+		sync_inbound_qty_from_rows(frm);
 		update_inbound_summary(frm);
 	},
 	containers_remove(frm) {
+		sync_inbound_qty_from_rows(frm);
 		update_inbound_summary(frm);
 	},
 });
@@ -35,14 +66,60 @@ function setup_container_link_validation(frm) {
 	}
 	const locked = cint(frm.doc.docstatus) > 0;
 	field.grid.update_docfield_property("container_number", "ignore_link_validation", 1);
-	field.grid.update_docfield_property("size", "read_only", locked ? 1 : 0);
 	frm.set_df_property("containers", "cannot_add_rows", locked ? 1 : 0);
 	frm.set_df_property("containers", "cannot_delete_rows", locked ? 1 : 0);
+	set_expected_container_type_editable(frm);
 	const df = frappe.meta.get_docfield("Inbound Container", "container_number", frm.doc.name);
 	if (df) {
 		df.ignore_link_validation = 1;
 	}
 	setup_container_create_override(frm);
+}
+
+function set_expected_container_type_editable(frm) {
+	const field = frm.get_field("containers");
+	if (!field || !field.grid) {
+		return;
+	}
+	if (!field.grid.__fleeto_type_editable_patched) {
+		field.grid.__fleeto_type_editable_patched = true;
+		const grid = field.grid;
+		const original_refresh = grid.refresh.bind(grid);
+		grid.refresh = function (...args) {
+			const result = original_refresh(...args);
+			apply_expected_container_type_editable(frm);
+			return result;
+		};
+	}
+	apply_expected_container_type_editable(frm);
+}
+
+function apply_expected_container_type_editable(frm) {
+	const field = frm.get_field("containers");
+	if (!field || !field.grid) {
+		return;
+	}
+	const cancelled = cint(frm.doc.docstatus) === 2;
+	(field.grid.grid_rows || []).forEach((row) => {
+		if (!row || !row.doc) {
+			return;
+		}
+		const editable = !cancelled && (row.doc.status || "Expected").trim() === "Expected";
+		["size", "type"].forEach((fieldname) => {
+			const df = (row.docfields || []).find((item) => item.fieldname === fieldname);
+			if (df) {
+				df.read_only = editable ? 0 : 1;
+			}
+			const control = row.on_grid_fields_dict && row.on_grid_fields_dict[fieldname];
+			if (control) {
+				control.df.read_only = editable ? 0 : 1;
+				control.refresh();
+			}
+			if (row.grid_form && row.grid_form.fields_dict && row.grid_form.fields_dict[fieldname]) {
+				row.grid_form.set_df_property(fieldname, "read_only", editable ? 0 : 1);
+			}
+		});
+	});
 }
 
 const CONTAINER_STATUS_COLORS = {
@@ -87,6 +164,9 @@ function get_days_left(eta) {
 
 function update_inbound_summary(frm) {
 	const { received, remaining, removed } = get_inbound_counts(frm);
+	frm.doc.received_count = received;
+	frm.doc.remaining_count = remaining;
+	refresh_inbound_indicator(frm);
 	const days_left = get_days_left(frm.doc.eta);
 
 	let days_label = __("No E.T.A.");
@@ -115,6 +195,17 @@ function update_inbound_summary(frm) {
 	}
 	frm.dashboard.add_indicator(days_label, days_color);
 	load_inbound_issue_stats(frm);
+}
+
+function refresh_inbound_indicator(frm) {
+	const settings = frappe.listview_settings["Inbound Entry"];
+	if (!settings || typeof settings.get_indicator !== "function" || !frm.page) {
+		return;
+	}
+	const indicator = settings.get_indicator(frm.doc);
+	if (indicator) {
+		frm.page.set_indicator(indicator[0], indicator[1]);
+	}
 }
 
 function load_inbound_issue_stats(frm) {
@@ -319,6 +410,156 @@ frappe.ui.form.on("Inbound Container", {
 
 const CONTAINER_SIZES = ["20DC", "40DC", "20HC", "40HC"];
 
+function inbound_row_is_expected(row) {
+	return (row.status || "Expected").trim() === "Expected";
+}
+
+function last_expected_index(rows, predicate) {
+	return rows.map((row) => inbound_row_is_expected(row) && predicate(row)).lastIndexOf(true);
+}
+
+function sync_inbound_qty_from_rows(frm) {
+	if (frm._inbound_populating || !frm.fields_dict.container_qty) {
+		return;
+	}
+	const length = (frm.doc.containers || []).length;
+	if (cint(frm.doc.container_qty) === length) {
+		return;
+	}
+	frm._inbound_qty_sync = 1;
+	frm.set_value("container_qty", length).then(() => {
+		frm._inbound_qty_sync = 0;
+	});
+}
+
+function populate_inbound_containers(frm) {
+	if (frm._inbound_populating || cint(frm.doc.docstatus) === 2) {
+		return;
+	}
+	const qty = cint(frm.doc.container_qty);
+	const rows = frm.doc.containers || [];
+	const before = rows.length;
+	frm._inbound_populating = 1;
+	while (rows.length > qty) {
+		let idx = last_expected_index(
+			rows,
+			(row) => !(row.container_number || "").trim() && !(row.size || "").trim()
+		);
+		if (idx === -1) {
+			idx = last_expected_index(rows, (row) => !(row.container_number || "").trim());
+		}
+		if (idx === -1) {
+			idx = last_expected_index(rows, () => true);
+		}
+		if (idx === -1) {
+			break;
+		}
+		frappe.model.clear_doc(rows[idx].doctype, rows[idx].name);
+		rows.splice(idx, 1);
+	}
+	while (rows.length < qty) {
+		const row = frm.add_child("containers");
+		row.container_number = "";
+		row.size = "";
+		row.status = "Expected";
+	}
+	frm.refresh_field("containers");
+	setup_container_link_validation(frm);
+	update_inbound_summary(frm);
+	frm._inbound_populating = 0;
+	if (rows.length !== qty) {
+		frm._inbound_qty_sync = 1;
+		frm.set_value("container_qty", rows.length).then(() => {
+			frm._inbound_qty_sync = 0;
+		});
+		frappe.msgprint(
+			__("Container Qty stays at {0}. Received rows stay on the inbound.", [rows.length])
+		);
+		return;
+	}
+	if (qty > before) {
+		open_inbound_assign_dialog(frm, frm.doc.container_type);
+	}
+}
+
+function open_inbound_assign_dialog(frm, preset_type) {
+	const rows = frm.doc.containers || [];
+	if (!rows.length || cint(frm.doc.docstatus) === 2) {
+		return;
+	}
+	const open_rows = rows.filter((row) => (row.status || "").trim() !== "Received");
+	const unassigned = open_rows.filter((row) => !(row.size || "").trim());
+	const type_df = frm.fields_dict.container_type && frm.fields_dict.container_type.df;
+	const dialog = new frappe.ui.Dialog({
+		title: __("Assign Container Type"),
+		fields: [
+			{
+				fieldtype: "HTML",
+				options: `<div class="text-muted" style="margin-bottom:10px">
+					${__("Total rows")}: <b>${rows.length}</b> &nbsp;|&nbsp;
+					${__("Not yet assigned")}: <b>${unassigned.length}</b></div>`,
+			},
+			{
+				fieldname: "container_type",
+				fieldtype: (type_df && type_df.fieldtype) || "Select",
+				options: (type_df && type_df.options) || `\n${CONTAINER_SIZES.join("\n")}`,
+				label: __("Container Type"),
+				default: preset_type,
+				reqd: 1,
+			},
+			{
+				fieldname: "apply_to",
+				fieldtype: "Select",
+				label: __("Apply To"),
+				options: "Specific Number of Rows\nAll Rows",
+				default: "Specific Number of Rows",
+			},
+			{
+				fieldname: "row_count",
+				fieldtype: "Int",
+				label: __("Number of Rows"),
+				default: unassigned.length || 1,
+				depends_on: "eval:doc.apply_to=='Specific Number of Rows'",
+				mandatory_depends_on: "eval:doc.apply_to=='Specific Number of Rows'",
+			},
+			{
+				fieldname: "only_unassigned",
+				fieldtype: "Check",
+				label: __("Use only rows without a type"),
+				default: unassigned.length ? 1 : 0,
+				depends_on: "eval:doc.apply_to=='Specific Number of Rows'",
+			},
+		],
+		primary_action_label: __("Apply"),
+		primary_action(values) {
+			let targets;
+			if (values.apply_to === "All Rows") {
+				targets = open_rows;
+			} else {
+				const pool = values.only_unassigned ? unassigned : open_rows;
+				const count = cint(values.row_count);
+				if (count < 1 || count > pool.length) {
+					frappe.msgprint(__("Enter a number between 1 and {0}", [pool.length]));
+					return;
+				}
+				targets = pool.slice(0, count);
+			}
+			targets.forEach((row) => {
+				row.size = values.container_type;
+			});
+			frm._inbound_type_reset = 1;
+			frm.doc.container_type = "";
+			frm.refresh_field("container_type");
+			frm._inbound_type_reset = 0;
+			frm.dirty();
+			frm.refresh_field("containers");
+			update_inbound_summary(frm);
+			dialog.hide();
+		},
+	});
+	dialog.show();
+}
+
 function handle_container_number(frm, cdt, cdn) {
 	if (cint(frm.doc.docstatus) > 0) {
 		return;
@@ -326,7 +567,6 @@ function handle_container_number(frm, cdt, cdn) {
 	const row = locals[cdt][cdn];
 	const container = (row.container_number || "").trim();
 	if (!container) {
-		frappe.model.set_value(cdt, cdn, "size", "");
 		update_inbound_summary(frm);
 		return;
 	}
@@ -425,18 +665,22 @@ frappe.ui.form.SerialNoQuickEntryForm = class SerialNoQuickEntryForm extends (
 };
 
 function setup_container_action_buttons(frm) {
-	["Add Containers", "Remove Containers", "Restore Removed"].forEach((label) => {
+	["Add Containers", "Remove Empty Rows", "Remove Containers", "Restore Removed"].forEach((label) => {
 		frm.remove_custom_button(__(label), __("Containers"));
 	});
-	if (frm.is_new() || cint(frm.doc.docstatus) === 2) {
+	if (cint(frm.doc.docstatus) === 2) {
 		return;
 	}
 
 	frm.add_custom_button(
-		__("Add Containers"),
-		() => open_add_containers_dialog(frm),
+		__("Remove Empty Rows"),
+		() => remove_empty_container_rows(frm),
 		__("Containers")
 	);
+	if (frm.is_new()) {
+		return;
+	}
+
 	frm.add_custom_button(
 		__("Remove Containers"),
 		() => open_remove_containers_dialog(frm),
@@ -449,100 +693,27 @@ function setup_container_action_buttons(frm) {
 	);
 }
 
-function open_add_containers_dialog(frm) {
-	const dialog = new frappe.ui.Dialog({
-		title: __("Add Containers"),
-		fields: [
-			{
-				fieldname: "rows",
-				fieldtype: "Table",
-				label: __("Containers"),
-				reqd: 1,
-				cannot_get_next_row: false,
-				in_place_edit: true,
-				data: [{ container_number: "", size: "", type: "" }],
-				fields: [
-					{
-						fieldname: "container_number",
-						label: __("Container Number"),
-						fieldtype: "Data",
-						in_list_view: 1,
-						reqd: 1,
-						columns: 3,
-					},
-					{
-						fieldname: "size",
-						label: __("Item Code"),
-						fieldtype: "Select",
-						options: CONTAINER_SIZES.join("\n"),
-						in_list_view: 1,
-						columns: 2,
-					},
-					{
-						fieldname: "type",
-						label: __("Type"),
-						fieldtype: "Link",
-						options: "Container Type",
-						in_list_view: 1,
-						reqd: 1,
-						columns: 2,
-					},
-				],
-			},
-			{
-				fieldname: "help",
-				fieldtype: "HTML",
-				options: `<p class="text-muted">${__(
-					"Existing containers keep their Item Code. New ones need Item Code and are created on add. Previously removed containers are restored."
-				)}</p>`,
-			},
-		],
-		primary_action_label: __("Add"),
-		primary_action(values) {
-			const rows = (values.rows || [])
-				.map((row) => ({
-					container_number: (row.container_number || "").trim(),
-					size: (row.size || "").trim(),
-					type: (row.type || "").trim(),
-				}))
-				.filter((row) => row.container_number);
-			if (!rows.length) {
-				frappe.msgprint(__("Add at least one container."));
-				return;
-			}
-			const missing_type = rows.filter((row) => !row.type);
-			if (missing_type.length) {
-				frappe.msgprint(__("Select Type for every container."));
-				return;
-			}
-			dialog.hide();
-			frappe.call({
-				method: "fleeto.fleeto.doctype.inbound_entry.inbound_entry.add_inbound_containers",
-				args: {
-					inbound_entry: frm.doc.name,
-					containers: rows,
-				},
-				freeze: true,
-				freeze_message: __("Adding containers..."),
-				callback(r) {
-					const data = r.message || {};
-					const parts = [];
-					if (data.added && data.added.length) {
-						parts.push(__("Added {0}", [data.added.length]));
-					}
-					if (data.restored && data.restored.length) {
-						parts.push(__("Restored {0}", [data.restored.length]));
-					}
-					frappe.show_alert({
-						message: parts.join(" · ") || __("Updated"),
-						indicator: "green",
-					});
-					frm.reload_doc();
-				},
-			});
-		},
+function remove_empty_container_rows(frm) {
+	const rows = frm.doc.containers || [];
+	const empty = rows.filter((row) => !(row.container_number || "").trim());
+	if (!empty.length) {
+		frappe.msgprint(__("No rows without a container number."));
+		return;
+	}
+	frm._inbound_populating = 1;
+	empty.forEach((row) => {
+		frappe.model.clear_doc(row.doctype, row.name);
 	});
-	dialog.show();
+	frm._inbound_populating = 0;
+	frm.refresh_field("containers");
+	sync_inbound_qty_from_rows(frm);
+	setup_container_link_validation(frm);
+	update_inbound_summary(frm);
+	if (frm.is_new()) {
+		frm.dirty();
+		return;
+	}
+	frm.save();
 }
 
 function open_remove_containers_dialog(frm) {
@@ -948,6 +1119,12 @@ function open_create_in_eir_dialog(frm) {
 						options: "Warehouse",
 						reqd: 1,
 						get_query: () => ({ filters: { is_group: 0 } }),
+						onchange() {
+							dialog.set_value("yard_block", "");
+							dialog.set_value("yard_row", 0);
+							dialog.set_value("yard_bay", 0);
+							dialog.set_value("yard_tier", 0);
+						},
 					},
 					{
 						fieldname: "gate_in_time",
@@ -975,10 +1152,30 @@ function open_create_in_eir_dialog(frm) {
 						fieldtype: "Link",
 						options: "Driver",
 					},
+					{ fieldtype: "Section Break", label: __("Yard Slot") },
 					{
-						fieldname: "yard_location",
-						label: __("Yard Location"),
-						fieldtype: "Data",
+						fieldname: "yard_block",
+						label: __("Block"),
+						fieldtype: "Link",
+						options: "Yard Block",
+					},
+					{ fieldtype: "Column Break" },
+					{
+						fieldname: "yard_row",
+						label: __("Row"),
+						fieldtype: "Int",
+					},
+					{ fieldtype: "Column Break" },
+					{
+						fieldname: "yard_bay",
+						label: __("Bay"),
+						fieldtype: "Int",
+					},
+					{ fieldtype: "Column Break" },
+					{
+						fieldname: "yard_tier",
+						label: __("Tier"),
+						fieldtype: "Int",
 					},
 					{ fieldtype: "Section Break", label: __("Condition") },
 					{
@@ -1135,7 +1332,10 @@ function open_create_in_eir_dialog(frm) {
 							vehicle: values.vehicle || "",
 							driver: values.driver || "",
 							gate_in_time: values.gate_in_time || "",
-							yard_location: values.yard_location || "",
+							yard_block: values.yard_block || "",
+							yard_row: values.yard_row || 0,
+							yard_bay: values.yard_bay || 0,
+							yard_tier: values.yard_tier || 0,
 							remarks: values.remarks || "",
 							condition,
 							inspected_by: values.inspected_by || frappe.session.user,
@@ -1206,6 +1406,11 @@ function open_create_in_eir_dialog(frm) {
 				.find(".fleeto-select-none")
 				.on("click", () => set_all_checked(false));
 
+			if (frappe.fleeto && frappe.fleeto.bind_dialog_slot) {
+				frappe.fleeto.bind_dialog_slot(dialog, () =>
+					frappe.fleeto.slot_type_from_rows(dialog.get_value("containers"))
+				);
+			}
 			dialog.show();
 			dialog.$wrapper.find(".modal-dialog").css("max-width", "820px");
 			setTimeout(() => set_all_checked(true), 0);

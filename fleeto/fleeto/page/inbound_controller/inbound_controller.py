@@ -188,6 +188,12 @@ def get_inbound_report_data(
 				ie.name LIKE %(search)s
 				OR IFNULL(ie.voyage, '') LIKE %(search)s
 				OR IFNULL(ie.vessel_name, '') LIKE %(search)s
+				OR IFNULL(ie.agent, '') LIKE %(search)s
+				OR EXISTS (
+					SELECT 1 FROM `tabCustomer` cu
+					WHERE cu.name = ie.agent
+						AND IFNULL(cu.customer_name, '') LIKE %(search)s
+				)
 				OR EXISTS (
 					SELECT 1 FROM `tabInbound Container` ic
 					WHERE ic.parent = ie.name
@@ -210,6 +216,7 @@ def get_inbound_report_data(
 			ie.eta,
 			ie.project,
 			ie.line,
+			ie.agent,
 			ie.vessel_name,
 			ie.voyage,
 			ie.received_count,
@@ -339,6 +346,14 @@ def get_inbound_report_data(
 		):
 			project_title[p.name] = p.project_name or p.name
 
+	agent_names = list({(e.agent or "").strip() for e in entries if (e.agent or "").strip()})
+	agent_title = {}
+	if agent_names:
+		for customer in frappe.get_all(
+			"Customer", filters={"name": ["in", agent_names]}, fields=["name", "customer_name"]
+		):
+			agent_title[customer.name] = customer.customer_name or customer.name
+
 	rows = []
 	total_expected = 0
 	total_received = 0
@@ -397,9 +412,12 @@ def get_inbound_report_data(
 				"project": e.project or "",
 				"project_name": project_title.get(e.project) or e.project or "",
 				"line": e.line or "",
+				"agent": e.agent or "",
+				"agent_name": agent_title.get(e.agent) or e.agent or "",
 				"vessel": e.vessel_name or "",
 				"voyage": e.voyage or "",
 				"expected": expected,
+				"requested": total_active,
 				"received": received,
 				"removed": removed,
 				"remaining": remaining,
@@ -519,6 +537,7 @@ def get_inbound_entry_containers(inbound_entry=None):
 		"vessel": doc.vessel_name or "",
 		"voyage": doc.voyage or "",
 		"expected": expected,
+		"requested": expected + received,
 		"received": received,
 		"removed": removed,
 		"remaining": expected,
@@ -631,8 +650,10 @@ def _inbound_xlsx_rows(rows):
 		_("Days Left"),
 		_("Project"),
 		_("Shipping Line"),
+		_("Agent Name"),
 		_("Vessel"),
 		_("Voyage"),
+		_("Requested"),
 		_("Received"),
 		_("Remaining"),
 		_("Total Active"),
@@ -655,8 +676,10 @@ def _inbound_xlsx_rows(rows):
 				"" if r.get("days_left") is None else cint(r.get("days_left")),
 				cstr(r.get("project_name") or r.get("project") or ""),
 				cstr(r.get("line") or ""),
+				cstr(r.get("agent_name") or r.get("agent") or ""),
 				cstr(r.get("vessel") or ""),
 				cstr(r.get("voyage") or ""),
+				cint(r.get("requested")),
 				cint(r.get("received")),
 				cint(r.get("remaining")),
 				cint(r.get("total_active")),
@@ -700,7 +723,7 @@ def export_inbound_excel(
 	file_title = _("Inbound Controller")
 	content = _make_manager_xlsx(
 		xlsx_data,
-		column_widths=[12, 16, 12, 12, 16, 10, 18, 16, 16, 12, 10, 10, 12, 10, 12, 11, 10, 10, 10],
+		column_widths=[12, 16, 12, 12, 16, 10, 18, 16, 18, 16, 12, 12, 10, 10, 12, 10, 12, 11, 10, 10, 10],
 		report_title=file_title,
 		period_label=period_label,
 	).getvalue()

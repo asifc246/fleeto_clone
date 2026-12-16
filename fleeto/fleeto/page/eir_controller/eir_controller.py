@@ -569,6 +569,10 @@ def _apply_in_fields(
 	vehicle,
 	driver,
 	yard_location,
+	yard_block,
+	yard_row,
+	yard_bay,
+	yard_tier,
 	remarks,
 	condition,
 	inspected_by,
@@ -579,7 +583,13 @@ def _apply_in_fields(
 	doc.transporter = transporter
 	doc.vehicle = vehicle
 	doc.driver = driver
-	if yard_location and doc.meta.has_field("yard_location"):
+	if yard_block and doc.meta.has_field("yard_block"):
+		doc.yard_block = yard_block
+	if doc.meta.has_field("yard_row"):
+		doc.yard_row = cint(yard_row)
+		doc.yard_bay = cint(yard_bay)
+		doc.yard_tier = cint(yard_tier)
+	if yard_location and doc.meta.has_field("yard_location") and not cint(yard_row):
 		doc.yard_location = yard_location
 	doc.remarks = remarks
 	if doc.meta.has_field("condition"):
@@ -600,6 +610,10 @@ def submit_in_from_controller(
 	driver=None,
 	gate_in_time=None,
 	yard_location=None,
+	yard_block=None,
+	yard_row=None,
+	yard_bay=None,
+	yard_tier=None,
 	remarks=None,
 	condition=None,
 	inspected_by=None,
@@ -625,8 +639,22 @@ def submit_in_from_controller(
 		else:
 			fresh.append(container)
 	created = []
-	for name in drafts:
-		eir = frappe.get_doc("EIR", name)
+	yard_block = (yard_block or "").strip() or None
+	draft_docs = [frappe.get_doc("EIR", name) for name in drafts]
+	by_container = {
+		(row.container_number or "").strip().upper(): row for row in (doc.get("containers") or [])
+	}
+	types = [eir.container_type for eir in draft_docs]
+	for container in fresh:
+		row = by_container.get(container.upper())
+		types.append((row.size or "").strip() if row else "")
+	slots = None
+	if yard_block and types and frappe.db.has_column("EIR", "yard_row"):
+		from fleeto.fleeto.doctype.eir.eir import plan_container_slots
+
+		slots = plan_container_slots(yard, types, yard_block, yard_row, yard_bay, yard_tier)
+	for index, eir in enumerate(draft_docs):
+		slot = slots[index] if slots else None
 		_apply_in_fields(
 			eir,
 			yard,
@@ -635,6 +663,10 @@ def submit_in_from_controller(
 			(vehicle or "").strip() or None,
 			(driver or "").strip() or None,
 			(yard_location or "").strip() or None,
+			(slot or {}).get("yard_block") or yard_block,
+			(slot or {}).get("yard_row") if slot else yard_row,
+			(slot or {}).get("yard_bay") if slot else yard_bay,
+			(slot or {}).get("yard_tier") if slot else yard_tier,
 			(remarks or "").strip() or None,
 			condition,
 			inspected_by,
@@ -655,6 +687,11 @@ def submit_in_from_controller(
 			driver=driver,
 			gate_in_time=gate_in_time,
 			yard_location=yard_location,
+			yard_block=yard_block,
+			yard_row=yard_row,
+			yard_bay=yard_bay,
+			yard_tier=yard_tier,
+			slots=(slots[len(draft_docs) :] if slots else None),
 			remarks=remarks,
 			condition=condition,
 			inspected_by=inspected_by,

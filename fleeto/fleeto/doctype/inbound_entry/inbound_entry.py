@@ -87,13 +87,6 @@ class InboundEntry(Document):
 
 		seen = set()
 		for row in rows:
-			container = (row.container_number or "").strip()
-			if not container:
-				frappe.throw(_("Container Number is required in row {0}.").format(row.idx))
-			key = container.upper()
-			if key in seen:
-				frappe.throw(_("Container {0} is duplicated on this Inbound Entry.").format(container))
-			seen.add(key)
 			if not (row.status or "").strip():
 				row.status = "Expected"
 			size = (row.size or "").strip()
@@ -101,6 +94,13 @@ class InboundEntry(Document):
 				frappe.throw(
 					_("Item Code must be one of {0} in row {1}.").format(", ".join(CONTAINER_SIZES), row.idx)
 				)
+			container = (row.container_number or "").strip()
+			if not container:
+				continue
+			key = container.upper()
+			if key in seen:
+				frappe.throw(_("Container {0} is duplicated on this Inbound Entry.").format(container))
+			seen.add(key)
 			if not frappe.db.exists("Serial No", container):
 				frappe.throw(
 					_("Container {0} was not registered. Select Item Code in row {1} and save again.").format(
@@ -109,9 +109,12 @@ class InboundEntry(Document):
 				)
 
 	def _update_container_counts(self):
-		counts = count_inbound_containers(self.get("containers") or [])
+		rows = self.get("containers") or []
+		counts = count_inbound_containers(rows)
 		self.received_count = counts["received"]
 		self.remaining_count = counts["remaining"]
+		if self.meta.has_field("container_qty"):
+			self.container_qty = len(rows)
 
 
 def count_inbound_containers(rows):
@@ -158,6 +161,170 @@ def _sync_inbound_after_container_change(doc):
 		"received": cint(doc.received_count),
 		"remaining": cint(doc.remaining_count),
 	}
+
+
+def _empty_expected_targets(rows, size):
+	exact = None
+	blank = None
+	wrong = []
+	for row in rows or []:
+		if (row.container_number or "").strip():
+			continue
+		if (row.status or "Expected").strip() != "Expected":
+			continue
+		row_size = (row.size or "").strip()
+		if size and row_size == size and exact is None:
+			exact = row
+		elif not row_size and blank is None:
+			blank = row
+		elif row_size and row_size != size:
+			wrong.append(row)
+	return exact, blank, wrong
+
+
+def _inbound_container_placement(doc, container_number, container_type=None):
+	container_number = (container_number or "").strip()
+	size = (container_type or "").strip()
+	rows = doc.get("containers") or []
+	qty = len(rows)
+	for row in rows:
+		if (row.container_number or "").strip().upper() == container_number.upper():
+			return {"action": "exists", "qty": qty, "name": doc.name}
+	exact, blank, wrong = _empty_expected_targets(rows, size)
+	if exact or blank:
+		return {"action": "fill", "qty": qty, "name": doc.name}
+	if size in CONTAINER_SIZES and wrong:
+		wrong_types = []
+		for row in wrong:
+			row_size = (row.size or "").strip()
+			if row_size not in wrong_types:
+				wrong_types.append(row_size)
+		return {
+			"action": "mismatch",
+			"qty": qty,
+			"name": doc.name,
+			"container_type": size,
+			"wrong_types": wrong_types,
+		}
+	if wrong:
+		return {"action": "type_required", "qty": qty, "name": doc.name}
+	return {"action": "increase", "qty": qty, "name": doc.name}
+
+
+@frappe.whitelist()
+def preview_inbound_container_placement(
+	inbound_entry: str | None = None,
+	container_number: str | None = None,
+	container_type: str | None = None,
+):
+	inbound_entry = (inbound_entry or "").strip()
+	container_number = (container_number or "").strip()
+	if not inbound_entry or not container_number:
+		return None
+	if not frappe.db.exists("Inbound Entry", inbound_entry):
+		return None
+	doc = frappe.get_doc("Inbound Entry", inbound_entry)
+	doc.check_permission("read")
+	if cint(doc.docstatus) == 2:
+		frappe.throw(_("Cancelled Inbound Entry cannot be changed."))
+	return _inbound_container_placement(doc, container_number, container_type)
+
+
+def _require_container_type_for_new_serial(container_number, size, inbound_name):
+	if not frappe.db.exists("Serial No", container_number) and size not in CONTAINER_SIZES:
+		frappe.throw(
+			_("Select Container Type before adding {0} to {1}.").format(container_number, inbound_name)
+		)
+
+
+def _append_inbound_container(doc, container_number, size):
+	_require_container_type_for_new_serial(container_number, size, doc.name)
+	doc.append(
+		"containers",
+		{
+			"container_number": container_number,
+			"size": size if size in CONTAINER_SIZES else None,
+			"status": "Expected",
+		},
+	)
+	doc.flags.ignore_validate_update_after_submit = True
+	doc.save()
+	return {"action": "added", "qty": cint(doc.container_qty), "name": doc.name}
+
+
+@frappe.whitelist()
+def apply_inbound_container_from_eir(
+	inbound_entry: str | None = None,
+	container_number: str | None = None,
+	container_type: str | None = None,
+	allow_increase: int | str | None = 0,
+	replace_type: int | str | None = 0,
+):
+	doc = _get_writable_inbound(inbound_entry)
+	container_number = (container_number or "").strip()
+	size = (container_type or "").strip()
+	if not container_number:
+		frappe.throw(_("Container Number is required."))
+	placement = _inbound_container_placement(doc, container_number, size)
+	if placement["action"] == "exists":
+		return placement
+	if placement["action"] == "increase":
+		if not cint(allow_increase):
+			return placement
+		return _append_inbound_container(doc, container_number, size)
+	if placement["action"] == "mismatch":
+		if cint(replace_type):
+			wrong = _empty_expected_targets(doc.get("containers") or [], size)[2]
+			target = wrong[0] if wrong else None
+			if not target:
+				return placement
+			_require_container_type_for_new_serial(container_number, size, doc.name)
+			target.container_number = container_number
+			target.size = size
+			doc.flags.ignore_validate_update_after_submit = True
+			doc.save()
+			return {"action": "replaced", "qty": cint(doc.container_qty), "name": doc.name}
+		if cint(allow_increase):
+			return _append_inbound_container(doc, container_number, size)
+		return placement
+	row_name = assign_inbound_container_from_eir(doc.name, container_number, size)
+	return {"action": "filled", "qty": placement["qty"], "name": doc.name, "row": row_name}
+
+
+def assign_inbound_container_from_eir(inbound, container_number, container_type=None):
+	inbound = (inbound or "").strip()
+	container_number = (container_number or "").strip()
+	if not inbound or not container_number or cint(
+		frappe.db.get_value("Inbound Entry", inbound, "docstatus")
+	) == 2:
+		return None
+	existing = frappe.db.get_value(
+		"Inbound Container",
+		{
+			"parent": inbound,
+			"parenttype": "Inbound Entry",
+			"container_number": container_number,
+		},
+		"name",
+	)
+	if existing:
+		return existing
+	rows = frappe.get_all(
+		"Inbound Container",
+		filters={"parent": inbound, "parenttype": "Inbound Entry"},
+		fields=["name", "container_number", "size", "status", "idx"],
+		order_by="idx asc",
+	)
+	size = (container_type or "").strip()
+	exact, blank, _wrong = _empty_expected_targets(rows, size)
+	target = exact or blank
+	if not target:
+		return None
+	values = {"container_number": container_number}
+	if not (target.size or "").strip() and size in CONTAINER_SIZES:
+		values["size"] = size
+	frappe.db.set_value("Inbound Container", target.name, values, update_modified=False)
+	return target.name
 
 
 def refresh_inbound_entry_counts(inbound_entry: str | None = None):
@@ -616,6 +783,11 @@ def create_in_eirs_from_inbound(
 	driver: str | None = None,
 	gate_in_time: str | None = None,
 	yard_location: str | None = None,
+	yard_block: str | None = None,
+	yard_row=None,
+	yard_bay=None,
+	yard_tier=None,
+	slots=None,
 	remarks: str | None = None,
 	condition: str | None = None,
 	inspected_by: str | None = None,
@@ -627,6 +799,11 @@ def create_in_eirs_from_inbound(
 	transporter = (transporter or "").strip() or None
 	vehicle = (vehicle or "").strip() or None
 	driver = (driver or "").strip() or None
+	yard_block = (yard_block or "").strip() or None
+	yard_row = cint(yard_row)
+	yard_bay = cint(yard_bay)
+	yard_tier = cint(yard_tier)
+	slot_list = frappe.parse_json(slots) if isinstance(slots, str) else slots
 	yard_location = (yard_location or "").strip() or None
 	remarks = (remarks or "").strip() or None
 	condition = (condition or "").strip() or "Sound"
@@ -672,6 +849,7 @@ def create_in_eirs_from_inbound(
 	prev_mute = frappe.flags.get("mute_messages")
 	frappe.flags.mute_messages = True
 	try:
+		ready = []
 		for container in selected:
 			row = by_container.get(container.upper())
 			if not row:
@@ -687,7 +865,22 @@ def create_in_eirs_from_inbound(
 				size = item_code if item_code in CONTAINER_SIZES else ""
 			if not size:
 				frappe.throw(_("Container Type / Size is required for {0}.").format(container))
+			ready.append((container, size))
 
+		planned = list(slot_list or [])
+		if yard_block and not planned and frappe.db.has_column("EIR", "yard_row"):
+			from fleeto.fleeto.doctype.eir.eir import plan_container_slots
+
+			planned = plan_container_slots(
+				yard,
+				[size for _, size in ready],
+				yard_block,
+				yard_row,
+				yard_bay,
+				yard_tier,
+			)
+		for container, size in ready:
+			slot = planned.pop(0) if planned else None
 			payload = {
 				"doctype": "EIR",
 				"gate_pass_type": "IN",
@@ -702,6 +895,18 @@ def create_in_eirs_from_inbound(
 			}
 			if frappe.db.has_column("EIR", "inbound_entry"):
 				payload["inbound_entry"] = inbound_entry
+			if slot and frappe.db.has_column("EIR", "yard_block"):
+				payload["yard_block"] = (slot.get("yard_block") or yard_block or "").strip() or None
+				if frappe.db.has_column("EIR", "yard_row"):
+					payload["yard_row"] = cint(slot.get("yard_row"))
+					payload["yard_bay"] = cint(slot.get("yard_bay"))
+					payload["yard_tier"] = cint(slot.get("yard_tier"))
+			elif yard_block and frappe.db.has_column("EIR", "yard_block"):
+				payload["yard_block"] = yard_block
+				if frappe.db.has_column("EIR", "yard_row"):
+					payload["yard_row"] = yard_row
+					payload["yard_bay"] = yard_bay
+					payload["yard_tier"] = yard_tier
 			if yard_location and frappe.db.has_column("EIR", "yard_location"):
 				payload["yard_location"] = yard_location
 			if frappe.db.has_column("EIR", "condition"):

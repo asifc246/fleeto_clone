@@ -58,7 +58,7 @@ frappe.pages["inbound-controller"].on_page_load = function (wrapper) {
 		return isNaN(n) ? 0 : n;
 	};
 
-	const COL_STORAGE_KEY = "fleeto:inbound-controller:columns:v1";
+	const COL_STORAGE_KEY = "fleeto:inbound-controller:columns:v3";
 	const COLUMN_DEFS = [
 		{
 			key: "status",
@@ -72,9 +72,11 @@ frappe.pages["inbound-controller"].on_page_load = function (wrapper) {
 		{ key: "eta", label: "ETA", default: true, width: "88px" },
 		{ key: "project", label: "Project", default: true, width: "minmax(90px, 1fr)" },
 		{ key: "line", label: "Line", default: true, width: "minmax(90px, 1fr)" },
+		{ key: "agent", label: "Agent Name", default: true, width: "minmax(90px, 1fr)" },
 		{ key: "vessel", label: "Vessel / Voyage", default: true, width: "minmax(100px, 1.1fr)" },
 		{ key: "expected", label: "Expected", default: false, width: "64px", num: true },
-		{ key: "received", label: "Received", default: true, width: "64px", num: true },
+		{ key: "requested", label: "Requested", default: true, width: "72px", num: true },
+		{ key: "received", label: "Received", default: true, width: "72px", num: true },
 		{ key: "remaining", label: "Remaining", default: true, width: "64px", num: true },
 		{ key: "removed", label: "Removed", default: false, width: "64px", num: true },
 		{
@@ -191,7 +193,7 @@ frappe.pages["inbound-controller"].on_page_load = function (wrapper) {
             .ic-table { background: #fff; border: 1px solid #d9dee3; border-radius: 10px; overflow: hidden; }
             .ic-grid-header, .ic-grid-row {
                 display: grid;
-                grid-template-columns: var(--ic-grid-cols, 92px 110px 88px minmax(90px, 1fr) minmax(90px, 1fr) minmax(100px, 1.1fr) 64px 64px minmax(90px, .9fr) 88px 56px 110px);
+                grid-template-columns: var(--ic-grid-cols, 92px 110px 88px minmax(90px, 1fr) minmax(90px, 1fr) minmax(90px, 1fr) minmax(100px, 1.1fr) 72px 72px 64px minmax(90px, .9fr) 88px 56px 110px);
                 gap: 6px; align-items: center; padding: 8px 12px;
             }
             .ic-col-menu {
@@ -209,7 +211,7 @@ frappe.pages["inbound-controller"].on_page_load = function (wrapper) {
             .ic-grid-header { background: #eef1f4; font-size: 10px; font-weight: 600; color: #3d4b59; text-transform: uppercase; }
             .ic-grid-row { border-bottom: 1px solid #edf0f3; font-size: 12px; }
             .ic-grid-row > div { min-width: 0; overflow-wrap: anywhere; }
-            .ic-num { text-align: right; }
+            .ic-num { text-align: center; }
             .ic-sub { font-size: 9px; color: #888; font-weight: 400; }
             .ic-pill { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 600; }
             .ic-prog { display: flex; align-items: center; gap: 5px; }
@@ -630,12 +632,30 @@ frappe.pages["inbound-controller"].on_page_load = function (wrapper) {
 							: "-"
 					}
                 </div>`,
+			agent: () => `<div data-l="Agent Name" style="font-weight:500;">
+                    ${
+						r.agent
+							? `<a href="/app/customer/${encodeURIComponent(
+									r.agent
+							  )}" target="_blank" style="color:inherit; text-decoration:none;">${esc(
+									r.agent_name || r.agent
+							  )}</a>`
+							: "-"
+					}
+                    ${
+						r.agent && r.agent_name && r.agent_name !== r.agent
+							? `<div class="ic-sub">${esc(r.agent)}</div>`
+							: ""
+					}
+                </div>`,
 			vessel: () => `<div data-l="Vessel / Voyage">
                     <div>${esc(r.vessel || "-")}</div>
                     ${r.voyage ? `<div class="ic-sub">${esc(r.voyage)}</div>` : ""}
                 </div>`,
 			expected: () =>
 				`<div data-l="Expected" class="ic-mono ic-num">${r.expected || 0}</div>`,
+			requested: () =>
+				`<div data-l="Requested" class="ic-mono ic-num">${r.requested || 0}</div>`,
 			received: () =>
 				`<div data-l="Received" class="ic-mono ic-num" style="color:#14653a; font-weight:600;">${
 					r.received || 0
@@ -906,6 +926,9 @@ frappe.pages["inbound-controller"].on_page_load = function (wrapper) {
 				· ${cint(d.docstatus) === 1 ? "Submitted" : "Draft"}
 			</div>
 			<div class="ic-dlg-summary">
+				<div class="ic-dlg-stat"><div class="lbl">${__(
+					"Requested"
+				)}</div><div class="val">${d.requested || 0}</div></div>
 				<div class="ic-dlg-stat"><div class="lbl">${__(
 					"Received"
 				)}</div><div class="val" style="color:#14653a">${d.received || 0}</div></div>
@@ -1272,6 +1295,12 @@ frappe.pages["inbound-controller"].on_page_load = function (wrapper) {
 							options: "Warehouse",
 							reqd: 1,
 							get_query: () => ({ filters: { is_group: 0 } }),
+							onchange() {
+								dialog.set_value("yard_block", "");
+								dialog.set_value("yard_row", 0);
+								dialog.set_value("yard_bay", 0);
+								dialog.set_value("yard_tier", 0);
+							},
 						},
 						{
 							fieldname: "gate_in_time",
@@ -1299,10 +1328,30 @@ frappe.pages["inbound-controller"].on_page_load = function (wrapper) {
 							fieldtype: "Link",
 							options: "Driver",
 						},
+						{ fieldtype: "Section Break", label: __("Yard Slot") },
 						{
-							fieldname: "yard_location",
-							label: __("Yard Location"),
-							fieldtype: "Data",
+							fieldname: "yard_block",
+							label: __("Block"),
+							fieldtype: "Link",
+							options: "Yard Block",
+						},
+						{ fieldtype: "Column Break" },
+						{
+							fieldname: "yard_row",
+							label: __("Row"),
+							fieldtype: "Int",
+						},
+						{ fieldtype: "Column Break" },
+						{
+							fieldname: "yard_bay",
+							label: __("Bay"),
+							fieldtype: "Int",
+						},
+						{ fieldtype: "Column Break" },
+						{
+							fieldname: "yard_tier",
+							label: __("Tier"),
+							fieldtype: "Int",
 						},
 						{ fieldtype: "Section Break", label: __("Condition") },
 						{
@@ -1454,7 +1503,10 @@ frappe.pages["inbound-controller"].on_page_load = function (wrapper) {
 								vehicle: values.vehicle || "",
 								driver: values.driver || "",
 								gate_in_time: values.gate_in_time || "",
-								yard_location: values.yard_location || "",
+								yard_block: values.yard_block || "",
+								yard_row: values.yard_row || 0,
+								yard_bay: values.yard_bay || 0,
+								yard_tier: values.yard_tier || 0,
 								remarks: values.remarks || "",
 								condition,
 								inspected_by: values.inspected_by || frappe.session.user,
@@ -1494,6 +1546,11 @@ frappe.pages["inbound-controller"].on_page_load = function (wrapper) {
 				});
 
 				toggleDamageFields(dialog);
+				if (frappe.fleeto && frappe.fleeto.bind_dialog_slot) {
+					frappe.fleeto.bind_dialog_slot(dialog, () =>
+						frappe.fleeto.slot_type_from_rows(dialog.get_value("containers"))
+					);
+				}
 				dialog.fields_dict.container_toolbar.$wrapper.html(`
 					<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 8px;">
 						<span class="text-muted" style="font-size:12px;">

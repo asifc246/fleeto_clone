@@ -3,6 +3,15 @@ frappe.ui.form.on("EIR", {
 		frm.set_query("yard", () => ({
 			filters: { is_group: 0 },
 		}));
+		if (frm.fields_dict.yard_block) {
+			frm.set_query("yard_block", () => {
+				const yard = (frm.doc.yard || "").trim();
+				if (!yard) {
+					return { filters: { name: ["=", ""] } };
+				}
+				return { filters: { yard } };
+			});
+		}
 		frm.set_query("destination", () => {
 			const filters = { is_group: 0 };
 			if (frm.doc.yard) {
@@ -12,13 +21,13 @@ frappe.ui.form.on("EIR", {
 		});
 		frm.set_query("container_number", () => ({
 			query: "fleeto.fleeto.doctype.eir.eir.container_number_query",
+			filters: {
+				inbound_entry: (frm.doc.inbound_entry || "").trim(),
+			},
 		}));
 		if (frm.fields_dict.inbound_entry) {
 			frm.set_query("inbound_entry", () => ({
 				query: "fleeto.fleeto.doctype.eir.eir.inbound_entry_query",
-				filters: {
-					container_number: (frm.doc.container_number || "").trim(),
-				},
 			}));
 		}
 		if (frm.fields_dict.release_order) {
@@ -90,6 +99,9 @@ frappe.ui.form.on("EIR", {
 		render_recent_container_chips(frm);
 		setup_out_to_in_button(frm);
 		setup_in_to_out_button(frm);
+		setup_container_move_button(frm);
+		bind_yard_slot_fields(frm);
+		set_bay_span_hint(frm);
 		fetch_customer_from_project(frm);
 		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm) && !frm.doc.gate_in_time) {
 			fetch_last_gate_in(frm);
@@ -111,6 +123,7 @@ frappe.ui.form.on("EIR", {
 		if (frm.doc.destination && frm.doc.yard && same_value(frm.doc.destination, frm.doc.yard)) {
 			frm.set_value("destination", "");
 		}
+		clear_yard_slot_if_other_yard(frm);
 		render_recent_container_chips(frm);
 		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm)) {
 			frm._fleeto_tariff_manual = 0;
@@ -136,6 +149,7 @@ frappe.ui.form.on("EIR", {
 	},
 
 	container_type(frm) {
+		set_bay_span_hint(frm);
 		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm)) {
 			frm._fleeto_tariff_manual = 0;
 			suggest_stay_tariff(frm);
@@ -151,10 +165,25 @@ frappe.ui.form.on("EIR", {
 		}
 	},
 
+	before_submit(frm) {
+		return confirm_inbound_on_submit(frm).then((ok) => {
+			if (!ok) {
+				frappe.validated = false;
+			}
+		});
+	},
+
 	days_in_yard(frm) {
 		if (frm.doc.gate_pass_type === "OUT" && !is_submitted(frm)) {
 			suggest_stay_tariff(frm);
 		}
+	},
+
+	vehicle(frm) {
+		if (is_submitted(frm)) {
+			return;
+		}
+		fetch_driver_for_vehicle(frm);
 	},
 
 	destination(frm) {
@@ -170,6 +199,7 @@ frappe.ui.form.on("EIR", {
 	},
 
 	gate_pass_type(frm) {
+		bind_yard_slot_fields(frm);
 		toggle_waybill_field(frm);
 		render_inbound_view(frm);
 		render_release_order_view(frm);
@@ -359,6 +389,30 @@ frappe.ui.form.on("EIR", {
 		});
 	},
 });
+
+function fetch_driver_for_vehicle(frm) {
+	const vehicle = (frm.doc.vehicle || "").trim();
+	frm._eir_driver_vehicle = vehicle;
+	if (!vehicle) {
+		if (frm.doc.driver) {
+			frm.set_value("driver", "");
+		}
+		return;
+	}
+	frappe.call({
+		method: "fleeto.fleeto.doctype.eir.eir.driver_for_vehicle",
+		args: { vehicle },
+		callback(r) {
+			if (is_submitted(frm) || (frm._eir_driver_vehicle || "") !== vehicle) {
+				return;
+			}
+			const driver = (r.message && r.message.driver) || "";
+			if ((frm.doc.driver || "") !== driver) {
+				frm.set_value("driver", driver);
+			}
+		},
+	});
+}
 
 function apply_waybill_lolo(frm, waybill_doc) {
 	if (!frm.fields_dict.lolo_charge) {
@@ -585,6 +639,19 @@ function run_out_to_in(frm) {
 	});
 }
 
+function setup_container_move_button(frm) {
+	frm.remove_custom_button(__("Move Container"));
+	if (frm.is_new() || frm.doc.gate_pass_type !== "IN" || cint(frm.doc.docstatus) !== 1) {
+		return;
+	}
+	frm.add_custom_button(__("Move Container"), () => {
+		frappe.new_doc("Yard Move", {
+			yard: frm.doc.yard,
+			container_number: frm.doc.container_number,
+		});
+	});
+}
+
 function setup_in_to_out_button(frm) {
 	frm.remove_custom_button(__("IN → OUT"));
 	if (frm.is_new() || frm.doc.gate_pass_type !== "IN" || cint(frm.doc.docstatus) === 2) {
@@ -661,16 +728,21 @@ function run_in_to_out(frm) {
 	}
 
 	frappe.confirm(__("Submit this IN EIR, then create the following OUT?"), () => {
-		frm.save("Submit")
-			.then(() => {
-				prompt_following_out(frm);
-			})
-			.catch(() => {
-				frappe.show_alert({
-					message: __("IN was not submitted. Fix errors, then try again."),
-					indicator: "red",
+		confirm_inbound_on_submit(frm).then((ok) => {
+			if (!ok) {
+				return;
+			}
+			frm.save("Submit")
+				.then(() => {
+					prompt_following_out(frm);
+				})
+				.catch(() => {
+					frappe.show_alert({
+						message: __("IN was not submitted. Fix errors, then try again."),
+						indicator: "red",
+					});
 				});
-			});
+		});
 	});
 }
 
@@ -961,6 +1033,161 @@ function build_inbound_view_html(data) {
 			${cells.join("")}
 		</div>
 	</div>`;
+}
+
+function confirm_inbound_on_submit(frm) {
+	if (frm.doc.gate_pass_type !== "IN") {
+		return Promise.resolve(true);
+	}
+	const inbound = (frm.doc.inbound_entry || "").trim();
+	const container = (frm.doc.container_number || "").trim();
+	if (!inbound || !container) {
+		return Promise.resolve(true);
+	}
+	return new Promise((resolve) => {
+		frappe.call({
+			method: "fleeto.fleeto.doctype.inbound_entry.inbound_entry.preview_inbound_container_placement",
+			args: {
+				inbound_entry: inbound,
+				container_number: container,
+				container_type: (frm.doc.container_type || "").trim(),
+			},
+			callback(r) {
+				const data = r.message || {};
+				if (data.action === "increase") {
+					warn_inbound_qty_increase(frm, inbound, container, data, resolve);
+					return;
+				}
+				if (data.action === "mismatch") {
+					warn_inbound_type_mismatch(frm, inbound, container, data, resolve);
+					return;
+				}
+				if (data.action === "type_required") {
+					frappe.msgprint(
+						__("Select Container Type. Empty rows on {0} already have a type.", [inbound])
+					);
+					resolve(false);
+					return;
+				}
+				resolve(true);
+			},
+			error() {
+				resolve(false);
+			},
+		});
+	});
+}
+
+function warn_inbound_qty_increase(frm, inbound, container, data, done) {
+	const qty = cint(data.qty);
+	let decided = false;
+	const finish = (ok) => {
+		if (decided) {
+			return;
+		}
+		decided = true;
+		done(ok);
+	};
+	const dialog = new frappe.ui.Dialog({
+		title: __("Increase Container Qty"),
+		fields: [
+			{
+				fieldtype: "HTML",
+				options: `<p>${__(
+					"{0} is not on {1}. Adding it increases Container Qty from {2} to {3}.",
+					[frappe.utils.escape_html(container), frappe.utils.escape_html(inbound), qty, qty + 1]
+				)}</p>`,
+			},
+		],
+		primary_action_label: __("Add Container"),
+		primary_action() {
+			decided = true;
+			dialog.hide();
+			apply_container_on_inbound(frm, inbound, container, 1, 0).then(done);
+		},
+	});
+	dialog.set_secondary_action_label(__("Cancel"));
+	dialog.set_secondary_action(() => {
+		dialog.hide();
+		finish(false);
+	});
+	dialog.onhide = () => {
+		finish(false);
+	};
+	dialog.show();
+}
+
+function warn_inbound_type_mismatch(frm, inbound, container, data, done) {
+	const type = (data.container_type || frm.doc.container_type || "").trim();
+	const wrong = (data.wrong_types || []).join(", ");
+	let decided = false;
+	const finish = (ok) => {
+		if (decided) {
+			return;
+		}
+		decided = true;
+		done(ok);
+	};
+	const dialog = new frappe.ui.Dialog({
+		title: __("Container Type"),
+		fields: [
+			{
+				fieldtype: "HTML",
+				options: `<p>${__(
+					"{0} is {1}. {2} has empty rows for {3}. Those rows will not take a {1} container.",
+					[
+						frappe.utils.escape_html(container),
+						frappe.utils.escape_html(type),
+						frappe.utils.escape_html(inbound),
+						frappe.utils.escape_html(wrong),
+					]
+				)}</p>`,
+			},
+		],
+		primary_action_label: __("Insert New Row"),
+		primary_action() {
+			decided = true;
+			dialog.hide();
+			apply_container_on_inbound(frm, inbound, container, 1, 0).then(done);
+		},
+	});
+	dialog.set_secondary_action_label(__("Replace Empty Row"));
+	dialog.set_secondary_action(() => {
+		decided = true;
+		dialog.hide();
+		apply_container_on_inbound(frm, inbound, container, 0, 1).then(done);
+	});
+	dialog.onhide = () => {
+		finish(false);
+	};
+	dialog.show();
+}
+
+function apply_container_on_inbound(frm, inbound, container, allow_increase, replace_type) {
+	return new Promise((resolve) => {
+		frappe.call({
+			method: "fleeto.fleeto.doctype.inbound_entry.inbound_entry.apply_inbound_container_from_eir",
+			args: {
+				inbound_entry: inbound,
+				container_number: container,
+				container_type: (frm.doc.container_type || "").trim(),
+				allow_increase: allow_increase ? 1 : 0,
+				replace_type: replace_type ? 1 : 0,
+			},
+			callback(r) {
+				const action = ((r.message || {}).action || "").trim();
+				if (action === "increase" || action === "mismatch" || action === "type_required") {
+					resolve(false);
+					return;
+				}
+				render_inbound_view(frm);
+				resolve(true);
+			},
+			error() {
+				resolve(false);
+			},
+		});
+	});
 }
 
 function maybe_link_inbound_entry(frm) {
@@ -1291,6 +1518,113 @@ function open_damage_selection_dialog(frm, opts) {
 			}
 			save_eir_damage_and_sync(frm);
 		},
+	});
+}
+
+function apply_out_yard_slot(frm, message) {
+	if (frm.doc.gate_pass_type !== "OUT" || is_submitted(frm)) {
+		return;
+	}
+	const slot = message || {};
+	const block = (slot.yard_block || "").trim();
+	if (block) {
+		set_if_changed(frm, "yard_block", block);
+		set_if_changed(frm, "yard_row", cint(slot.yard_row) || 0);
+		set_if_changed(frm, "yard_bay", cint(slot.yard_bay) || 0);
+		set_if_changed(frm, "yard_tier", cint(slot.yard_tier) || 0);
+		set_if_changed(frm, "yard_location", (slot.yard_location || "").trim());
+		return;
+	}
+	clear_if_set(frm, "yard_block", "");
+	clear_if_set(frm, "yard_row", 0);
+	clear_if_set(frm, "yard_bay", 0);
+	clear_if_set(frm, "yard_tier", 0);
+	clear_if_set(frm, "yard_location", "");
+}
+
+function set_bay_span_hint(frm) {
+	if (!frm.fields_dict.yard_bay) {
+		return;
+	}
+	const type = (frm.doc.container_type || "").trim().toUpperCase();
+	frm.set_df_property(
+		"yard_bay",
+		"description",
+		type.startsWith("40") ? __("This bay and the next one are reserved.") : ""
+	);
+}
+
+function slot_fields_locked(frm) {
+	return is_submitted(frm) || frm.doc.gate_pass_type !== "IN";
+}
+
+function bind_yard_slot_fields(frm) {
+	["yard_block", "yard_row", "yard_bay", "yard_tier", "yard_location"].forEach((fieldname) => {
+		if (!frm.fields_dict[fieldname]) {
+			return;
+		}
+		frm.set_df_property(fieldname, "read_only", fieldname === "yard_location" ? 1 : slot_fields_locked(frm) ? 1 : 0);
+	});
+	if (!frappe.fleeto || !frappe.fleeto.bind_slot_fields) {
+		return;
+	}
+	frappe.fleeto.bind_slot_fields(frm, () => {
+		if (slot_fields_locked(frm)) {
+			return { locked: 1 };
+		}
+		return {
+			yard: (frm.doc.yard || "").trim(),
+			yard_block: frm.doc.yard_block,
+			yard_row: frm.doc.yard_row,
+			yard_bay: frm.doc.yard_bay,
+			yard_tier: frm.doc.yard_tier,
+			container_type: frm.doc.container_type,
+			customer: frm.doc.customer,
+			eir: frm.doc.name,
+			host: frm,
+			on_apply(slot) {
+				const location = frappe.fleeto.format_yard_slot(
+					slot.block_code,
+					slot.yard_row,
+					slot.yard_bay,
+					slot.yard_tier,
+					slot.row_count,
+					slot.bay_count
+				);
+				return frm
+					.set_value("yard_block", slot.yard_block)
+					.then(() => frm.set_value("yard_row", slot.yard_row))
+					.then(() => frm.set_value("yard_bay", slot.yard_bay))
+					.then(() => frm.set_value("yard_tier", slot.yard_tier))
+					.then(() => frm.set_value("yard_location", location));
+			},
+		};
+	});
+}
+
+function clear_slot_values(frm) {
+	return frm
+		.set_value("yard_block", "")
+		.then(() => frm.set_value("yard_row", 0))
+		.then(() => frm.set_value("yard_bay", 0))
+		.then(() => frm.set_value("yard_tier", 0))
+		.then(() => frm.set_value("yard_location", ""));
+}
+
+function clear_yard_slot_if_other_yard(frm) {
+	const block = (frm.doc.yard_block || "").trim();
+	const yard = (frm.doc.yard || "").trim();
+	if (!block) {
+		return;
+	}
+	if (!yard) {
+		clear_slot_values(frm);
+		return;
+	}
+	frappe.db.get_value("Yard Block", block, "yard", (r) => {
+		if (r && r.yard && r.yard !== yard) {
+			clear_slot_values(frm);
+		}
 	});
 }
 
@@ -1629,6 +1963,7 @@ function fetch_last_gate_in(frm) {
 			if (!r.message) {
 				clear_if_set(frm, "gate_in_time", "");
 				clear_if_set(frm, "days_in_yard", 0);
+				apply_out_yard_slot(frm, null);
 				return;
 			}
 			if (r.message.gate_in_time) {
@@ -1646,6 +1981,7 @@ function fetch_last_gate_in(frm) {
 			} else if (r.message.customer && !(frm.doc.project || "").trim()) {
 				set_if_changed(frm, "customer", r.message.customer);
 			}
+			apply_out_yard_slot(frm, r.message);
 			suggest_stay_tariff(frm);
 		},
 	});

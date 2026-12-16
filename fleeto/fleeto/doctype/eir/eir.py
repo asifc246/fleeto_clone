@@ -11,6 +11,426 @@ from fleeto.fleeto.doctype.container_stay_tariff.container_stay_tariff import (
 )
 
 
+def yard_location_from_block(yard_block, yard=None):
+	slot = compose_yard_slot(yard, yard_block, 0, 0, 0, "")
+	return slot.get("yard_location")
+
+
+def bay_span(container_type):
+	code = (container_type or "").strip().upper()
+	return 2 if code.startswith("40") else 1
+
+
+def format_yard_slot(block_code, row, bay, tier, row_count, bay_count):
+	row_width = max(2, len(str(max(cint(row_count), 1))))
+	bay_width = max(2, len(str(max(cint(bay_count), 1))))
+	return f"{(block_code or '').strip().upper()}-{cint(row):0{row_width}d}-{cint(bay):0{bay_width}d}-{cint(tier)}"
+
+
+def compose_yard_slot(yard, yard_block, yard_row, yard_bay, yard_tier, container_type):
+	block = (yard_block or "").strip()
+	row = cint(yard_row)
+	bay = cint(yard_bay)
+	tier = cint(yard_tier)
+	yard = (yard or "").strip()
+	if not block:
+		return {
+			"yard_block": None,
+			"yard_row": 0,
+			"yard_bay": 0,
+			"yard_tier": 0,
+			"yard_location": None,
+		}
+	if not frappe.db.exists("DocType", "Yard Block"):
+		frappe.throw(_("Yard Block is not available."))
+	fields = ["name", "yard", "block_code"]
+	if frappe.db.has_column("Yard Block", "row_count"):
+		fields.extend(["row_count", "bay_count", "max_tier"])
+	block_doc = frappe.db.get_value("Yard Block", block, fields, as_dict=True)
+	if not block_doc:
+		frappe.throw(_("Yard Block {0} was not found.").format(block))
+	if yard and (block_doc.yard or "").strip() != yard:
+		frappe.throw(_("Block {0} is not in yard {1}.").format(block_doc.block_code, yard))
+	if not (row and bay and tier):
+		return {
+			"yard_block": block,
+			"yard_row": row,
+			"yard_bay": bay,
+			"yard_tier": tier,
+			"yard_location": (block_doc.block_code or "").strip() or block,
+			"block_code": block_doc.block_code,
+			"row_count": cint(block_doc.get("row_count")),
+			"bay_count": cint(block_doc.get("bay_count")),
+			"max_tier": cint(block_doc.get("max_tier")),
+		}
+	row_count = cint(block_doc.get("row_count"))
+	bay_count = cint(block_doc.get("bay_count"))
+	max_tier = cint(block_doc.get("max_tier"))
+	if row_count and bay_count and max_tier:
+		if row > row_count or bay > bay_count or tier > max_tier:
+			frappe.throw(
+				_("Slot is outside block {0}. Rows 1-{1}, bays 1-{2}, tier 1-{3}.").format(
+					block_doc.block_code, row_count, bay_count, max_tier
+				)
+			)
+		if bay_span(container_type) == 2 and bay + 1 > bay_count:
+			frappe.throw(
+				_("A 40ft container needs bay {0} and the next bay. Block {1} only goes to bay {2}.").format(
+					bay, block_doc.block_code, bay_count
+				)
+			)
+	return {
+		"yard_block": block,
+		"yard_row": row,
+		"yard_bay": bay,
+		"yard_tier": tier,
+		"yard_location": format_yard_slot(block_doc.block_code, row, bay, tier, row_count or row, bay_count or bay),
+		"block_code": block_doc.block_code,
+		"row_count": row_count,
+		"bay_count": bay_count,
+		"max_tier": max_tier,
+	}
+
+
+def _next_out_match_sql(in_alias="e", out_alias="o"):
+	return f"""
+		{out_alias}.container_number = {in_alias}.container_number
+		and {out_alias}.yard = {in_alias}.yard
+		and {out_alias}.gate_pass_type = 'OUT'
+		and {out_alias}.docstatus = 1
+		and {out_alias}.creation > {in_alias}.creation
+		and not exists (
+			select 1
+			from `tabEIR` mid
+			where mid.container_number = {in_alias}.container_number
+				and mid.yard = {in_alias}.yard
+				and mid.gate_pass_type = 'IN'
+				and mid.docstatus = 1
+				and mid.name != {in_alias}.name
+				and mid.creation > {in_alias}.creation
+				and mid.creation < {out_alias}.creation
+		)
+	"""
+
+
+def _parse_exclude_slots(exclude_slots):
+	if isinstance(exclude_slots, str):
+		exclude_slots = frappe.parse_json(exclude_slots) if exclude_slots else []
+	return exclude_slots or []
+
+
+def yard_slot_conflict_message(yard, block, row, bay, tier, container_type, exclude="", exclude_slots=None):
+	yard = (yard or "").strip()
+	block = (block or "").strip()
+	row = cint(row)
+	bay = cint(bay)
+	tier = cint(tier)
+	exclude = (exclude or "").strip()
+	if exclude.startswith("new-"):
+		exclude = ""
+	if not yard or not block or not row or not bay or not tier:
+		return None
+	if not frappe.db.has_column("EIR", "yard_row"):
+		return None
+	block_doc = frappe.db.get_value(
+		"Yard Block",
+		block,
+		["block_code", "row_count", "bay_count"],
+		as_dict=True,
+	)
+	if not block_doc:
+		return None
+	span = bay_span(container_type)
+	own_bays = set(range(bay, bay + span))
+	for item in _parse_exclude_slots(exclude_slots):
+		if not isinstance(item, dict):
+			continue
+		if (item.get("yard_block") or "").strip() != block:
+			continue
+		if cint(item.get("yard_row")) != row or cint(item.get("yard_tier")) != tier:
+			continue
+		other_start = cint(item.get("yard_bay"))
+		other_bays = set(range(other_start, other_start + bay_span(item.get("container_type"))))
+		hit = sorted(own_bays & other_bays)
+		if not hit:
+			continue
+		label = format_yard_slot(
+			block_doc.block_code,
+			row,
+			hit[0],
+			tier,
+			cint(block_doc.row_count),
+			cint(block_doc.bay_count),
+		)
+		return _("Slot {0} is already used by another container in this batch.").format(label)
+	holders = frappe.db.sql(
+		f"""
+		select e.name, e.container_number, e.container_type, e.yard_bay
+		from `tabEIR` e
+		where e.yard = %(yard)s
+			and e.yard_block = %(block)s
+			and e.yard_row = %(row)s
+			and e.yard_tier = %(tier)s
+			and e.gate_pass_type = 'IN'
+			and e.docstatus = 1
+			and (%(exclude)s = '' or e.name != %(exclude)s)
+			and not exists (
+				select 1
+				from `tabEIR` o
+				where {_next_out_match_sql("e", "o")}
+			)
+		""",
+		{"yard": yard, "block": block, "row": row, "tier": tier, "exclude": exclude},
+		as_dict=True,
+	)
+	conflicts = []
+	seen = set()
+	for holder in holders:
+		start = cint(holder.yard_bay)
+		covered = set(range(start, start + bay_span(holder.container_type)))
+		for hit in sorted(own_bays & covered):
+			label = format_yard_slot(
+				block_doc.block_code,
+				row,
+				hit,
+				tier,
+				cint(block_doc.row_count),
+				cint(block_doc.bay_count),
+			)
+			key = (label, holder.name)
+			if key in seen:
+				continue
+			seen.add(key)
+			conflicts.append((label, holder.container_number, holder.name))
+	if not conflicts:
+		return None
+	labels = []
+	containers = []
+	seen_labels = set()
+	seen_names = set()
+	for label, container_number, name in conflicts:
+		if label not in seen_labels:
+			seen_labels.add(label)
+			labels.append(label)
+		if name not in seen_names:
+			seen_names.add(name)
+			containers.append((container_number, name))
+	if len(labels) == 1 and len(containers) == 1:
+		return _("Slot {0} is already used by container {1} ({2}).").format(
+			labels[0], containers[0][0], containers[0][1]
+		)
+	slot_text = " and ".join(labels)
+	container_text = " and ".join(
+		_("container {0} ({1})").format(number, name) for number, name in containers
+	)
+	return _("Slot {0} are already used by {1}.").format(slot_text, container_text)
+
+
+def _occupied_bays(yard, exclude=""):
+	occupied = set()
+	if not frappe.db.has_column("EIR", "yard_row"):
+		return occupied
+	exclude = (exclude or "").strip()
+	if exclude.startswith("new-"):
+		exclude = ""
+	rows = frappe.db.sql(
+		f"""
+		select e.yard_block, e.yard_row, e.yard_bay, e.yard_tier, e.container_type
+		from `tabEIR` e
+		where e.yard = %(yard)s
+			and ifnull(e.yard_block, '') != ''
+			and ifnull(e.yard_row, 0) > 0
+			and ifnull(e.yard_bay, 0) > 0
+			and ifnull(e.yard_tier, 0) > 0
+			and e.gate_pass_type = 'IN'
+			and e.docstatus = 1
+			and (%(exclude)s = '' or e.name != %(exclude)s)
+			and not exists (
+				select 1
+				from `tabEIR` o
+				where {_next_out_match_sql("e", "o")}
+			)
+		""",
+		{"yard": yard, "exclude": exclude},
+		as_dict=True,
+	)
+	for row in rows:
+		start = cint(row.yard_bay)
+		for bay in range(start, start + bay_span(row.container_type)):
+			occupied.add((row.yard_block, cint(row.yard_row), bay, cint(row.yard_tier)))
+	return occupied
+
+
+def _iter_block_slots(blocks):
+	for block in blocks:
+		rows = max(cint(block.row_count), 0)
+		bays = max(cint(block.bay_count), 0)
+		tiers = max(cint(block.max_tier), 0)
+		for tier in range(1, tiers + 1):
+			for row in range(1, rows + 1):
+				for bay in range(1, bays + 1):
+					yield block, row, bay, tier
+
+
+def plan_container_slots(yard, container_types, yard_block, yard_row, yard_bay, yard_tier, exclude=""):
+	types = [(item or "").strip() for item in (container_types or [])]
+	start_block = (yard_block or "").strip()
+	start_row = cint(yard_row)
+	start_bay = cint(yard_bay)
+	start_tier = cint(yard_tier)
+	start = {
+		"yard_block": start_block,
+		"yard_row": start_row,
+		"yard_bay": start_bay,
+		"yard_tier": start_tier,
+	}
+	if len(types) <= 1:
+		return [start]
+	blocks = frappe.get_all(
+		"Yard Block",
+		filters={"yard": (yard or "").strip()},
+		fields=["name", "block_code", "row_count", "bay_count", "max_tier"],
+		order_by="block_code asc",
+		limit=200,
+	)
+	occupied = _occupied_bays(yard, exclude)
+	assigned = []
+	started = False
+	for block, row, bay, tier in _iter_block_slots(blocks):
+		if not started:
+			if block.name == start_block and row == start_row and bay == start_bay and tier == start_tier:
+				started = True
+			else:
+				continue
+		container_type = types[len(assigned)]
+		span = bay_span(container_type)
+		if bay + span - 1 > cint(block.bay_count):
+			if not assigned:
+				frappe.throw(
+					_("A 40ft container needs bay {0} and the next bay. Block {1} only goes to bay {2}.").format(
+						bay, block.block_code, cint(block.bay_count)
+					)
+				)
+			continue
+		needed = [(block.name, row, hit, tier) for hit in range(bay, bay + span)]
+		if any(item in occupied for item in needed):
+			if not assigned:
+				message = yard_slot_conflict_message(
+					yard, block.name, row, bay, tier, container_type, exclude
+				)
+				frappe.throw(message or _("Slot is already used."))
+			continue
+		assigned.append(
+			{
+				"yard_block": block.name,
+				"yard_row": row,
+				"yard_bay": bay,
+				"yard_tier": tier,
+			}
+		)
+		occupied.update(needed)
+		if len(assigned) == len(types):
+			return assigned
+	frappe.throw(_("Not enough free slots after the selected slot."))
+
+
+@frappe.whitelist()
+def yard_slot_in_use(
+	yard=None,
+	yard_block=None,
+	yard_row=None,
+	yard_bay=None,
+	yard_tier=None,
+	container_type=None,
+	eir=None,
+	exclude_slots=None,
+):
+	if not frappe.has_permission("EIR", "read") and not frappe.has_permission("Yard Move", "read"):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	message = yard_slot_conflict_message(
+		yard,
+		yard_block,
+		yard_row,
+		yard_bay,
+		yard_tier,
+		container_type,
+		eir,
+		exclude_slots=exclude_slots,
+	)
+	return {"in_use": bool(message), "message": message or ""}
+
+
+@frappe.whitelist()
+def suggest_yard_slots(
+	yard=None,
+	container_type=None,
+	customer=None,
+	preferred_block=None,
+	exclude_eir=None,
+	exclude_slots=None,
+	limit=5,
+):
+	if not frappe.has_permission("EIR", "read") and not frappe.has_permission("Yard Move", "read"):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	yard = (yard or "").strip()
+	container_type = (container_type or "").strip()
+	preferred_block = (preferred_block or "").strip()
+	customer = (customer or "").strip()
+	limit = max(1, min(cint(limit) or 5, 10))
+	if not yard or not frappe.db.has_column("Yard Block", "row_count"):
+		return {"enabled": True, "suggestions": []}
+	blocks = frappe.get_all(
+		"Yard Block",
+		filters={"yard": yard},
+		fields=["name", "block_code", "row_count", "bay_count", "max_tier"],
+		order_by="block_code asc",
+		limit=200,
+	)
+	if preferred_block:
+		blocks.sort(key=lambda block: 0 if block.name == preferred_block else 1)
+	occupied = _occupied_bays(yard, exclude_eir)
+	for item in _parse_exclude_slots(exclude_slots):
+		if not isinstance(item, dict):
+			continue
+		start = cint(item.get("yard_bay"))
+		for bay in range(start, start + bay_span(item.get("container_type"))):
+			occupied.add(
+				(
+					(item.get("yard_block") or "").strip(),
+					cint(item.get("yard_row")),
+					bay,
+					cint(item.get("yard_tier")),
+				)
+			)
+	span = bay_span(container_type)
+	suggestions = []
+	for block, row, bay, tier in _iter_block_slots(blocks):
+		if bay + span - 1 > cint(block.bay_count):
+			continue
+		needed = [(block.name, row, hit, tier) for hit in range(bay, bay + span)]
+		if any(item in occupied for item in needed):
+			continue
+		reasons = []
+		if tier == 1:
+			reasons.append(_("Ground"))
+		reasons.append(_("Free"))
+		suggestions.append(
+			{
+				"yard_block": block.name,
+				"yard_row": row,
+				"yard_bay": bay,
+				"yard_tier": tier,
+				"yard_location": format_yard_slot(
+					block.block_code, row, bay, tier, cint(block.row_count), cint(block.bay_count)
+				),
+				"reasons": reasons,
+			}
+		)
+		if len(suggestions) >= limit:
+			break
+	return {"enabled": True, "suggestions": suggestions, "customer": customer}
+
+
 class EIR(Document):
 	def insert(self, *args, **kwargs):
 		self.container_number = (self.container_number or "").strip()
@@ -43,18 +463,104 @@ class EIR(Document):
 		self._drop_invalid_destination_link()
 		self._validate_destination_not_from_yard()
 		self._validate_condition_and_damage()
+		self._apply_yard_slot()
 		self._lock_out_customer()
 		self._fill_project()
 		self._set_customer_from_project()
 		self._apply_stay_charge()
 		self._apply_waybill_lolo()
 		self._validate_release_order()
+		self._assign_inbound_container_number()
 
 	def _validate_destination_not_from_yard(self):
 		destination = (self.destination or "").strip()
 		yard = (self.yard or "").strip()
 		if destination and yard and destination == yard:
 			frappe.throw(_("Destination cannot be the same as From yard."))
+
+	def _apply_yard_slot(self):
+		if not self.meta.has_field("yard_block"):
+			return
+		gate = (self.gate_pass_type or "").strip()
+		if gate == "OUT":
+			self._copy_slot_from_last_in()
+			return
+		if gate != "IN":
+			return
+		block = (self.get("yard_block") or "").strip()
+		row = cint(self.get("yard_row"))
+		bay = cint(self.get("yard_bay"))
+		tier = cint(self.get("yard_tier"))
+		yard = (self.yard or "").strip()
+		has_blocks = bool(
+			yard
+			and frappe.db.exists("DocType", "Yard Block")
+			and frappe.db.exists("Yard Block", {"yard": yard})
+		)
+		if not (block or row or bay or tier):
+			if has_blocks and not (self.yard_location or "").strip():
+				frappe.throw(_("Select Block, Row, Bay, and Tier."))
+			return
+		if not (block and row and bay and tier):
+			frappe.throw(_("Block, Row, Bay, and Tier are all required."))
+		slot = compose_yard_slot(yard, block, row, bay, tier, self.container_type)
+		self.yard_block = slot["yard_block"]
+		if self.meta.has_field("yard_row"):
+			self.yard_row = slot["yard_row"]
+			self.yard_bay = slot["yard_bay"]
+			self.yard_tier = slot["yard_tier"]
+		self.yard_location = slot["yard_location"]
+		if block:
+			frappe.db.sql("select name from `tabYard Block` where name = %s for update", (block,))
+		message = yard_slot_conflict_message(
+			yard, self.yard_block, self.yard_row, self.yard_bay, self.yard_tier, self.container_type, self.name
+		)
+		if message:
+			frappe.throw(message)
+
+	def _copy_slot_from_last_in(self):
+		self.yard_block = None
+		if self.meta.has_field("yard_row"):
+			self.yard_row = 0
+			self.yard_bay = 0
+			self.yard_tier = 0
+		self.yard_location = None
+		container = (self.container_number or "").strip()
+		yard = (self.yard or "").strip()
+		if not container or not yard or not frappe.db.has_column("EIR", "yard_block"):
+			return
+		exclude = ""
+		if not self.is_new() and not (self.name or "").startswith("new-"):
+			exclude = self.name
+		before = get_datetime(self.creation) if self.creation else now_datetime()
+		slot_cols = ""
+		if frappe.db.has_column("EIR", "yard_row"):
+			slot_cols = ", yard_row, yard_bay, yard_tier"
+		rows = frappe.db.sql(
+			f"""
+			select yard_block, yard_location{slot_cols}
+			from `tabEIR`
+			where container_number = %(container)s
+				and yard = %(yard)s
+				and gate_pass_type = 'IN'
+				and docstatus = 1
+				and creation < %(before)s
+				and (%(exclude)s = '' or name != %(exclude)s)
+			order by creation desc
+			limit 1
+			""",
+			{"container": container, "yard": yard, "before": before, "exclude": exclude},
+			as_dict=True,
+		)
+		if not rows or not (rows[0].yard_location or rows[0].yard_block):
+			return
+		slot = rows[0]
+		self.yard_block = slot.yard_block
+		if self.meta.has_field("yard_row"):
+			self.yard_row = cint(slot.get("yard_row"))
+			self.yard_bay = cint(slot.get("yard_bay"))
+			self.yard_tier = cint(slot.get("yard_tier"))
+		self.yard_location = slot.yard_location
 
 	def _validate_condition_and_damage(self):
 		if not self.meta.has_field("condition"):
@@ -181,6 +687,19 @@ class EIR(Document):
 				indicator="blue",
 			)
 
+	def _assign_inbound_container_number(self):
+		if (self.gate_pass_type or "").strip() != "IN":
+			return
+		if not self.meta.has_field("inbound_entry"):
+			return
+		inbound = (self.get("inbound_entry") or "").strip()
+		container = (self.container_number or "").strip()
+		if not inbound or not container:
+			return
+		from fleeto.fleeto.doctype.inbound_entry.inbound_entry import assign_inbound_container_from_eir
+
+		assign_inbound_container_from_eir(inbound, container, self.container_type)
+
 	def _sync_inbound_container_status(self, status: str):
 		if (self.gate_pass_type or "").strip() != "IN":
 			return
@@ -192,6 +711,7 @@ class EIR(Document):
 			return
 		if not frappe.db.exists("DocType", "Inbound Container"):
 			return
+		self._assign_inbound_container_number()
 		row_name = frappe.db.get_value(
 			"Inbound Container",
 			{
@@ -1016,8 +1536,21 @@ def get_recent_containers(yard: str | None = None, limit: int = 10):
 @frappe.validate_and_sanitize_search_inputs
 def container_number_query(doctype, txt, searchfield, start, page_len, filters):
 	txt = (txt or "").strip()
-	rows = frappe.db.sql(
+	filters = filters or {}
+	inbound = (filters.get("inbound_entry") or "").strip()
+	inbound_clause = ""
+	if inbound:
+		inbound_clause = """
+			and exists (
+				select 1
+				from `tabInbound Container` ic
+				where ic.parenttype = 'Inbound Entry'
+					and ic.parent = %(inbound)s
+					and ic.container_number = sn.name
+			)
 		"""
+	rows = frappe.db.sql(
+		f"""
 		select
 			sn.name,
 			sn.item_code,
@@ -1039,10 +1572,13 @@ def container_number_query(doctype, txt, searchfield, start, page_len, filters):
 				limit 1
 			) as waybill
 		from `tabSerial No` sn
-		where sn.name like %(txt)s
+		where (
+			sn.name like %(txt)s
 			or sn.serial_no like %(txt)s
 			or ifnull(sn.warehouse, '') like %(txt)s
 			or sn.item_code like %(txt)s
+		)
+		{inbound_clause}
 		order by
 			case when ifnull(sn.warehouse, '') != '' then 0 else 1 end,
 			sn.modified desc
@@ -1052,6 +1588,7 @@ def container_number_query(doctype, txt, searchfield, start, page_len, filters):
 			"txt": f"%{txt}%",
 			"start": cint(start),
 			"page_len": cint(page_len) or 20,
+			"inbound": inbound,
 		},
 		as_dict=True,
 	)
@@ -1429,13 +1966,11 @@ def find_inbound_for_container(container_number: str | None = None):
 @frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
 def inbound_entry_query(doctype, txt, searchfield, start, page_len, filters):
-	filters = filters or {}
-	container = (filters.get("container_number") or "").strip()
 	txt = (txt or "").strip()
 	start = cint(start)
 	page_len = cint(page_len) or 20
 
-	conditions = ["ie.docstatus = 1"]
+	conditions = ["ie.docstatus < 2"]
 	values = {}
 
 	if txt:
@@ -1450,22 +1985,11 @@ def inbound_entry_query(doctype, txt, searchfield, start, page_len, filters):
 		)
 		values["txt"] = f"%{txt}%"
 
-	join_sql = ""
-	if container:
-		join_sql = """
-			inner join `tabInbound Container` ic
-				on ic.parent = ie.name
-				and ic.parenttype = 'Inbound Entry'
-				and ic.container_number = %(container)s
-		"""
-		values["container"] = container
-
 	where_sql = " and ".join(conditions)
 	return frappe.db.sql(
 		f"""
 		select ie.name, ie.project, ie.line, ie.vessel_name, ie.eta
 		from `tabInbound Entry` ie
-		{join_sql}
 		where {where_sql}
 		order by ie.modified desc
 		limit %(start)s, %(page_len)s
@@ -1501,6 +2025,9 @@ def get_last_gate_in(
 		fields.append("inbound_entry")
 	if frappe.db.has_column("EIR", "project"):
 		fields.append("project")
+	for fieldname in ("yard_block", "yard_row", "yard_bay", "yard_tier", "yard_location"):
+		if frappe.db.has_column("EIR", fieldname):
+			fields.append(fieldname)
 	row = frappe.db.get_value(
 		"EIR",
 		filters,
@@ -1517,6 +2044,11 @@ def get_last_gate_in(
 		"days_in_yard": max(0, date_diff(getdate(out_dt), getdate(row.gate_in_time))),
 		"customer": _customer_from_in_row(row),
 		"project": _project_from_in_row(row),
+		"yard_block": row.get("yard_block"),
+		"yard_row": cint(row.get("yard_row")),
+		"yard_bay": cint(row.get("yard_bay")),
+		"yard_tier": cint(row.get("yard_tier")),
+		"yard_location": row.get("yard_location"),
 	}
 
 
@@ -1654,3 +2186,61 @@ def stay_tariff_query(doctype, txt, searchfield, start, page_len, filters):
 			"page_len": page_len,
 		},
 	)
+
+
+@frappe.whitelist()
+def driver_for_vehicle(vehicle=None):
+	vehicle = (vehicle or "").strip()
+	if not vehicle or not frappe.db.exists("Vehicle", vehicle):
+		return {}
+	if _vehicle_is_outsourced(vehicle):
+		return _driver_from_outsource_import(vehicle)
+	return _driver_from_truck_assignment(vehicle)
+
+
+def _vehicle_is_outsourced(vehicle):
+	if not frappe.get_meta("Vehicle").has_field("custom_owner"):
+		return False
+	owner = (frappe.db.get_value("Vehicle", vehicle, "custom_owner") or "").strip()
+	if not owner or not frappe.db.exists("DocType", "Vehicles Owner"):
+		return False
+	return bool(frappe.db.get_value("Vehicles Owner", owner, "third_party"))
+
+
+def _driver_from_outsource_import(vehicle):
+	rows = frappe.db.sql(
+		"""
+		SELECT item.driver
+		FROM `tabFleet Outsource Transport Import Item` item
+		INNER JOIN `tabFleet Outsource Transport Import` imp ON imp.name = item.parent
+		WHERE item.parenttype = 'Fleet Outsource Transport Import'
+			AND item.vehicle = %(vehicle)s
+			AND IFNULL(item.driver, '') != ''
+			AND IFNULL(item.import_status, '') != 'Error'
+			AND imp.status = 'Imported'
+			AND imp.docstatus < 2
+		ORDER BY
+			COALESCE(item.imported_date, imp.import_date) DESC,
+			COALESCE(item.imported_time, imp.import_time) DESC,
+			imp.creation DESC,
+			item.idx DESC
+		LIMIT 1
+		""",
+		{"vehicle": vehicle},
+		as_dict=1,
+	)
+	if not rows:
+		return {}
+	return {"driver": rows[0].driver}
+
+
+def _driver_from_truck_assignment(vehicle):
+	driver = frappe.db.get_value(
+		"Fleet Truck Driver Assign",
+		{"vehicle": vehicle, "status": "Active"},
+		"driver",
+		order_by="modified desc",
+	)
+	if not driver:
+		return {}
+	return {"driver": driver}

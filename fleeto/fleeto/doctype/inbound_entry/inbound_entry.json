@@ -19,6 +19,10 @@
   "remaining_count",
   "amended_from",
   "section_break_containers",
+  "container_qty",
+  "column_break_container_setup",
+  "container_type",
+  "section_break_container_rows",
   "containers"
  ],
  "fields": [
@@ -118,13 +122,37 @@
   {
    "fieldname": "section_break_containers",
    "fieldtype": "Section Break",
-   "label": "Containers"
+   "label": "Containers",
+   "no_copy": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "container_qty",
+   "fieldtype": "Int",
+   "label": "Container Qty",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "column_break_container_setup",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "container_type",
+   "fieldtype": "Select",
+   "label": "Container Type",
+   "options": "\n20DC\n40DC\n20HC\n40HC"
+  },
+  {
+   "fieldname": "section_break_container_rows",
+   "fieldtype": "Section Break"
   },
   {
    "allow_on_submit": 1,
    "fieldname": "containers",
    "fieldtype": "Table",
    "label": "Containers",
+   "no_copy": 1,
    "options": "Inbound Container",
    "reqd": 1
   }
@@ -138,7 +166,7 @@
    "link_fieldname": "inbound_entry"
   }
  ],
- "modified": "2026-10-13 19:34:07.103334",
+ "modified": "2026-12-16 12:40:00.000000",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Inbound Entry",

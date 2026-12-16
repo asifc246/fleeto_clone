@@ -1033,6 +1033,12 @@ frappe.pages["eir-controller"].on_page_load = function (wrapper) {
 							options: "Warehouse",
 							reqd: 1,
 							get_query: () => ({ filters: { is_group: 0 } }),
+							onchange() {
+								dialog.set_value("yard_block", "");
+								dialog.set_value("yard_row", 0);
+								dialog.set_value("yard_bay", 0);
+								dialog.set_value("yard_tier", 0);
+							},
 						},
 						{
 							fieldname: "gate_in_time",
@@ -1060,10 +1066,30 @@ frappe.pages["eir-controller"].on_page_load = function (wrapper) {
 							fieldtype: "Link",
 							options: "Driver",
 						},
+						{ fieldtype: "Section Break", label: __("Yard Slot") },
 						{
-							fieldname: "yard_location",
-							label: __("Yard Location"),
-							fieldtype: "Data",
+							fieldname: "yard_block",
+							label: __("Block"),
+							fieldtype: "Link",
+							options: "Yard Block",
+						},
+						{ fieldtype: "Column Break" },
+						{
+							fieldname: "yard_row",
+							label: __("Row"),
+							fieldtype: "Int",
+						},
+						{ fieldtype: "Column Break" },
+						{
+							fieldname: "yard_bay",
+							label: __("Bay"),
+							fieldtype: "Int",
+						},
+						{ fieldtype: "Column Break" },
+						{
+							fieldname: "yard_tier",
+							label: __("Tier"),
+							fieldtype: "Int",
 						},
 						{ fieldtype: "Section Break", label: __("Condition") },
 						{
@@ -1213,7 +1239,10 @@ frappe.pages["eir-controller"].on_page_load = function (wrapper) {
 								vehicle: values.vehicle || "",
 								driver: values.driver || "",
 								gate_in_time: values.gate_in_time || "",
-								yard_location: values.yard_location || "",
+								yard_block: values.yard_block || "",
+								yard_row: values.yard_row || 0,
+								yard_bay: values.yard_bay || 0,
+								yard_tier: values.yard_tier || 0,
 								remarks: values.remarks || "",
 								condition,
 								inspected_by: values.inspected_by || frappe.session.user,
@@ -1235,6 +1264,11 @@ frappe.pages["eir-controller"].on_page_load = function (wrapper) {
 					},
 				});
 				toggleDamageFields(dialog);
+				if (frappe.fleeto && frappe.fleeto.bind_dialog_slot) {
+					frappe.fleeto.bind_dialog_slot(dialog, () =>
+						frappe.fleeto.slot_type_from_rows(dialog.get_value("containers"))
+					);
+				}
 				dialog.fields_dict.container_toolbar.$wrapper.html(`
 					<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 8px;">
 						<span class="text-muted" style="font-size:12px;">
