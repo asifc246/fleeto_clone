@@ -492,14 +492,7 @@ class EIR(Document):
 		bay = cint(self.get("yard_bay"))
 		tier = cint(self.get("yard_tier"))
 		yard = (self.yard or "").strip()
-		has_blocks = bool(
-			yard
-			and frappe.db.exists("DocType", "Yard Block")
-			and frappe.db.exists("Yard Block", {"yard": yard})
-		)
 		if not (block or row or bay or tier):
-			if has_blocks and not (self.yard_location or "").strip():
-				frappe.throw(_("Select Block, Row, Bay, and Tier."))
 			return
 		if not (block and row and bay and tier):
 			frappe.throw(_("Block, Row, Bay, and Tier are all required."))

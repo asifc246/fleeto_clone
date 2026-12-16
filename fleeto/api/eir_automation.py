@@ -39,6 +39,59 @@ PRESERVE_EIR_FIELDS = (
 )
 
 
+def _yard_slot_for_container(container_number: str, yard_slots: list | None):
+	number = (container_number or "").strip()
+	for row in yard_slots or []:
+		if not isinstance(row, dict):
+			continue
+		if (row.get("container_number") or "").strip() != number:
+			continue
+		block = (row.get("yard_block") or "").strip()
+		row_no = cint(row.get("yard_row"))
+		bay = cint(row.get("yard_bay"))
+		tier = cint(row.get("yard_tier"))
+		if not block or not row_no or not bay or not tier:
+			return None
+		return {
+			"yard_block": block,
+			"yard_row": row_no,
+			"yard_bay": bay,
+			"yard_tier": tier,
+		}
+	return None
+
+
+@frappe.whitelist()
+def pending_in_yard(way_bill_name):
+	way_bill_name = (way_bill_name or "").strip()
+	if not way_bill_name:
+		return {"yard": "", "containers": []}
+	way_bill = frappe.get_doc("Project Waybill", way_bill_name)
+	way_bill.check_permission("read")
+	route_warehouse = get_own_yard_warehouse(_resolve_location_for_status(way_bill, "Delivered")) or ""
+	containers = []
+	for row in way_bill.get("containers") or []:
+		number = (row.get("container_number") or "").strip()
+		container_type = (row.get("container_type") or "").strip()
+		if not number or not container_type:
+			continue
+		if _eir_already_exists(way_bill.name, number, "IN"):
+			continue
+		warehouse = _resolve_warehouse_for_container("IN", number, route_warehouse)
+		if not warehouse:
+			continue
+		containers.append({"container_number": number, "container_type": container_type})
+	has_blocks = bool(
+		route_warehouse
+		and containers
+		and frappe.db.exists("DocType", "Yard Block")
+		and frappe.db.exists("Yard Block", {"yard": route_warehouse})
+	)
+	if not route_warehouse or not containers:
+		return {"yard": "", "has_blocks": 0, "containers": []}
+	return {"yard": route_warehouse, "has_blocks": 1 if has_blocks else 0, "containers": containers}
+
+
 def _resolve_container_condition(container_number: str, container_conditions: list | None):
 	by_container = {}
 	wildcard = None
@@ -66,6 +119,7 @@ def auto_create_eirs_for_waybill(
 	container_condition: str | None = None,
 	damage_details: list | None = None,
 	container_conditions: list | None = None,
+	yard_slots: list | None = None,
 ) -> list[str]:
 	gate_pass_type = STATUS_EIR_MAP.get((status or "").strip())
 	if not gate_pass_type:
@@ -151,6 +205,12 @@ def auto_create_eirs_for_waybill(
 			)
 			if gate_pass_type == "IN":
 				eir.gate_in_time = now_datetime()
+				slot = _yard_slot_for_container(container_number, yard_slots)
+				if slot:
+					eir.yard_block = slot["yard_block"]
+					eir.yard_row = slot["yard_row"]
+					eir.yard_bay = slot["yard_bay"]
+					eir.yard_tier = slot["yard_tier"]
 				condition, per_damage = _resolve_container_condition(container_number, container_conditions)
 				if condition:
 					eir.condition = condition

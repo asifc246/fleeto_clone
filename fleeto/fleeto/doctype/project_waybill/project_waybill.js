@@ -4504,8 +4504,176 @@ function create_trip_expense_then_advance(frm, next_status, payload, advance_opt
 	});
 }
 
+function prompt_yard_location_last(frm, next_status, options) {
+	const proceed = (slots) => {
+		advance_way_bill_status(frm, next_status, {
+			...(options || {}),
+			yard_prompted: 1,
+			yard_slots: slots || [],
+		});
+	};
+	frappe.call({
+		method: "fleeto.api.eir_automation.pending_in_yard",
+		args: { way_bill_name: frm.doc.name },
+		callback(r) {
+			const message = (r && r.message) || {};
+			const containers = message.containers || [];
+			const yard = (message.yard || "").trim();
+			if (!yard || !containers.length) {
+				proceed([]);
+				return;
+			}
+			open_waybill_yard_dialog(frm, yard, containers, proceed, cint(message.has_blocks));
+		},
+		error() {
+			proceed([]);
+		},
+	});
+}
+
+function open_waybill_yard_dialog(frm, yard, containers, proceed, has_blocks) {
+	const chosen = {};
+	let finished = false;
+	const dialog = new frappe.ui.Dialog({
+		title: __("Yard Location"),
+		size: containers.length > 1 ? "large" : "small",
+		fields: [
+			{
+				fieldname: "note",
+				fieldtype: "HTML",
+				options: `<p class="text-muted" style="margin:0 0 8px;">${
+					has_blocks
+						? __(
+								"Optional. Set a yard slot for the IN EIR, or skip if this project does not use yard locations."
+						  )
+						: __(
+								"This yard has no blocks. Continue to create the IN EIR without a yard location."
+						  )
+				}</p>`,
+			},
+			{
+				fieldname: "list",
+				fieldtype: "HTML",
+			},
+		],
+		primary_action_label: __("Continue"),
+		primary_action() {
+			finished = true;
+			dialog.hide();
+			proceed(yard_slots_from_chosen(containers, chosen));
+		},
+	});
+	dialog.set_secondary_action_label(__("Skip"));
+	dialog.set_secondary_action(() => {
+		finished = true;
+		dialog.hide();
+		proceed([]);
+	});
+	dialog.onhide = () => {
+		if (!finished) {
+			finished = true;
+		}
+	};
+	const render = () => {
+		const html = containers
+			.map((row) => {
+				const slot = chosen[row.container_number];
+				const location = slot
+					? frappe.fleeto.format_yard_slot(
+							slot.block_code,
+							slot.yard_row,
+							slot.yard_bay,
+							slot.yard_tier,
+							slot.row_count,
+							slot.bay_count
+					  )
+					: __("Not set");
+				const type = row.container_type
+					? `<span class="text-muted" style="margin-left:6px;">${frappe.utils.escape_html(
+							row.container_type
+					  )}</span>`
+					: "";
+				const pick = has_blocks
+					? `<button type="button" class="btn btn-xs btn-default fleeto-yard-pick" data-container="${frappe.utils.escape_html(
+							row.container_number
+					  )}">${slot ? __("Change") : __("Select")}</button>`
+					: "";
+				return `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid var(--border-color);border-radius:6px;padding:8px 10px;margin-bottom:8px;">
+					<div><strong>${frappe.utils.escape_html(row.container_number)}</strong>${type}
+						<div class="text-muted" style="margin-top:2px;">${frappe.utils.escape_html(location)}</div>
+					</div>
+					${pick}
+				</div>`;
+			})
+			.join("");
+		dialog.fields_dict.list.$wrapper.html(html);
+	};
+	dialog.fields_dict.list.$wrapper.on("click", ".fleeto-yard-pick", (event) => {
+		const number = $(event.currentTarget).attr("data-container");
+		const row = containers.find((item) => item.container_number === number);
+		if (!row) {
+			return;
+		}
+		open_waybill_container_slot(frm, yard, row, chosen, render);
+	});
+	dialog.show();
+	render();
+}
+
+function yard_slots_from_chosen(containers, chosen) {
+	return containers
+		.filter((row) => chosen[row.container_number])
+		.map((row) => {
+			const slot = chosen[row.container_number];
+			return {
+				container_number: row.container_number,
+				yard_block: slot.yard_block,
+				yard_row: slot.yard_row,
+				yard_bay: slot.yard_bay,
+				yard_tier: slot.yard_tier,
+			};
+		});
+}
+
+function open_waybill_container_slot(frm, yard, row, chosen, render) {
+	if (!frappe.fleeto || !frappe.fleeto.open_yard_slot_dialog) {
+		return;
+	}
+	const current = chosen[row.container_number] || {};
+	const exclude_slots = Object.keys(chosen)
+		.filter((number) => number !== row.container_number && chosen[number])
+		.map((number) => ({
+			yard_block: chosen[number].yard_block,
+			yard_row: chosen[number].yard_row,
+			yard_bay: chosen[number].yard_bay,
+			yard_tier: chosen[number].yard_tier,
+			container_type: chosen[number].container_type || "",
+		}));
+	frappe.fleeto.open_yard_slot_dialog({
+		yard,
+		yard_block: current.yard_block || "",
+		yard_row: current.yard_row || 0,
+		yard_bay: current.yard_bay || 0,
+		yard_tier: current.yard_tier || 0,
+		container_type: row.container_type,
+		customer: frm.doc.customer,
+		exclude_slots,
+		host: {},
+		on_apply(slot) {
+			chosen[row.container_number] = Object.assign({}, slot, {
+				container_type: row.container_type,
+			});
+			render();
+		},
+	});
+}
+
 function advance_way_bill_status(frm, next_status, options) {
 	const opts = options || {};
+	if (next_status === "Delivered" && !cint(opts.yard_prompted)) {
+		prompt_yard_location_last(frm, next_status, opts);
+		return;
+	}
 	const args = {
 		way_bill_name: frm.doc.name,
 		new_status: next_status,
@@ -4524,6 +4692,9 @@ function advance_way_bill_status(frm, next_status, options) {
 	}
 	if (opts.container_conditions && opts.container_conditions.length) {
 		args.container_conditions = JSON.stringify(opts.container_conditions);
+	}
+	if (opts.yard_slots && opts.yard_slots.length) {
+		args.yard_slots = JSON.stringify(opts.yard_slots);
 	}
 	if (cint(opts.defer_route_diesel)) {
 		args.defer_route_diesel = 1;

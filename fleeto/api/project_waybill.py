@@ -166,6 +166,36 @@ def _parse_damage_details(damage_details):
 	return rows
 
 
+def _parse_yard_slots(yard_slots):
+	if not yard_slots:
+		return []
+	if isinstance(yard_slots, str):
+		yard_slots = frappe.parse_json(yard_slots)
+	if not isinstance(yard_slots, list):
+		return []
+	rows = []
+	for row in yard_slots:
+		if not isinstance(row, dict):
+			continue
+		container_number = (row.get("container_number") or "").strip()
+		block = (row.get("yard_block") or "").strip()
+		row_no = cint(row.get("yard_row"))
+		bay = cint(row.get("yard_bay"))
+		tier = cint(row.get("yard_tier"))
+		if not container_number or not block or not row_no or not bay or not tier:
+			continue
+		rows.append(
+			{
+				"container_number": container_number,
+				"yard_block": block,
+				"yard_row": row_no,
+				"yard_bay": bay,
+				"yard_tier": tier,
+			}
+		)
+	return rows
+
+
 def _parse_container_conditions(container_conditions, fallback_condition=None, fallback_damage=None):
 	rows = []
 	if container_conditions:
@@ -239,6 +269,7 @@ def advance_way_bill_status(
 	container_condition: str | None = None,
 	damage_details: str | list | None = None,
 	container_conditions: str | list | None = None,
+	yard_slots: str | list | None = None,
 	defer_route_diesel: int | None = None,
 	defer_trip_money: int | None = None,
 ):
@@ -276,6 +307,7 @@ def advance_way_bill_status(
 	)
 
 	parsed_conditions = _parse_container_conditions(container_conditions, container_condition, damage_details)
+	parsed_slots = _parse_yard_slots(yard_slots)
 
 	op_activity = (way_bill.get("operation_activity") or "").strip()
 	if (
@@ -308,6 +340,7 @@ def advance_way_bill_status(
 			requested_status,
 			remarks=(eir_remarks or "").strip() or None,
 			container_conditions=parsed_conditions,
+			yard_slots=parsed_slots,
 		)
 
 	uploaded_pod = (pod_attachment or "").strip()
