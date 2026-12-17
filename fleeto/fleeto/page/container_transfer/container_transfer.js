@@ -47,6 +47,12 @@
 		.ct-rg .st { font-size: var(--text-xs); margin-top: 4px; }
 		.ct-rg .st.change { color: #16a34a; }
 		.ct-rg .st.keep { color: var(--text-muted); }
+		.ct-rg .amt { font-size: var(--text-xs); color: var(--text-muted); margin-top: 2px; }
+		.ct-veh-table { width: 100%; font-size: var(--text-sm); margin-top: 8px; }
+		.ct-veh-table th { color: var(--text-muted); font-weight: 500; padding: 4px 6px; }
+		.ct-veh-table td { padding: 4px 6px; border-top: 1px solid var(--border-color); vertical-align: middle; }
+		.ct-veh-table td .frappe-control { margin-bottom: 0; }
+		.ct-veh-table td .control-label { display: none; }
 		@media (max-width: 900px) {
 			.ct-head-grid, .ct-impact-grid { grid-template-columns: 1fr; }
 			.ct-grids { grid-template-columns: 1fr; }
@@ -102,7 +108,14 @@
 		blank_state() {
 			// routes = receiver routes picked in the Route selection card:
 			// { waybill_route, to_route_row, waybill, from_route, to_route }
-			return { name: null, type: "Move", side: { from: this.blank_side(), to: this.blank_side() }, routes: [] };
+			// vehicles: { waybill: { new_vehicle, new_driver } } picked in the Vehicle change card
+			return {
+				name: null,
+				type: "Move",
+				side: { from: this.blank_side(), to: this.blank_side() },
+				routes: [],
+				vehicles: {},
+			};
 		}
 
 		reset() {
@@ -140,6 +153,7 @@
 						<div class="ct-card ct-side" data-side="to"></div>
 					</div>
 					<div class="ct-card ct-routes-card" style="display:none"></div>
+					<div class="ct-card ct-vehicles-card" style="display:none"></div>
 					<div class="ct-card ct-impact"></div>
 					<div class="ct-actions">
 						<button type="button" class="btn btn-default ct-save">${__("Save draft")}</button>
@@ -159,8 +173,11 @@
 				c.refresh();
 				return c;
 			};
+			// the other booking is left out; its project / operation type also filter the list when
+			// Fleeto Settings does not allow a different one
 			const booking_query = (other) => () => ({
-				filters: { docstatus: ["<", 2], name: ["!=", this.state.side[other].booking || ""] },
+				query: `${CT_PATH}.booking_link_query`,
+				filters: { other_booking: this.state.side[other].booking || "" },
 			});
 
 			this.c_type = mk(".ct-f-type", {
@@ -243,6 +260,12 @@
 				this.render_routes();
 				this.schedule_impact();
 			});
+			this.body.on("click", ".ct-veh-pairs", () => this.swap_pair_vehicles());
+			this.body.on("click", ".ct-veh-clear", () => {
+				this.state.vehicles = {};
+				this.render_vehicles();
+				this.schedule_impact();
+			});
 			this.body.on("click", ".ct-save", () => this.save(false));
 			this.body.on("click", ".ct-submit", () => this.save(true));
 		}
@@ -266,9 +289,11 @@
 			const s = this.state.side[side];
 			if (value === s.booking) return;
 
-			// different routes are not allowed unless Fleeto Settings says so: refuse the booking right away
+			// different routes, projects or operation types are not allowed unless Fleeto Settings says so:
+			// refuse the booking right away
 			const other = this.state.side[side === "from" ? "to" : "from"].booking;
-			if (value && other && !this.options.diff_routes) {
+			const o = this.options;
+			if (value && other && !(o.diff_routes && o.diff_projects && o.diff_op_types)) {
 				frappe.call({
 					method: `${CT_PATH}.check_booking_routes`,
 					args: {
@@ -281,7 +306,7 @@
 							this.apply_booking(side, value);
 							return;
 						}
-						frappe.msgprint({ title: __("Different routes"), message: esc(res.message), indicator: "red" });
+						frappe.msgprint({ title: __("Booking not allowed"), message: esc(res.message), indicator: "red" });
 						// put the previous booking back (same value as the state, so nothing else runs)
 						control.set_value(s.booking || "");
 					},
@@ -296,6 +321,7 @@
 			this.state.side[side] = this.blank_side();
 			this.state.side[side].booking = value;
 			this.state.routes = [];
+			this.state.vehicles = {};
 			this.state.side[side === "from" ? "to" : "from"].tick.clear();
 			this.impact = null;
 			this.route_data = null;
@@ -334,6 +360,7 @@
 			this.render_side("to");
 			this.render_impact();
 			this.render_routes();
+			this.render_vehicles();
 			this.update_buttons();
 		}
 
@@ -481,7 +508,7 @@
 			}
 			if (!im) {
 				$box.html(`<b>${__("Impact before submit")}</b>
-					<p class="text-muted" style="margin-top:6px">${__("Select both bookings, tick containers and press Move to see the impact.")}</p>`);
+					<p class="text-muted" style="margin-top:6px">${__("Select both bookings, tick containers and press Move or Swap to see the impact.")}</p>`);
 				return;
 			}
 
@@ -489,8 +516,11 @@
 			const on = [];
 			on.push(__("{0} waybill(s) re-pointed to the receiver booking", [im.waybills.length]));
 			if (im.repriced) on.push(__("Revenue and lolo re-priced for {0} route row(s) from the receiver route rate", [im.repriced]));
-			if (im.mapped) on.push(__("{0} waybill route(s) switched to the selected receiver route", [im.mapped]));
-			on.push(__("Trip money and diesel stay on the waybills"));
+			const mapped = (im.route_rows || []).filter((m) => m.mapped).length;
+			if (mapped) on.push(__("{0} waybill route(s) switched to the selected route", [mapped]));
+			on.push(__("Diesel cost and trip money stay the same on the waybills"));
+			const vc = Object.keys(im.vehicle_changes || {}).length;
+			if (vc) on.push(__("Vehicle / driver changed on {0} waybill(s); unpaid diesel and trip money move with them", [vc]));
 			on.push(__("Booking status and route flags re-run for both bookings"));
 			Object.keys(im.new_rows || {}).forEach((b) => {
 				on.push(__("{0} new container row(s) added to {1}", [im.new_rows[b], b]));
@@ -598,6 +628,7 @@
 			});
 		}
 
+		// what a changed route does to diesel and trip money
 		render_routes() {
 			const $box = this.body.find(".ct-routes-card");
 			const d = this.build_data();
@@ -606,18 +637,20 @@
 				$box.hide().empty();
 				return;
 			}
+			const route_swap = !!this.options.route_swap;
 			const head = (extra) => `
 				<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
 					<b>${__("Route selection")}</b><span>${extra || ""}</span>
 				</div>`;
 			const note = (text) => `<p class="text-muted" style="margin:6px 0 0">${text}</p>`;
+			const fmt = (v) => format_currency(v || 0);
 
-			if (!this.options.diff_routes) {
+			if (!this.options.diff_routes && !route_swap) {
 				$box.show().html(
 					head() +
 						note(
 							__(
-								"Route selection is off. Transfers between bookings with different routes are blocked. Enable 'Allow Transfer Between Different Routes' in Fleeto Settings to choose routes here."
+								"Route selection is off. Transfers between bookings with different routes are blocked. Enable 'Allow Transfer Between Different Routes' (or 'Allow Route Change (Move and Swap)') in Fleeto Settings to choose routes here."
 							)
 						)
 				);
@@ -627,9 +660,13 @@
 				$box.show().html(
 					head() +
 						note(
-							__(
-								"Tick containers and press Move. If their waybills use routes that are not on the receiver booking, you will choose the receiver route here."
-							)
+							route_swap
+								? __("Tick containers and press {0}. You can then change the route of their waybills here.", [
+										this.state.type === "Swap" ? __("Swap") : __("Move"),
+								  ])
+								: __(
+										"Tick containers and press Move. If their waybills use routes that are not on the receiver booking, you will choose the receiver route here."
+								  )
 						)
 				);
 				return;
@@ -639,9 +676,16 @@
 				$box.show().html(head() + note(__("Checking...")));
 				return;
 			}
-			const need = (this.impact.mismatches || []).length;
+			const need = route_swap ? (this.impact.route_rows || []).length : (this.impact.mismatches || []).length;
 			if (!need) {
-				$box.show().html(head() + note(__("All waybill routes are already on the receiver booking. Nothing to change.")));
+				$box.show().html(
+					head() +
+						note(
+							route_swap
+								? __("The moved containers have no waybill routes to change.")
+								: __("All waybill routes are already on the receiver booking. Nothing to change.")
+						)
+				);
 				return;
 			}
 			const groups = this.route_groups();
@@ -654,7 +698,8 @@
 				.map((g, gi) => {
 					const routes = (this.route_data.routes || {})[g.dst] || [];
 					const sel = this.group_selection(g);
-					const sug = this.suggest_for(g.sample, routes);
+					// suggestions only for routes that must change (not on the receiver booking)
+					const sug = g.sample.mismatch ? this.suggest_for(g.sample, routes) : null;
 					const opts =
 						`<option value="">${__("Keep current route")}</option>` +
 						routes
@@ -666,18 +711,33 @@
 							)
 							.join("");
 					const n = g.rows.length;
+					// diesel / trip money of the group after the change (sums over its waybill route rows)
+					const sum = (k) => g.rows.reduce((t, r) => t + flt(r[k]), 0);
+					const amt = (label, a, b) =>
+						Math.abs(a - b) < 0.005 ? `${label}: ${fmt(a)} (${__("kept")})` : `${label}: ${fmt(a)} &rarr; ${fmt(b)}`;
+					const amounts = sel
+						? `<div class="amt">${amt(__("Diesel"), sum("old_diesel"), sum("new_diesel"))} &middot; ${amt(
+								__("Trip money"),
+								sum("old_trip"),
+								sum("new_trip")
+						  )}</div>`
+						: "";
 					return `<div class="ct-rg">
-						<div class="cur"><b>${esc(g.text)}</b>
+						<div class="cur"><b>${esc(g.text)}</b>${g.sample.mismatch ? ` <span class="indicator-pill orange">${__("not on receiver")}</span>` : ""}
 							<small>${__("{0} waybill(s)", [n])}: ${esc(g.rows.slice(0, 3).map((r) => r.waybill).join(", "))}${n > 3 ? " ..." : ""}</small></div>
 						<div class="arrow">&rarr;</div>
 						<div><select class="form-control input-sm ct-route-pick" data-g="${gi}">${opts}</select>
-							<div class="st ${sel ? "change" : "keep"}">${sel ? "&#10003; " + __("Will change to the selected route") : __("Will keep its current route")}</div></div>
+							<div class="st ${sel ? "change" : "keep"}">${sel ? "&#10003; " + __("Will change to the selected route") : __("Will keep its current route")}</div>
+							${amounts}</div>
 					</div>`;
 				})
 				.join("");
 
 			const any_sug = groups.some(
-				(g) => !this.group_selection(g) && this.suggest_for(g.sample, (this.route_data.routes || {})[g.dst])
+				(g) =>
+					g.sample.mismatch &&
+					!this.group_selection(g) &&
+					this.suggest_for(g.sample, (this.route_data.routes || {})[g.dst])
 			);
 			$box.show().html(
 				head(
@@ -685,12 +745,126 @@
 					 ${this.state.routes.length ? `<button type="button" class="btn btn-xs btn-default ct-routes-clear">${__("Clear selection")}</button>` : ""}`
 				) +
 					note(
-						__(
-							"These waybill routes are not on the receiver booking. Choose the receiver route each one should use, or keep the current route."
-						)
+						route_swap
+							? __(
+									"Choose a route of the destination booking for any waybill route, or keep the current route. Routes marked 'not on receiver' should be changed."
+							  )
+							: __(
+									"These waybill routes are not on the receiver booking. Choose the receiver route each one should use, or keep the current route."
+							  )
 					) +
+					`<p class="text-muted" style="margin:6px 0 0">${__("Diesel cost and trip money always stay the same.")}</p>` +
 					rows
 			);
+		}
+
+		// ----- vehicle change (Move or Swap) ---------------------------------
+		vehicle_waybills() {
+			return ((this.impact && this.impact.waybills) || []).filter((w) => !w.outsource);
+		}
+
+		set_vehicle(waybill, field, value) {
+			const v = (this.state.vehicles[waybill] = this.state.vehicles[waybill] || {});
+			if ((v[field] || "") === (value || "")) return false;
+			v[field] = value || "";
+			if (!v.new_vehicle && !v.new_driver) delete this.state.vehicles[waybill];
+			return true;
+		}
+
+		// paired containers (same Swap Pair No) swap their waybills' vehicle and driver
+		swap_pair_vehicles() {
+			const pairs = {};
+			this.vehicle_waybills().forEach((w) => {
+				if (!w.pair_no) return;
+				const p = (pairs[w.pair_no] = pairs[w.pair_no] || { s2r: [], r2s: [] });
+				(w.direction === S2R ? p.s2r : p.r2s).push(w);
+			});
+			let done = 0;
+			let skipped = 0;
+			Object.values(pairs).forEach((p) => {
+				if (p.s2r.length !== 1 || p.r2s.length !== 1) {
+					skipped++;
+					return;
+				}
+				const [a, b] = [p.s2r[0], p.r2s[0]];
+				this.state.vehicles[a.name] = { new_vehicle: b.vehicle || "", new_driver: b.driver || "" };
+				this.state.vehicles[b.name] = { new_vehicle: a.vehicle || "", new_driver: a.driver || "" };
+				done++;
+			});
+			if (skipped) {
+				frappe.show_alert({
+					message: __("{0} pair(s) skipped: each pair needs exactly one waybill on each side.", [skipped]),
+					indicator: "orange",
+				});
+			}
+			if (!done && !skipped) {
+				frappe.show_alert({ message: __("No paired waybills found."), indicator: "orange" });
+			}
+			this.render_vehicles();
+			this.schedule_impact();
+		}
+
+		render_vehicles() {
+			const $box = this.body.find(".ct-vehicles-card");
+			const list = this.vehicle_waybills();
+			if (!this.options.vehicle_swap || !list.length) {
+				this.vehicles_key = null; // draw again once waybills are known
+				$box.hide().empty();
+				return;
+			}
+			const head = `
+				<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+					<b>${__("Vehicle change")}</b>
+					<span>
+						${this.state.type === "Swap" ? `<button type="button" class="btn btn-xs btn-default ct-veh-pairs">${__("Swap vehicles in pairs")}</button>` : ""}
+						${Object.keys(this.state.vehicles).length ? `<button type="button" class="btn btn-xs btn-default ct-veh-clear">${__("Clear")}</button>` : ""}
+					</span>
+				</div>
+				<p class="text-muted" style="margin:6px 0 0">${__(
+					"Leave New Vehicle / New Driver blank to keep them. Unpaid diesel and trip money expenses move to the new vehicle and driver."
+				)}</p>`;
+			const rows = list
+				.map(
+					(w, i) => `<tr>
+						<td>${form_link("Project Waybill", w.name)}</td>
+						<td>${w.pair_no || "-"}</td>
+						<td>${w.direction === S2R ? "&rarr;" : "&larr;"}</td>
+						<td>${esc(w.status || "")}</td>
+						<td>${esc(w.vehicle || "-")}<br><span class="text-muted">${esc(w.driver || "-")}</span></td>
+						<td class="ct-veh-v" data-i="${i}" style="min-width:160px"></td>
+						<td class="ct-veh-d" data-i="${i}" style="min-width:160px"></td>
+					</tr>`
+				)
+				.join("");
+			$box.show().html(`${head}
+				<div style="overflow-x:auto"><table class="ct-veh-table">
+					<thead><tr><th>${__("Waybill")}</th><th>${__("Pair")}</th><th></th><th>${__("Status")}</th>
+						<th>${__("Current vehicle / driver")}</th><th>${__("New vehicle")}</th><th>${__("New driver")}</th></tr></thead>
+					<tbody>${rows}</tbody></table></div>`);
+
+			list.forEach((w, i) => {
+				const cur = this.state.vehicles[w.name] || {};
+				[
+					["new_vehicle", "Vehicle", ".ct-veh-v"],
+					["new_driver", "Driver", ".ct-veh-d"],
+				].forEach(([field, doctype, sel]) => {
+					const c = frappe.ui.form.make_control({
+						parent: $box.find(`${sel}[data-i="${i}"]`),
+						df: {
+							fieldtype: "Link",
+							fieldname: `${field}_${i}`,
+							options: doctype,
+							placeholder: __("Keep"),
+							change: () => {
+								if (this.set_vehicle(w.name, field, c.get_value())) this.schedule_impact();
+							},
+						},
+						render_input: true,
+					});
+					c.refresh();
+					c.set_value(cur[field] || "");
+				});
+			});
 		}
 
 		update_buttons() {
@@ -719,6 +893,11 @@
 					waybill_route: r.waybill_route,
 					to_route_row: r.to_route_row,
 				})),
+				vehicle_changes: Object.keys(this.state.vehicles).map((w) => ({
+					waybill: w,
+					new_vehicle: this.state.vehicles[w].new_vehicle || "",
+					new_driver: this.state.vehicles[w].new_driver || "",
+				})),
 			};
 		}
 
@@ -733,6 +912,7 @@
 				this.render_status();
 				this.render_impact();
 				this.render_routes();
+				this.render_vehicles();
 				this.update_buttons();
 				return;
 			}
@@ -754,15 +934,29 @@
 					this.impact = r.message || null;
 					this.impact_loading = false;
 					// drop route selections whose waybill route is no longer in this transfer
-					const valid = new Set(((this.impact && this.impact.mismatches) || []).map((m) => m.row));
+					const valid = new Set(((this.impact && this.impact.route_rows) || []).map((m) => m.row));
 					this.state.routes = this.state.routes.filter((x) => valid.has(x.waybill_route));
+					// drop vehicle changes for waybills no longer in this transfer
+					const wbs = new Set(((this.impact && this.impact.waybills) || []).map((w) => w.name));
+					Object.keys(this.state.vehicles).forEach((w) => {
+						if (!wbs.has(w)) delete this.state.vehicles[w];
+					});
 					// load the receiver routes for the selection card only when needed
-					const need = this.options.diff_routes && this.impact && (this.impact.mismatches || []).length;
+					const route_swap = this.options.route_swap;
+					const need =
+						this.impact &&
+						((this.options.diff_routes && (this.impact.mismatches || []).length) ||
+							(route_swap && (this.impact.route_rows || []).length));
 					if (need) this.load_route_data(seq);
 					else this.route_data = null;
+					// the vehicle card holds input controls: redraw it only when its waybills change
+					const vkey = [...wbs].sort().join("|") + "#" + this.state.type;
+					const redraw_vehicles = vkey !== this.vehicles_key;
+					this.vehicles_key = vkey;
 					this.render_status();
 					this.render_impact();
 					this.render_routes();
+					if (redraw_vehicles) this.render_vehicles();
 					this.update_buttons();
 				},
 				error: () => {

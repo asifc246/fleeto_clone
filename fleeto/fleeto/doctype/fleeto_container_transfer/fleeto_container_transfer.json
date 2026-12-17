@@ -31,6 +31,8 @@
   "containers",
   "section_break_routes",
   "route_mapping",
+  "section_break_vehicles",
+  "vehicle_changes",
   "section_break_impact",
   "impact_html",
   "section_break_snapshot",
@@ -222,6 +224,18 @@
    "options": "Fleeto Container Transfer Route"
   },
   {
+   "collapsible": 0,
+   "fieldname": "section_break_vehicles",
+   "fieldtype": "Section Break",
+   "label": "Vehicle Change"
+  },
+  {
+   "fieldname": "vehicle_changes",
+   "fieldtype": "Table",
+   "label": "Vehicle Changes",
+   "options": "Fleeto Container Transfer Vehicle"
+  },
+  {
    "fieldname": "section_break_impact",
    "fieldtype": "Section Break",
    "label": "Impact before submit"
@@ -261,7 +275,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-05 14:55:18.318568",
+ "modified": "2026-12-15 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleeto Container Transfer",

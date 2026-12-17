@@ -148,7 +148,14 @@
   "trip_money_deduction",
   "trip_money_final",
   "section_break_expenses",
-  "trip_expenses_html"
+  "trip_expenses_html",
+  "section_break_container_transfer_log",
+  "container_transfer_log_html",
+  "transferred_from",
+  "transferred_to",
+  "column_break_transfer_log",
+  "petroapp_diesel_blocked",
+  "container_transfer_log"
  ],
  "fields": [
   {
@@ -207,7 +214,7 @@
    "in_standard_filter": 1,
    "label": "Cancel Reason",
    "no_copy": 1,
-   "options": "\nVehicle Breakdown\nVehicle Total Loss\nVehicle Accident\nOther",
+   "options": "\nVehicle Breakdown\nVehicle Total Loss\nVehicle Accident\nOther\nContainer Transfer",
    "read_only": 1
   },
   {
@@ -1087,6 +1094,63 @@
    "fieldtype": "Section Break",
    "hidden": 1,
    "label": "Transportion System"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_break_container_transfer_log",
+   "fieldtype": "Section Break",
+   "label": "Container Transfer Log"
+  },
+  {
+   "fieldname": "container_transfer_log_html",
+   "fieldtype": "HTML",
+   "label": "Container Transfer Log"
+  },
+  {
+   "allow_on_submit": 1,
+   "description": "Waybill this one was recreated from by a Container Transfer.",
+   "fieldname": "transferred_from",
+   "fieldtype": "Data",
+   "label": "Transferred From",
+   "no_copy": 1,
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "description": "Waybill created on the receiver booking when a Container Transfer cancelled this one.",
+   "fieldname": "transferred_to",
+   "fieldtype": "Data",
+   "label": "Transferred To",
+   "no_copy": 1,
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "column_break_transfer_log",
+   "fieldtype": "Column Break",
+   "hidden": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "default": "0",
+   "description": "Diesel of this waybill was handled on the waybill it was recreated from, so it is not posted to PetroApp again.",
+   "fieldname": "petroapp_diesel_blocked",
+   "fieldtype": "Check",
+   "label": "PetroApp Diesel Blocked",
+   "no_copy": 1,
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "container_transfer_log",
+   "fieldtype": "Table",
+   "label": "Container Transfer Log",
+   "no_copy": 1,
+   "options": "Project Waybill Transfer Log",
+   "read_only": 1,
+   "hidden": 1
   }
  ],
  "grid_page_length": 50,
@@ -1098,7 +1162,7 @@
    "link_fieldname": "project_waybill"
   }
  ],
- "modified": "2026-11-19 13:18:12.986397",
+ "modified": "2026-12-16 19:30:00.000000",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Project Waybill",

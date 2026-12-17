@@ -10,7 +10,12 @@
   "from_route",
   "to_route",
   "waybill_route",
-  "to_route_row"
+  "to_route_row",
+  "column_break_amounts",
+  "old_diesel_amount",
+  "new_diesel_amount",
+  "old_trip_amount",
+  "new_trip_amount"
  ],
  "fields": [
   {
@@ -49,13 +54,42 @@
    "hidden": 1,
    "label": "Receiver Route Row",
    "read_only": 1
+  },
+  {
+   "fieldname": "column_break_amounts",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "old_diesel_amount",
+   "fieldtype": "Currency",
+   "label": "Diesel Before",
+   "read_only": 1,
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "new_diesel_amount",
+   "fieldtype": "Currency",
+   "label": "Diesel After",
+   "read_only": 1
+  },
+  {
+   "fieldname": "old_trip_amount",
+   "fieldtype": "Currency",
+   "label": "Trip Money Before",
+   "read_only": 1
+  },
+  {
+   "fieldname": "new_trip_amount",
+   "fieldtype": "Currency",
+   "label": "Trip Money After",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-11-05 16:17:41.492755",
+ "modified": "2026-12-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleeto Container Transfer Route",

@@ -19,18 +19,25 @@ def _has_open_trip(
 	pending_way_bill: tuple[str, str] | None = None,
 	exclude_way_bill: str | None = None,
 ) -> bool:
-	"""True if a submitted, non-terminal Project Waybill uses this vehicle/driver."""
+	"""True if a submitted, non-terminal Project Waybill uses this vehicle/driver.
+
+	exclude_way_bill: one waybill name, or a list of names (Container Transfer swaps vehicles between
+	the waybills it moves, so none of them counts as an open trip of the other)."""
 	value = (value or "").strip()
 	if not value:
 		return False
 
-	exclude_way_bill = (exclude_way_bill or "").strip()
+	if isinstance(exclude_way_bill, str) or exclude_way_bill is None:
+		excluded = {(exclude_way_bill or "").strip()}
+	else:
+		excluded = {(w or "").strip() for w in exclude_way_bill}
+	excluded.discard("")
 	for row in frappe.get_all(
 		"Project Waybill",
 		filters={"docstatus": 1, field: value},
 		fields=["name", "status"],
 	):
-		if exclude_way_bill and row.name == exclude_way_bill:
+		if row.name in excluded:
 			continue
 		status = row.status
 		if pending_way_bill and row.name == pending_way_bill[0]:

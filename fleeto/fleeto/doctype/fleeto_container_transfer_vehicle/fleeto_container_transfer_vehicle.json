@@ -1,0 +1,92 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-12-11 12:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "waybill",
+  "pair_no",
+  "waybill_status",
+  "current_vehicle",
+  "current_driver",
+  "column_break_new",
+  "new_vehicle",
+  "new_driver"
+ ],
+ "fields": [
+  {
+   "fieldname": "waybill",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Waybill",
+   "options": "Project Waybill",
+   "reqd": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "pair_no",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Swap Pair No",
+   "read_only": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "waybill_status",
+   "fieldtype": "Data",
+   "label": "Waybill Status",
+   "read_only": 1
+  },
+  {
+   "fieldname": "current_vehicle",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Current Vehicle",
+   "options": "Vehicle",
+   "read_only": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "current_driver",
+   "fieldtype": "Link",
+   "label": "Current Driver",
+   "options": "Driver",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_new",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "new_vehicle",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "New Vehicle",
+   "options": "Vehicle",
+   "columns": 2
+  },
+  {
+   "fieldname": "new_driver",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "New Driver",
+   "options": "Driver",
+   "columns": 2
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-11 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "fleeto",
+ "name": "Fleeto Container Transfer Vehicle",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

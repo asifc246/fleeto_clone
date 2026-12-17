@@ -6,6 +6,7 @@ WAYBILL_CANCEL_REASONS = (
 	"Vehicle Total Loss",
 	"Vehicle Accident",
 	"Other",
+	"Container Transfer",
 )
 VEHICLE_CANCEL_REASONS = frozenset(
 	{
@@ -15,6 +16,8 @@ VEHICLE_CANCEL_REASONS = frozenset(
 	}
 )
 OTHER_CANCEL_REASON = "Other"
+# set only by a Container Transfer that cancels and recreates the waybill; no vehicle status change
+TRANSFER_CANCEL_REASON = "Container Transfer"
 
 
 def normalize_cancel_reason(reason: str | None) -> str:
@@ -41,7 +44,7 @@ def validate_cancel_reason(reason: str | None, detail: str | None = None) -> tup
 			title=_("Cancel Reason Detail Required"),
 		)
 
-	if reason != OTHER_CANCEL_REASON:
+	if reason not in (OTHER_CANCEL_REASON, TRANSFER_CANCEL_REASON):
 		detail = ""
 
 	return reason, detail

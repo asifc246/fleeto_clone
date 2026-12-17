@@ -53,6 +53,7 @@ from fleeto.api.truck_driver_assign import (
 	sync_trip_allocation_for_way_bill,
 )
 from fleeto.api.waybill_cancel import (
+	TRANSFER_CANCEL_REASON,
 	apply_vehicle_status_for_cancel_reason,
 	validate_cancel_reason,
 )
@@ -76,6 +77,7 @@ class ProjectWaybill(Document):
 		self._sync_transporter_from_vehicle()
 
 		# Always calculate route and fuel totals on backend validation
+		self._keep_locked_route_diesel()
 		self._calculate_and_set_trip_totals()
 		self._round_trip_totals()
 
@@ -114,6 +116,7 @@ class ProjectWaybill(Document):
 		self._sync_diesel_adjustment_trip_expenses()
 		self._sync_trip_money_adjustment_claims()
 		# Totals must be calculated BEFORE the write so they are persisted
+		self._keep_locked_route_diesel()
 		self._calculate_and_set_trip_totals()
 		self._round_trip_totals()
 		self._set_diesel_balance_fields()
@@ -244,12 +247,14 @@ class ProjectWaybill(Document):
 			self._validate_truck_driver_assign()  # covers a manual assignment change
 			return
 
-		# Only check what actually changed; this waybill is excluded from the open-trip check
+		# Only check what actually changed; this waybill is excluded from the open-trip check.
+		# A Container Transfer that swaps vehicles also excludes the other waybills it moves.
 		if not is_terminal_way_bill_status(self.status):
+			exclude = [self.name, *(self.flags.get("transfer_exclude_way_bills") or [])]
 			assert_allocation_available(
 				self.vehicle if (vehicle_changed or outsource_changed) else None,
 				self.driver if (driver_changed or outsource_changed) else None,
-				exclude_way_bill=self.name,
+				exclude_way_bill=exclude,
 			)
 
 		# If the assignment was not set by hand, the old one no longer applies:
@@ -258,6 +263,37 @@ class ProjectWaybill(Document):
 			self.truck_driver_assign = None
 		self.truck_driver_assign = find_active_assignment_for_way_bill(self)
 		self._validate_truck_driver_assign()
+
+	def _keep_locked_route_diesel(self):
+		"""Route rows whose route was changed by a Container Transfer carry diesel_locked_by. Their km, fuel and diesel values stay as they were; a diesel change on such a
+		row goes through the Diesel adjustments instead."""
+		if not frappe.get_meta("Route Details").has_field("diesel_locked_by"):
+			return
+		previous = self.get_doc_before_save()
+		if not previous:
+			return
+		prev_rows = {r.name: r for r in (previous.get("route_details") or [])}
+		reverted = []
+		for row in self.get("route_details") or []:
+			old = prev_rows.get(row.name)
+			if not old or not old.get("diesel_locked_by"):
+				continue
+			row.diesel_locked_by = old.diesel_locked_by
+			changed = False
+			for f in ("km", "fuel_average", "diesel_liters", "diesel_price", "diesel_amount"):
+				if flt(row.get(f)) != flt(old.get(f)):
+					row.set(f, old.get(f))
+					changed = True
+			if changed:
+				reverted.append(str(row.idx))
+		if reverted:
+			frappe.msgprint(
+				_("Route row(s) {0}: diesel is locked by a Container Transfer, so km, fuel and diesel were kept. Use a Diesel adjustment to change it.").format(
+					", ".join(reverted)
+				),
+				indicator="orange",
+				alert=True,
+			)
 
 	def _update_vehicle_transporter(self):
 		"""
@@ -353,7 +389,11 @@ class ProjectWaybill(Document):
 			self.truck_driver_assign = None
 			self.db_set("truck_driver_assign", None, update_modified=False)
 		else:
-			assert_allocation_available(self.vehicle, self.driver, exclude_way_bill=self.name)
+			assert_allocation_available(
+				self.vehicle,
+				self.driver,
+				exclude_way_bill=[self.name, *(self.flags.get("transfer_exclude_way_bills") or [])],
+			)
 
 		assignment_name = find_active_assignment_for_way_bill(self)
 		if assignment_name:
@@ -725,6 +765,8 @@ class ProjectWaybill(Document):
 
 	def before_cancel(self):
 		validate_cancel_reason(self.cancel_reason, self.cancel_reason_detail)
+		if self.cancel_reason == TRANSFER_CANCEL_REASON and not self.flags.get("from_container_transfer"):
+			frappe.throw(_("Cancel Reason 'Container Transfer' is set only by a Container Transfer."))
 
 	# ------------------------------------------------------------------
 	# Expense handling after submit
@@ -879,6 +921,12 @@ class ProjectWaybill(Document):
 		rebuild_diesel = diesel_changed and not diesel_blocked
 		rebuild_trip = trip_changed and not trip_blocked
 
+		# Container Transfer: diesel never changes and nothing goes to PetroApp. The diesel expense stays
+		# (same name and amount); a draft one just follows the new vehicle, a posted one is left alone.
+		if rebuild_diesel and self.flags.get("from_container_transfer"):
+			self._move_diesel_expenses_to_vehicle(active_fleet_expenses)
+			rebuild_diesel = False
+
 		reason = (
 			_("Vehicle / driver changed after submit")
 			if (vehicle_changed or driver_changed)
@@ -914,6 +962,26 @@ class ProjectWaybill(Document):
 			skip_claim=not (rebuild_trip or create_trip_fresh) or claims_cancel_failed or not self.driver,
 			reason=reason,
 		)
+
+	def _move_diesel_expenses_to_vehicle(self, expenses):
+		"""Container Transfer vehicle change: point draft diesel expenses at the new vehicle / driver without
+		cancelling them (cancelling a posted one would undo it on PetroApp). Posted ones are left as they are."""
+		left = []
+		for e in expenses:
+			if cint(frappe.db.get_value("Fleet Trip Expense", e.name, "docstatus")) == 0:
+				frappe.db.set_value(
+					"Fleet Trip Expense", e.name, {"vehicle": self.vehicle, "driver": self.driver}, update_modified=False
+				)
+			else:
+				left.append(e.name)
+		if left:
+			self.add_comment(
+				"Info",
+				_("Vehicle changed by {0}. Posted diesel expense(s) {1} left on the old vehicle; nothing posted to PetroApp.").format(
+					self.flags.get("from_container_transfer"), ", ".join(left)
+				),
+			)
+		return left
 
 	def _warn_paid_expenses(self, paid_fleet, paid_claims):
 		"""Paid expenses are left as they are; tell the user and leave a trail on the waybill."""
@@ -1413,8 +1481,12 @@ class ProjectWaybill(Document):
 			"booking_number": booking_no,
 			"docstatus": ["!=", 2],
 		}
-		if self.name and not self.name.startswith("new-"):
-			filters["name"] = ["!=", self.name]
+		skip = [self.name] if self.name and not self.name.startswith("new-") else []
+		if self.get("transferred_from"):
+			# copy made by a Container Transfer: the waybill it replaces is cancelled right after
+			skip.append(self.transferred_from)
+		if skip:
+			filters["name"] = ["not in", skip]
 
 		existing_waybills = frappe.get_all("Project Waybill", filters=filters, pluck="name")
 		if not existing_waybills:
@@ -1701,7 +1773,9 @@ class ProjectWaybill(Document):
 			child_doctype = row.doctype or "Booking Route Details"
 			frappe.db.set_value(child_doctype, row.name, "is_waybill", new_status, update_modified=False)
 
-		frappe.db.commit()
+		# a Container Transfer saves several waybills in one transaction: let it commit or roll back as a whole
+		if not frappe.flags.get("in_container_transfer"):
+			frappe.db.commit()
 
 	def apply_auto_route_container_filter(self):
 		if not self.booking_number:
@@ -3941,12 +4015,25 @@ def get_waybill_petroapp_diesel_consumption(waybill_name):
 	}
 
 
+def _petroapp_diesel_blocked(way_bill) -> bool:
+	"""Waybill recreated by a Container Transfer: its diesel was handled on the cancelled original."""
+	return bool(way_bill.meta.has_field("petroapp_diesel_blocked") and cint(way_bill.get("petroapp_diesel_blocked")))
+
+
+def _petroapp_blocked_message(way_bill) -> str:
+	return _("Diesel for this waybill was handled on waybill {0}; not posted to PetroApp again").format(
+		way_bill.get("transferred_from") or "-"
+	)
+
+
 def maybe_allocate_diesel_to_petroapp_on_leave(way_bill) -> dict | None:
 	if cint(way_bill.get("outsource_transport")):
 		return None
 	if not project_posts_to_petroapp(way_bill.get("project")):
 		return None
 	if way_bill.meta.has_field("petroapp_sync_status") and way_bill.petroapp_sync_status == PETROAPP_POSTED:
+		return None
+	if _petroapp_diesel_blocked(way_bill):
 		return None
 	if flt(way_bill.get("total_diesel_cost")) <= 0 or not (way_bill.get("vehicle") or "").strip():
 		return None
@@ -4302,6 +4389,8 @@ def _petroapp_allocation_context(waybill_name, *, require_diesel=True):
 	wb = frappe.get_doc("Project Waybill", waybill_name)
 	if wb.meta.has_field("petroapp_sync_status") and wb.petroapp_sync_status == PETROAPP_POSTED:
 		frappe.throw(_("Diesel posted to PetroApp"))
+	if _petroapp_diesel_blocked(wb):
+		frappe.throw(_petroapp_blocked_message(wb))
 	if not project_posts_to_petroapp(wb.project):
 		frappe.throw(_("Post to PetroApp is not enabled for this project."))
 	adj = _leave_diesel_adjustment_totals(wb)

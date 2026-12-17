@@ -68,6 +68,7 @@ frappe.ui.form.on("Sales Order", {
             calculate_booking_route_totals(frm);
         }
         render_custom_trip_expenses_html(frm);
+        render_container_transfer_log(frm);
         render_activity_details(frm);
         update_activity_options(frm);
         setup_activity_tooltips(frm);
@@ -3316,4 +3317,17 @@ function setPostSubmitFieldPermission(frm, fieldname, allowedRole) {
 		frm.set_df_property(fieldname, "read_only", canEdit ? 0 : 1);
 		frm.refresh_field(fieldname);
 	}
+}
+
+// Container Transfer / Swapping Log: every transfer where this booking is the sender or the receiver
+function render_container_transfer_log(frm) {
+    const field = frm.get_field('custom_container_transfer_log_html');
+    if (!field || frm.is_new()) return;
+    frappe.call({
+        method: 'fleeto.fleeto.doctype.fleeto_container_transfer.fleeto_container_transfer.get_booking_transfer_log',
+        args: { booking: frm.doc.name },
+        callback(r) {
+            field.$wrapper.html(r.message || '');
+        },
+    });
 }

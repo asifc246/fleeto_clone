@@ -71,7 +71,7 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
 
             .bc-table { background: #fff; border: 1px solid #d9dee3; border-radius: 10px; overflow: hidden; }
             /* Last column (Actions) widened to 96px to fit Open / W / Legs */
-            .bc-grid-header, .bc-grid-row { display: grid; grid-template-columns: 82px 108px 72px minmax(100px, 1.2fr) minmax(90px, 1fr) 96px minmax(80px, .8fr) minmax(90px, .9fr) minmax(80px, .9fr) 50px 56px 44px minmax(80px, .7fr) 96px; gap: 6px; align-items: center; padding: 8px 12px; }
+            .bc-grid-header, .bc-grid-row { display: grid; grid-template-columns: 82px 108px 72px minmax(100px, 1.2fr) minmax(90px, 1fr) 96px minmax(80px, .8fr) minmax(90px, .9fr) minmax(80px, .9fr) 50px 56px 44px 64px minmax(80px, .7fr) 96px; gap: 6px; align-items: center; padding: 8px 12px; }
             .bc-grid-header { background: #eef1f4; font-size: 10px; font-weight: 600; color: #3d4b59; text-transform: uppercase; }
             .bc-grid-row { border-bottom: 1px solid #edf0f3; font-size: 12px; }
             .bc-grid-row > div { min-width: 0; overflow-wrap: anywhere; }
@@ -221,7 +221,7 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
                     <div>Status</div><div>Order / CRO</div><div>Date</div><div>Project</div>
                     <div>Customer</div><div>Operation</div><div>Loading</div><div>Off-Loading</div>
                     <div>Cargo</div><div class="bc-num">Est</div><div class="bc-num">Cmpl</div>
-                    <div class="bc-num">Bal</div><div>Progress</div><div style="text-align:center">Actions</div>
+                    <div class="bc-num">Bal</div><div class="bc-num" title="Net containers added (+) or removed (-) by submitted Container Transfers">Transfer Qty</div><div>Progress</div><div style="text-align:center">Actions</div>
                 </div>
                 <div id="bc-rows-container"><div class="bc-empty">Loading bookings...</div></div>
             </div>
@@ -295,6 +295,14 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
         });
 
         // Leg prediction dialog
+        // Transfer Qty: open the Container Transfers that changed this booking
+        $body.on('click', '.bc-ct-qty', function(e) {
+            e.preventDefault();
+            const names = String($(this).data('ct') || '').split(',').filter(Boolean);
+            if (!names.length) return;
+            frappe.route_options = { name: ['in', names] };
+            frappe.set_route('List', 'Fleeto Container Transfer');
+        });
         $body.on('click', '.btn-legs', function() {
             showLegDetails($(this).data('booking'));
         });
@@ -414,6 +422,9 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
                 <div data-l="Bal" class="bc-mono bc-num">
                     <span style="background:${esc(r.bal_bg || 'transparent')}; color:${esc(r.bal_fg || 'inherit')}; padding:1px 5px; border-radius:4px;">${r.bal || 0}</span>
                 </div>
+                <div data-l="Transfer Qty" class="bc-mono bc-num">
+                    ${r.ct_qty ? `<a href="#" class="bc-ct-qty" data-ct="${esc((r.ct_names || []).join(','))}" title="${esc((r.ct_names || []).join(', '))}" style="color:${r.ct_qty > 0 ? '#14653a' : '#8f1d49'}; font-weight:600; text-decoration:none;">${r.ct_qty > 0 ? '+' : ''}${r.ct_qty}</a>` : ''}
+                </div>
                 <div class="full bc-prog" data-l="Progress">
                     <div class="bc-bar"><div style="background:${esc(r.bar_color || '#1f6fd1')}; width:${r.pct || 0}%"></div></div>
                     <span style="font-size:10px; color:#5b6770">${r.pct || 0}%</span>
@@ -449,6 +460,15 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
         });
     }
 
+    // Container Transfer that brought the waybill to this booking: 'CT-.. (recreated from PWB-..)'
+    function ctCell(w) {
+        if (!w.transfer) return '<span class="text-muted">-</span>';
+        const name = w.transfer.split(' ')[0];
+        const rest = w.transfer.slice(name.length);
+        return `<a href="/app/fleeto-container-transfer/${encodeURIComponent(name)}" target="_blank">${esc(name)}</a>`
+            + `<span class="text-muted">${esc(rest)}</span>`;
+    }
+
     function legHeader(d, extra) {
         return `<div style="margin-bottom:10px; color:#5b6770; font-size:12px;">
             <b>${esc(d.customer)}</b> · ${esc(d.operation || '-')} · ${esc(d.booking)} ${extra || ''}
@@ -482,6 +502,7 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
                     <td>${w ? esc(w.driver || '-') : dash}</td>
                     <td>${w ? wbLink(w) : dash}</td>
                     <td>${w ? esc(w.status) : dash}</td>
+                    <td>${w ? ctCell(w) : dash}</td>
                 </tr>`;
             }).join('');
 
@@ -492,6 +513,7 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
                         <span class="bc-sr" title="Container serial number">${c.sr}</span>
                         <b>${esc(c.no)}${c.placeholder ? ' <span class="text-muted" style="font-weight:400">(no container no. yet)</span>' : ''}</b>
                         <span class="bc-sr-of">Container ${c.sr} of ${total}</span>
+                        ${c.transfer_in ? `<span class="bc-tag bc-tag-direct" title="Container Transfer">${esc(c.transfer_in)}</span>` : ''}
                     </div>
                     <div style="display:flex; align-items:center; gap:8px;">
                         <span>${c.cmpl} / ${d.legs} legs</span>
@@ -502,7 +524,7 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
                     <table class="table table-bordered table-sm">
                         <thead><tr>
                             <th>Leg</th><th>Activity</th><th>Loading</th><th>Off-Loading</th><th>Status</th>
-                            <th>Vehicle</th><th>Driver</th><th>Waybill ID</th><th>Waybill Status</th>
+                            <th>Vehicle</th><th>Driver</th><th>Waybill ID</th><th>Waybill Status</th><th>Container Transfer</th>
                         </tr></thead>
                         <tbody>${rows}</tbody>
                     </table>
@@ -516,6 +538,27 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
                    ${d.unmatched_waybills.map(n => esc(n)).join(', ')}
                </div>` : '';
 
+        let outs = d.transferred_out || [];
+        let outBlock = outs.length ? `
+            <div class="bc-cont">
+                <div class="bc-cont-head" style="background:#fff3d6;">
+                    <div class="bc-cont-title"><b>Containers transferred out of this booking (${outs.length})</b></div>
+                </div>
+                <div class="bc-cont-scroll">
+                    <table class="table table-bordered table-sm">
+                        <thead><tr><th>Container</th><th>To Booking</th><th>Container Transfer</th><th>Date</th><th>Reason</th></tr></thead>
+                        <tbody>${outs.map(t => `
+                            <tr>
+                                <td>${esc(t.no)}</td>
+                                <td>${t.to_booking ? `<a href="/app/sales-order/${encodeURIComponent(t.to_booking)}" target="_blank">${esc(t.to_booking)}</a>` : dash}</td>
+                                <td><a href="/app/fleeto-container-transfer/${encodeURIComponent(t.transfer)}" target="_blank">${esc(t.transfer)}</a></td>
+                                <td>${esc(t.date || '-')}</td>
+                                <td>${esc(t.reason || '-')}</td>
+                            </tr>`).join('')}</tbody>
+                    </table>
+                </div>
+            </div>` : '';
+
         return legHeader(d, `· Legs from <b>${esc(d.source)}</b>`) + `
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
                 ${legStat('Legs per ' + (d.unit_label === 'Trucks' ? 'Truck' : 'Container'), d.legs)}
@@ -525,7 +568,8 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
                 ${legStat('Balance', d.bal, '#8f1d49')}
             </div>
             ${warn}
-            ${blocks}`;
+            ${blocks}
+            ${outBlock}`;
     }
 
     function legsMaterialHtml(d) {
@@ -564,6 +608,7 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
                         <td>${w ? esc(w.driver || '-') : dash}</td>
                         <td>${w ? wbLink(w) : dash}</td>
                         <td>${w ? esc(w.status) : dash}</td>
+                        <td>${w ? ctCell(w) : dash}</td>
                     </tr>`;
                 }).join('');
                 body = `
@@ -571,7 +616,7 @@ frappe.pages['booking-controller'].on_page_load = function(wrapper) {
                     <table class="table table-bordered table-sm">
                         <thead><tr>
                             <th>Move</th><th>Status</th><th>Loading</th><th>Off-Loading</th>
-                            <th>Vehicle</th><th>Driver</th><th>Waybill ID</th><th>Waybill Status</th>
+                            <th>Vehicle</th><th>Driver</th><th>Waybill ID</th><th>Waybill Status</th><th>Container Transfer</th>
                         </tr></thead>
                         <tbody>${rows}</tbody>
                     </table>

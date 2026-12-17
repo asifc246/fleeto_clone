@@ -4,8 +4,11 @@ const R2S = "Receiver to Sender";
 
 frappe.ui.form.on("Fleeto Container Transfer", {
 	setup(frm) {
+		// the other booking is left out; its project / operation type also filter the list when
+		// Fleeto Settings does not allow a different one
 		const q = (other) => () => ({
-			filters: { docstatus: ["<", 2], name: ["!=", frm.doc[other] || ""] },
+			query: `${CT_PATH}.booking_link_query`,
+			filters: { other_booking: frm.doc[other] || "" },
 		});
 		frm.set_query("from_booking", q("to_booking"));
 		frm.set_query("to_booking", q("from_booking"));
@@ -43,12 +46,22 @@ frappe.ui.form.on("Fleeto Container Transfer", {
 		}
 		frm.add_custom_button(__("Refresh Impact"), () => render_impact(frm));
 
-		// route selection is only offered when different routes are allowed in Fleeto Settings
+		// route selection is offered when different routes are allowed, or route change in a transfer
 		get_options(frm).then((o) => {
+			const swap = frm.doc.transfer_type === "Swap";
 			frm.remove_custom_button(__("Select Routes"));
-			if (o.diff_routes) {
+			frm.remove_custom_button(__("Fill Waybills"), __("Vehicle Change"));
+			frm.remove_custom_button(__("Swap Vehicles in Pairs"), __("Vehicle Change"));
+			if (o.diff_routes || o.route_swap) {
 				frm.add_custom_button(__("Select Routes"), () => open_route_dialog(frm));
 			}
+			if (o.vehicle_swap) {
+				frm.add_custom_button(__("Fill Waybills"), () => fill_vehicle_rows(frm, 0), __("Vehicle Change"));
+				if (swap) {
+					frm.add_custom_button(__("Swap Vehicles in Pairs"), () => fill_vehicle_rows(frm, 1), __("Vehicle Change"));
+				}
+			}
+			frm.toggle_display("section_break_vehicles", !!o.vehicle_swap);
 		});
 		// rows are created by the Select Routes dialog only; they can still be deleted
 		frm.set_df_property("route_mapping", "cannot_add_rows", 1);
@@ -78,6 +91,65 @@ frappe.ui.form.on("Fleeto Container Transfer Route", {
 		render_impact(frm);
 	},
 });
+
+frappe.ui.form.on("Fleeto Container Transfer Vehicle", {
+	new_vehicle(frm) {
+		render_impact(frm);
+	},
+	new_driver(frm) {
+		render_impact(frm);
+	},
+	vehicle_changes_remove(frm) {
+		render_impact(frm);
+	},
+});
+
+// Vehicle Changes: list the transfer's waybills (optionally with paired vehicles swapped)
+function fill_vehicle_rows(frm, swap_pairs) {
+	if (!frm.doc.from_booking || !frm.doc.to_booking || !(frm.doc.containers || []).some((r) => r.container_number)) {
+		frappe.msgprint(__("Select both bookings and add containers first."));
+		return;
+	}
+	frm.call({
+		method: "get_vehicle_rows",
+		doc: frm.doc,
+		args: { swap_pairs },
+		freeze: true,
+		callback(r) {
+			const data = r.message || {};
+			if (!data.enabled) {
+				frappe.msgprint(__("Enable 'Allow Vehicle Change (Move and Swap)' in Fleeto Settings."));
+				return;
+			}
+			if (!(data.rows || []).length) {
+				frappe.msgprint(__("The moved containers have no waybills with an own vehicle."));
+				return;
+			}
+			// keep values typed by hand unless pairs are being swapped
+			const typed = {};
+			(frm.doc.vehicle_changes || []).forEach((v) => (typed[v.waybill] = v));
+			frm.clear_table("vehicle_changes");
+			data.rows.forEach((d) => {
+				const row = frm.add_child("vehicle_changes");
+				Object.assign(row, d);
+				const old = typed[d.waybill];
+				if (!swap_pairs && old) {
+					row.new_vehicle = old.new_vehicle;
+					row.new_driver = old.new_driver;
+				}
+			});
+			frm.refresh_field("vehicle_changes");
+			frm.dirty();
+			if (data.skipped) {
+				frappe.show_alert({
+					message: __("{0} pair(s) skipped: each pair needs exactly one waybill on each side.", [data.skipped]),
+					indicator: "orange",
+				});
+			}
+			render_impact(frm);
+		},
+	});
+}
 
 function get_options(frm) {
 	if (!frm.ct_options_promise) {
@@ -278,12 +350,18 @@ function open_route_dialog(frm) {
 		callback(r) {
 			const data = r.message || {};
 			if (!data.enabled) {
-				frappe.msgprint(__("Enable 'Allow Transfer Between Different Routes' in Fleeto Settings."));
+				frappe.msgprint(
+					__("Enable 'Allow Transfer Between Different Routes' or 'Allow Route Change (Move and Swap)' in Fleeto Settings.")
+				);
 				return;
 			}
 			const items = data.items || [];
 			if (!items.length) {
-				frappe.msgprint(__("All waybill routes are already on the receiver booking."));
+				frappe.msgprint(
+					data.route_swap
+						? __("The moved containers have no waybill routes to change.")
+						: __("All waybill routes are already on the receiver booking.")
+				);
 				return;
 			}
 			show_route_dialog(frm, items, data.routes || {});
@@ -308,7 +386,9 @@ function show_route_dialog(frm, items, routes) {
 		{
 			fieldname: "note",
 			fieldtype: "HTML",
-			options: `<p class="text-muted">${__("Pick the receiver booking route for each waybill route. Leave a row blank to keep its current route.")}</p>`,
+			options: `<p class="text-muted">${__("Pick the receiver booking route for each waybill route. Leave a row blank to keep its current route.")}</p><p class="text-muted">${__(
+				"Diesel cost and trip money always stay the same."
+			)}</p>`,
 		},
 	];
 
@@ -330,7 +410,7 @@ function show_route_dialog(frm, items, routes) {
 		fields.push({
 			fieldname: `m${i}`,
 			fieldtype: "Select",
-			label: `${it.waybill}: ${it.text}`,
+			label: `${it.waybill}: ${it.text}${it.mismatch ? " (" + __("not on receiver") + ")" : ""}`,
 			options: select_options(it.dst),
 			default: label_of(it.dst, it.selected),
 		});

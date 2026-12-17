@@ -27,6 +27,11 @@
   "enable_container_swap",
   "column_break_ctrf",
   "allow_transfer_different_routes",
+  "allow_route_change_in_swap",
+  "allow_vehicle_change_in_swap",
+  "allow_transfer_different_projects",
+  "allow_transfer_different_operation_types",
+  "cancel_and_recreate_waybill_on_transfer",
   "transport_route_section",
   "transport_route_name_validation"
  ],
@@ -153,6 +158,44 @@
   },
   {
    "default": "0",
+   "depends_on": "eval:doc.enable_container_move || doc.enable_container_swap",
+   "fieldname": "allow_route_change_in_swap",
+   "fieldtype": "Check",
+   "label": "Allow Route Change (Move and Swap)"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.enable_container_move || doc.enable_container_swap",
+   "fieldname": "allow_vehicle_change_in_swap",
+   "fieldtype": "Check",
+   "label": "Allow Vehicle Change (Move and Swap)"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.enable_container_move || doc.enable_container_swap",
+   "description": "Lets a container move between bookings of different projects. Off: both bookings must be on the same project.",
+   "fieldname": "allow_transfer_different_projects",
+   "fieldtype": "Check",
+   "label": "Allow Transfer Between Different Projects"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.enable_container_move || doc.enable_container_swap",
+   "description": "Lets a container move between bookings with a different operation type. Off: both bookings must have the same operation type.",
+   "fieldname": "allow_transfer_different_operation_types",
+   "fieldtype": "Check",
+   "label": "Allow Transfer Between Different Operation Types"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.enable_container_move || doc.enable_container_swap",
+   "description": "On: each submitted waybill of a moved container is cancelled (reason Container Transfer) and a copy is made on the receiver booking with the same status, diesel cost, trip money and expenses. Diesel is not posted to PetroApp again. Such a transfer cannot be cancelled; make a reverse transfer instead. Off: the waybill is moved to the receiver booking.",
+   "fieldname": "cancel_and_recreate_waybill_on_transfer",
+   "fieldtype": "Check",
+   "label": "Cancel Current Waybill and Recreate on Receiver"
+  },
+  {
+   "default": "0",
    "fieldname": "material_weight_qty_distribution",
    "fieldtype": "Check",
    "label": "Material Weight Qty Distribution"
@@ -180,7 +223,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-05 11:25:00.000000",
+ "modified": "2026-12-15 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "fleeto",
  "name": "Fleeto Settings",

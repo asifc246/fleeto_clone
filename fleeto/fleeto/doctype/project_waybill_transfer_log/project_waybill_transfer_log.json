@@ -1,0 +1,130 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-12-15 14:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "container_transfer",
+  "transfer_type",
+  "posting_date",
+  "action",
+  "from_booking",
+  "to_booking",
+  "containers",
+  "column_break_changes",
+  "route_change",
+  "swapped_with",
+  "vehicle_change",
+  "diesel_trip_note",
+  "source_waybill"
+ ],
+ "fields": [
+  {
+   "read_only": 1,
+   "fieldname": "container_transfer",
+   "fieldtype": "Data",
+   "label": "Container Transfer",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "read_only": 1,
+   "fieldname": "transfer_type",
+   "fieldtype": "Data",
+   "label": "Transfer Type",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "read_only": 1,
+   "fieldname": "posting_date",
+   "fieldtype": "Date",
+   "label": "Posting Date",
+   "columns": 1
+  },
+  {
+   "read_only": 1,
+   "fieldname": "action",
+   "fieldtype": "Select",
+   "label": "Action",
+   "options": "Moved\nRecreated From\nCancelled By Transfer\nTransfer Cancelled",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "read_only": 1,
+   "fieldname": "from_booking",
+   "fieldtype": "Link",
+   "label": "From Booking",
+   "options": "Sales Order",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "read_only": 1,
+   "fieldname": "to_booking",
+   "fieldtype": "Link",
+   "label": "To Booking",
+   "options": "Sales Order",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "containers",
+   "fieldtype": "Small Text",
+   "label": "Containers",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "column_break_changes",
+   "fieldtype": "Column Break"
+  },
+  {
+   "read_only": 1,
+   "fieldname": "route_change",
+   "fieldtype": "Small Text",
+   "label": "Route Change"
+  },
+  {
+   "fieldname": "swapped_with",
+   "fieldtype": "Small Text",
+   "label": "Swapped With",
+   "read_only": 1
+  },
+  {
+   "read_only": 1,
+   "fieldname": "vehicle_change",
+   "fieldtype": "Small Text",
+   "label": "Vehicle Change"
+  },
+  {
+   "read_only": 1,
+   "fieldname": "diesel_trip_note",
+   "fieldtype": "Small Text",
+   "label": "Diesel / Trip Money"
+  },
+  {
+   "read_only": 1,
+   "fieldname": "source_waybill",
+   "fieldtype": "Data",
+   "label": "Source Waybill"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-16 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "fleeto",
+ "name": "Project Waybill Transfer Log",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

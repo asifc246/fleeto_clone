@@ -133,6 +133,8 @@ frappe.ui.form.on("Project Waybill", {
 		set_fleet_queries(frm);
 		setup_way_bill_status_ui(frm);
 		setup_waybill_cancel_ui(frm);
+		show_container_transfer_intro(frm);
+		render_container_transfer_log(frm);
 		fleeto.way_bill.set_form_indicator(frm);
 		frm.toggle_display("truck_driver_assign", frm.doc.docstatus === 1);
 		setup_diesel_tab_ui(frm);
@@ -708,6 +710,14 @@ frappe.ui.form.on("Route Details", {
 	route_master(frm, cdt, cdn) {
 		const row = locals[cdt][cdn];
 		const snap = (frm._route_snapshot || {})[row.name];
+
+		// Route changed by a Container Transfer that kept the diesel cost: the server keeps km, fuel and diesel
+		if (row.diesel_locked_by && !frm.flags.route_internal) {
+			frappe.show_alert({
+				message: __("Diesel on this row is locked by Container Transfer {0}. Km, fuel and diesel will stay as they are.", [row.diesel_locked_by]),
+				indicator: "orange",
+			});
+		}
 
 		// A manual route pick replaces any inbound-mapped route, so forget the stored original
 		if (frm._inbound_orig && !frm.flags.route_internal) {
@@ -7555,4 +7565,44 @@ function confirm_container_change(frm, cdt, cdn) {
 // Any "Damage ..." activity (Collection / Delivery / Return / Repair)
 function is_damage_activity(activity) {
 	return (activity || "").trim().startsWith("Damage");
+}
+
+// Waybill cancelled and recreated by a Container Transfer: point to the other waybill and the transfer
+function show_container_transfer_intro(frm) {
+	const log = frm.doc.container_transfer_log || [];
+	const last = (action) => [...log].reverse().find((r) => r.action === action) || {};
+	const link = (doctype, name) =>
+		name ? `<a href="/app/${frappe.router.slug(doctype)}/${encodeURIComponent(name)}">${frappe.utils.escape_html(name)}</a>` : "-";
+	if (frm.doc.docstatus === 2 && frm.doc.transferred_to) {
+		const row = last("Cancelled By Transfer");
+		frm.set_intro(
+			__("Cancelled by Container Transfer {0}. New waybill: {1}", [
+				link("Fleeto Container Transfer", row.container_transfer),
+				link("Project Waybill", frm.doc.transferred_to),
+			]),
+			"orange"
+		);
+	} else if (frm.doc.transferred_from) {
+		const row = last("Recreated From");
+		frm.set_intro(
+			__("Recreated by Container Transfer {0} from waybill {1} (cancelled).", [
+				link("Fleeto Container Transfer", row.container_transfer),
+				link("Project Waybill", frm.doc.transferred_from),
+			]),
+			"blue"
+		);
+	}
+}
+
+// Container Transfer Log: the hidden child table shown as styled cards (same panel as the booking's log)
+function render_container_transfer_log(frm) {
+	const field = frm.get_field("container_transfer_log_html");
+	if (!field || frm.is_new()) return;
+	frappe.call({
+		method: "fleeto.fleeto.doctype.fleeto_container_transfer.fleeto_container_transfer.get_waybill_transfer_log",
+		args: { waybill: frm.doc.name },
+		callback(r) {
+			field.$wrapper.html(r.message || "");
+		},
+	});
 }

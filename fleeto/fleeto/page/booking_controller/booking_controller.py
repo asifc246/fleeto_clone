@@ -1,3 +1,5 @@
+import json
+
 import frappe
 from frappe.utils import cint, flt, format_date
 
@@ -192,6 +194,9 @@ def get_booking_report_data(
     )
     waybill_count_map = {w.booking_number: cint(w.waybills) for w in wb_rows}
 
+    # ---- 3b. Net containers moved by submitted Container Transfers ---------
+    ct_qty, ct_names = _container_transfer_qty(names_tuple)
+
     # ---- 4. Completed material movements per booking row -----------------
     cmpl_rows = frappe.db.sql(
         """
@@ -327,6 +332,8 @@ def get_booking_report_data(
             "units": units,
             "units_label": "Cont" if is_container else "Trucks",
             "waybills": wb_count,
+            "ct_qty": ct_qty.get(o.name, 0),
+            "ct_names": sorted(ct_names.get(o.name, ())),
             "bar_color": bar,
             "bal_bg": "#fde7ef" if bal > 0 else "#e4f5e9",
             "bal_fg": "#8f1d49" if bal > 0 else "#14653a",
@@ -356,6 +363,31 @@ def get_booking_report_data(
             "mat_out_cmpl": k["mat_out_cmpl"],
         },
     }
+
+
+def _container_transfer_qty(names_tuple):
+    """Container qty change per booking from submitted Fleeto Container Transfers, as each transfer
+    applied it to custom_container_qty (stored in its snapshot as qty_delta).
+    Returns ({booking: net qty}, {booking: {transfer names}})."""
+    if not frappe.db.exists("DocType", "Fleeto Container Transfer"):
+        return {}, {}
+    rows = frappe.db.sql(
+        """
+        SELECT name, from_booking, to_booking, transfer_snapshot
+        FROM `tabFleeto Container Transfer`
+        WHERE docstatus = 1
+          AND (from_booking IN %(orders)s OR to_booking IN %(orders)s)
+        """,
+        {"orders": names_tuple},
+        as_dict=True,
+    )
+    qty, names = {}, {}
+    for r in rows:
+        deltas = (json.loads(r.transfer_snapshot or "{}") or {}).get("qty_delta") or {}
+        for booking in (r.from_booking, r.to_booking):
+            names.setdefault(booking, set()).add(r.name)
+            qty[booking] = qty.get(booking, 0) + cint(deltas.get(booking))
+    return qty, names
 
 
 # ---------------------------------------------------------------------------
@@ -450,6 +482,67 @@ def _leg_grid(containers, legs_n, waybills, cfield, lfield):
     return grid, unmatched
 
 
+def _container_transfer_details(booking):
+    """Containers a Container Transfer brought into this booking and those it took out:
+    ({CONTAINER: "From SAL-ORD-.. by CT-.. on <date> (reason)"}, [transferred-out rows])."""
+    if not frappe.db.exists("DocType", "Fleeto Container Transfer"):
+        return {}, []
+    from fleeto.fleeto.doctype.fleeto_container_transfer.fleeto_container_transfer import (
+        get_booking_container_transfers,
+    )
+
+    def text(prefix, i):
+        t = f"{prefix} {i['booking'] or '-'} by {i['transfer']}"
+        if i.get("posting_date"):
+            t += f" on {format_date(i['posting_date'])}"
+        if i.get("reason"):
+            t += f" ({i['reason']})"
+        return t
+
+    res = get_booking_container_transfers(booking)
+    incoming = {c: text("From", i) for c, i in res["in"].items()}
+    outgoing = [
+        {
+            "no": c,
+            "to_booking": i["booking"],
+            "transfer": i["transfer"],
+            "date": format_date(i["posting_date"]) if i.get("posting_date") else "",
+            "reason": i.get("reason") or "",
+            "text": text("To", i),
+        }
+        for c, i in res["out"].items()
+    ]
+    return incoming, outgoing
+
+
+def _transfer_info(waybills, booking):
+    """{waybill: text} for waybills brought to this booking by a submitted Container Transfer:
+    'CT-.. (recreated from PWB-..)' or 'CT-.. (moved from SAL-ORD-..)'. Read from the waybill's
+    Container Transfer Log; the latest transfer wins."""
+    if not waybills or not frappe.db.exists("DocType", "Project Waybill Transfer Log"):
+        return {}
+    logs = frappe.db.sql(
+        """
+        SELECT lg.parent, lg.container_transfer, lg.action, lg.source_waybill, lg.from_booking
+        FROM `tabProject Waybill Transfer Log` lg
+        INNER JOIN `tabFleeto Container Transfer` ct ON ct.name = lg.container_transfer
+        WHERE lg.parent IN %(wbs)s AND lg.parenttype = 'Project Waybill'
+          AND lg.action IN ('Moved', 'Recreated From')
+          AND lg.to_booking = %(booking)s AND ct.docstatus = 1
+        ORDER BY lg.idx ASC
+        """,
+        {"wbs": tuple(waybills), "booking": booking},
+        as_dict=True,
+    )
+    info = {}
+    for lg in logs:
+        if lg.action == "Recreated From":
+            info[lg.parent] = f"{lg.container_transfer} (recreated from {lg.source_waybill or '-'})"
+        else:
+            info[lg.parent] = f"{lg.container_transfer} (moved from {lg.from_booking or '-'})"
+    return info
+
+
 # ---------------------------------------------------------------------------
 # Material prediction helpers
 # ---------------------------------------------------------------------------
@@ -521,6 +614,7 @@ def _material_prediction(booking, mats):
         order_by="docstatus desc, creation asc",  # submitted first, then drafts
     )
     wb_names = [w.name for w in waybills]
+    transfers = _transfer_info(wb_names, booking)
 
     wb_mat, wb_routes = {}, {}
     if wb_names:
@@ -563,6 +657,7 @@ def _material_prediction(booking, mats):
             "driver": (w.get(drf) if drf else None) or "",
             "loading": w_load or (w.get(wlf) if wlf else None) or "",
             "off_loading": w_off or (w.get(wof) if wof else None) or "",
+            "transfer": transfers.get(w.name, ""),
         }
         movement = w.get(mf) if mf else ""
 
@@ -606,7 +701,7 @@ def _material_prediction(booking, mats):
                 "direct": bool(s and s["direct"]),
                 "loading": (s["loading"] if s else ""),
                 "off_loading": (s["off_loading"] if s else ""),
-                "waybill": ({k_: s[k_] for k_ in ("name", "status", "vehicle", "driver")} if s else None),
+                "waybill": ({k_: s[k_] for k_ in ("name", "status", "vehicle", "driver", "transfer")} if s else None),
             })
         out_lines.append({
             "sr": ln["sr"],
@@ -704,6 +799,8 @@ def get_leg_details(booking):
 
     containers = _booking_containers(booking, units)
     grid, unmatched = _leg_grid(containers, legs_n, waybills, cf, lf)
+    transfers = _transfer_info([w.name for w in waybills], booking)
+    transfer_in, transfer_out = _container_transfer_details(booking)
 
     cont_out, filled = [], 0
     for ci, c in enumerate(containers):
@@ -721,6 +818,7 @@ def get_leg_details(booking):
                     "driver": (w.get(df_) if df_ else None) or "",
                     "loading": (w.get(wlf) if wlf else None) or "",
                     "off_loading": (w.get(wof) if wof else None) or "",
+                    "transfer": transfers.get(w.name, ""),
                 }
             leg_rows.append({
                 "leg": lg,
@@ -735,6 +833,7 @@ def get_leg_details(booking):
             "sr": ci + 1,
             "no": c["no"], "placeholder": c["placeholder"],
             "cmpl": c_cmpl, "legs": leg_rows,
+            "transfer_in": "" if c["placeholder"] else transfer_in.get(c["no"].strip().upper(), ""),
         })
 
     cmpl = min(filled, est)
@@ -750,6 +849,7 @@ def get_leg_details(booking):
         "source": "custom_legs" if (has_legs and cint(so.get("custom_legs"))) else "route rows",
         "containers": cont_out,
         "total_containers": len(cont_out),
+        "transferred_out": transfer_out,
         "unmatched_waybills": [w.name for w in unmatched],
     }
 
@@ -793,10 +893,10 @@ SUMMARY_TEXT_COLS = {"order", "name", "rcv", "project_name", "project_code", "cu
 SUMMARY_CENTER_COLS = {"rcv", "status_label", "mode", "unit"}
 SUMMARY_COL_IDX = {f: i for i, (f, *_x) in enumerate(EXPORT_COLUMNS, start=1)}
 
-# Leg-detail table (11 columns) sits under each booking row in the prediction export.
+# Leg-detail table (12 columns) sits under each booking row in the prediction export.
 # Column i of the detail table shares column i of the summary grid, so these are the
-# minimum widths each of the first 11 columns must have to fit the detail text.
-DETAIL_MIN_WIDTHS = [8, 20, 8, 16, 22, 22, 14, 16, 20, 20, 15]
+# minimum widths each of the first 12 columns must have to fit the detail text.
+DETAIL_MIN_WIDTHS = [8, 20, 8, 16, 22, 22, 14, 16, 20, 20, 15, 30]
 NDET = len(DETAIL_MIN_WIDTHS)
 
 _FONT = "Calibri"
@@ -989,7 +1089,7 @@ def _write_prediction_sheet(ws, rows, details):
                     "DCE8F7", "1F3A5F",
                 )
                 header(["Sr", "Material Line", "Move", "Qty (T)", "Loading", "Off-Loading",
-                       "Status", "Vehicle", "Driver", "Waybill ID", "Waybill Status"])
+                       "Status", "Vehicle", "Driver", "Waybill ID", "Waybill Status", "Container Transfer"])
                 for j, mv in enumerate(ln["moves"], start=1):
                     w = mv["waybill"] or {}
                     if mv["draft"]:
@@ -1001,9 +1101,10 @@ def _write_prediction_sheet(ws, rows, details):
                     rr = data_row(
                         [ln["sr"], ln["line"], mv["type"], ln["qty"], mv["loading"] or "-",
                          mv["off_loading"] or "-", label, w.get("vehicle") or "-",
-                         w.get("driver") or "-", w.get("name") or "-", w.get("status") or "-"],
+                         w.get("driver") or "-", w.get("name") or "-", w.get("status") or "-",
+                         w.get("transfer") or "-"],
                         ["center", "left", "center", "right", "left", "left",
-                         "center", "left", "left", "left", "center"],
+                         "center", "left", "left", "left", "center", "left"],
                         zebra=(j % 2 == 0),
                     )
                     ws.cell(rr, 4).number_format = "#,##0.00"
@@ -1030,25 +1131,31 @@ def _write_prediction_sheet(ws, rows, details):
             pct = _pct(c["cmpl"], d["legs"])
             cno = c["no"]
             suffix = "   (no container no. yet)" if c["placeholder"] else ""
+            if c.get("transfer_in"):
+                suffix += f"   ·   {c['transfer_in']}"
             band(
                 f"Container {c['sr']} of {total_c}   ·   {cno}{suffix}   ·   "
                 f"{c['cmpl']} / {d['legs']} legs ({pct}%)",
                 "DCE8F7", "1F3A5F",
             )
             header(["Sr", "Container", "Leg", "Activity", "Loading", "Off-Loading",
-                    "Status", "Vehicle", "Driver", "Waybill ID", "Waybill Status"])
+                    "Status", "Vehicle", "Driver", "Waybill ID", "Waybill Status", "Container Transfer"])
             for lg in c["legs"]:
                 w = lg["waybill"] or {}
                 rr = data_row(
                     [c["sr"], cno, lg["leg"], lg["activity"] or "-", lg["loading"] or "-",
                      lg["off_loading"] or "-", "Done" if lg["done"] else "Pending",
                      w.get("vehicle") or "-", w.get("driver") or "-",
-                     w.get("name") or "-", w.get("status") or "-"],
+                     w.get("name") or "-", w.get("status") or "-", w.get("transfer") or "-"],
                     ["center", "left", "center", "left", "left", "left",
-                     "center", "left", "left", "left", "center"],
+                     "center", "left", "left", "left", "center", "left"],
                     zebra=(lg["leg"] % 2 == 0),
                 )
                 status_cell(rr, 7, lg["done"], False)
+        if d.get("transferred_out"):
+            band(f"Containers transferred out of this booking: {len(d['transferred_out'])}", "FFF3D6", "7A4B00")
+            for t in d["transferred_out"]:
+                band(f"{t['no']}   ·   {t['text']}", "FFFFFF", "3D4B59", bold=False, height=18)
         nxt(level=0, height=8)
 
     ws.freeze_panes = "A2"

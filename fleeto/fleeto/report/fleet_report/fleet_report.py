@@ -217,6 +217,7 @@ def get_columns(filters=None):
 			"options": "Sales Order",
 			"width": 190,
 		},
+		{"label": _("Container Transfer Log"), "fieldname": "container_transfer_log", "fieldtype": "Data", "width": 320},
 		# {"label": _("Order Number / CR Number"), "fieldname": "order_cr_number", "fieldtype": "Data", "width": 180},
 		{"label": _("Operation Type"), "fieldname": "operation_type", "fieldtype": "Data", "width": 150},
 		{
@@ -430,6 +431,17 @@ def get_columns(filters=None):
 		
 		
 	]
+
+
+def get_container_transfer_map(wb_names):
+	"""{waybill: Container Transfer Log text} (transfer, action, bookings, reason), newest first."""
+	if not wb_names or not frappe.db.exists("DocType", "Project Waybill Transfer Log"):
+		return {}
+	from fleeto.fleeto.doctype.fleeto_container_transfer.fleeto_container_transfer import (
+		get_waybill_transfer_summary,
+	)
+
+	return get_waybill_transfer_summary(wb_names)
 
 
 # ---------------------------------------------------------------------------
@@ -876,11 +888,13 @@ def get_data(filters, needed_fields=None):
 
 	trip_map = get_payment_status_map(trip_status_sql, wb_names)
 	diesel_map = get_payment_status_map(diesel_status_sql, wb_names)
+	transfer_map = get_container_transfer_map(wb_names)
 	for r in rows:
 		r["trip_amount_status"] = trip_map.get(r.waybill_number, "Not Created") if trip_status_sql else None
 		r["diesel_money_status"] = (
 			diesel_map.get(r.waybill_number, "Not Created") if diesel_status_sql else None
 		)
+		r["container_transfer_log"] = transfer_map.get(r.waybill_number, "")
 
 	route_details = frappe.get_all(
 		"Route Details",
