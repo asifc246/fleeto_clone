@@ -655,6 +655,7 @@ class EIR(Document):
 			return
 		if not result or not result.get("name"):
 			return
+		self.container_repair = result["name"]
 		if result.get("created"):
 			frappe.msgprint(
 				_("Container Repair {0} created from damage details.").format(

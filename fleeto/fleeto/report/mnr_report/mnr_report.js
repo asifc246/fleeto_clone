@@ -134,6 +134,7 @@ frappe.query_reports["MNR Report"] = {
 		);
 		setup_mnr_paging(report);
 		bind_mnr_export(report);
+		bind_mnr_cards(report);
 	},
 
 	after_datatable_render() {
@@ -275,6 +276,94 @@ function update_mnr_paging(report) {
 	} else {
 		mark_mnr_paging(report, report._mnr_page_count || 100);
 	}
+}
+
+function bind_mnr_cards(report) {
+	if (report._mnr_cards_ready) {
+		return;
+	}
+	report._mnr_cards_ready = true;
+	report.render_summary = function (data) {
+		render_mnr_cards(this, data || []);
+	};
+}
+
+function render_mnr_cards(report, cards) {
+	const sections = [];
+	cards.forEach((card) => {
+		const title = card.section || "";
+		let section = sections.find((item) => item.title === title);
+		if (!section) {
+			section = { title, cards: [] };
+			sections.push(section);
+		}
+		section.cards.push(card);
+	});
+	const html = sections
+		.map((section) => {
+			const row = section.cards
+				.map((card) => {
+					const header = card.header || "1F4E79";
+					const ink = card.ink || "1F3864";
+					return `<div class="mnr-kpi-card">
+						<div class="mnr-kpi-label" style="background:#${header};">${frappe.utils.escape_html(
+						card.label || ""
+					)}</div>
+						<div class="mnr-kpi-value" style="color:#${ink};">${format_mnr_card(card)}</div>
+					</div>`;
+				})
+				.join("");
+			return `<div class="mnr-kpi-section">
+				<div class="mnr-kpi-title">${frappe.utils.escape_html(section.title)}</div>
+				<div class="mnr-kpi-row">${row}</div>
+			</div>`;
+		})
+		.join("");
+	report.$summary
+		.addClass("mnr-kpi")
+		.html(
+			`<style>
+				.mnr-kpi { display: block; margin: 0 0 12px; }
+				.mnr-kpi-title {
+					margin: 14px 0 8px; color: #1F4E79; font-family: Arial, sans-serif;
+					font-size: 13px; font-weight: 700;
+				}
+				.mnr-kpi-section:first-child .mnr-kpi-title { margin-top: 4px; }
+				.mnr-kpi-row {
+					display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px;
+				}
+				.mnr-kpi-card {
+					display: flex; flex-direction: column; border: 1px solid #d0d7de;
+					background: #F5F7FA; min-width: 0;
+				}
+				.mnr-kpi-label {
+					box-sizing: border-box; height: 58px; display: flex; align-items: center;
+					justify-content: center; padding: 6px 8px; color: #fff; text-align: center;
+					font-family: Arial, sans-serif; font-size: 11px; font-weight: 700; line-height: 1.25;
+				}
+				.mnr-kpi-value {
+					box-sizing: border-box; height: 72px; display: flex; align-items: center;
+					justify-content: center; padding: 8px; background: #F5F7FA;
+					font-family: Arial, sans-serif; font-size: 28px; font-weight: 700; line-height: 1;
+				}
+				@media (max-width: 1100px) {
+					.mnr-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+					.mnr-kpi-value { font-size: 22px; }
+				}
+			</style>${html}`
+		)
+		.show();
+}
+
+function format_mnr_card(card) {
+	const value = card.value;
+	if (card.datatype === "Currency") {
+		return frappe.format(value, { fieldtype: "Currency" });
+	}
+	if (card.datatype === "Float") {
+		return frappe.format(value, { fieldtype: "Float", precision: 1 });
+	}
+	return frappe.format(value, { fieldtype: "Int" });
 }
 
 function bind_mnr_export(report) {

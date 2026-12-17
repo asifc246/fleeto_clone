@@ -1483,7 +1483,12 @@ function save_eir_damage_and_sync(frm) {
 				method: "fleeto.fleeto.doctype.container_repair.container_repair.sync_repair_from_eir",
 				args: { eir: frm.doc.name },
 			})
-			.then(() => {
+			.then((r) => {
+				const name = ((r && r.message && r.message.name) || "").trim();
+				if (name) {
+					frm.doc.container_repair = name;
+					frm.refresh_field("container_repair");
+				}
 				setup_repair_button(frm);
 			});
 	};

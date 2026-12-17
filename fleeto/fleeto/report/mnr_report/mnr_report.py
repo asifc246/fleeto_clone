@@ -595,29 +595,19 @@ def inbound_status(inbound):
 def build_summary(rows, filters):
 	counts = {stage: 0 for stage in STAGES}
 	late = 0
-	received = 0
-	damaged_at_in = 0
 	damaged_now = 0
-	completed = 0
 	ready_days = []
 	repair_tats = []
 	terminal_days = []
 	ready_too_long = 0
-	issues = 0
 	terminal_total = 0
 	repair_total = 0
 	for row in rows:
 		counts[row["current_stage"]] = counts.get(row["current_stage"], 0) + 1
-		if row["gate_in"]:
-			received += 1
 		if row["late_arrival"] == "Yes":
 			late += 1
-		if row["condition_at_in"] == "Damaged":
-			damaged_at_in += 1
 		if row["current_condition"] == "Damaged":
 			damaged_now += 1
-		if row["mr_status"] in DONE_REPAIR:
-			completed += 1
 		if row["current_stage"] == "Ready for OUT" and row["days_ready"] is not None:
 			ready_days.append(row["days_ready"])
 			if row["days_ready"] > filters.ready_alert_days:
@@ -626,35 +616,28 @@ def build_summary(rows, filters):
 			repair_tats.append(row["repair_tat"])
 		if row["days_in_terminal"] is not None:
 			terminal_days.append(row["days_in_terminal"])
-		if row["data_quality_flag"]:
-			issues += 1
 		terminal_total += flt(row["terminal_charges"])
 		repair_total += flt(row["total_repair_cost"])
-	on_time = round((received - late) * 100 / received, 1) if received else 0
-	damage_rate = round(damaged_at_in * 100 / received, 1) if received else 0
 	alert = filters.ready_alert_days
+	where = "WHERE ARE MY CONTAINERS NOW?"
+	key = "KEY NUMBERS"
+	wait = "WAITING AND COST"
 	return [
-		card("Containers", len(rows), "Int", "Blue"),
-		card("Expected", counts["Expected"], "Int", "Blue"),
-		card("Awaiting Repair", counts["Awaiting Repair"], "Int", "Red"),
-		card("Under Repair", counts["Under Repair"], "Int", "Orange"),
-		card("Ready to Move Out", counts["Ready for OUT"], "Int", "Green"),
-		card("Moved Out", counts["Gated Out"], "Int", "Grey"),
-		card("Late Arrivals", late, "Int", "Red" if late else "Green"),
-		card("On-time Arrival", on_time, "Percent", "Green"),
-		card("Damaged Now", damaged_now, "Int", "Red" if damaged_now else "Green"),
-		card("Damage Rate", damage_rate, "Percent", "Orange" if damage_rate else "Green"),
-		card("Avg Days to Repair", average(repair_tats), "Float", "Blue"),
-		card("Avg Days in Terminal", average(terminal_days), "Float", "Blue"),
-		card("In Terminal Now", received - counts["Gated Out"], "Int", "Orange"),
-		card("Ready Waiting", len(ready_days), "Int", "Green"),
-		card("Avg Days Waiting", average(ready_days), "Float", "Orange"),
-		card("Longest Waiting", max(ready_days) if ready_days else 0, "Int", "Red"),
-		card(f"Ready Longer Than {alert} Days", ready_too_long, "Int", "Red" if ready_too_long else "Green"),
-		card("Repairs Completed", completed, "Int", "Green"),
-		card("Data Issues", issues, "Int", "Red" if issues else "Green"),
-		card("Terminal Charges", terminal_total, "Currency", "Blue"),
-		card("Repair Cost", repair_total, "Currency", "Orange"),
+		card("EXPECTED (not arrived)", counts["Expected"], "Int", "5B6B7B", "404040", where),
+		card("DAMAGED - awaiting work order", counts["Awaiting Repair"], "Int", "9C0006", "9C0006", where),
+		card("UNDER REPAIR - work order open", counts["Under Repair"], "Int", "C55A11", "7F6000", where),
+		card("SOUND - ready to move out", counts["Ready for OUT"], "Int", "548235", "1E4620", where),
+		card("MOVED OUT (OUT EIR)", counts["Gated Out"], "Int", "1F4E79", "1F3864", where),
+		card("LATE ARRIVALS (after ETA)", late, "Int", "C00000", "9C0006", key),
+		card("DAMAGED NOW", damaged_now, "Int", "9C0006", "9C0006", key),
+		card("AVG DAYS TO REPAIR", average(repair_tats), "Float", "1F4E79", "1F3864", key),
+		card("AVG DAYS IN TERMINAL", average(terminal_days), "Float", "1F4E79", "1F3864", key),
+		card("READY, WAITING TO LEAVE", len(ready_days), "Int", "548235", "1E4620", key),
+		card("AVG DAYS READY & WAITING", average(ready_days), "Float", "BF8F00", "7F6000", wait),
+		card("LONGEST WAITING (days)", max(ready_days) if ready_days else 0, "Int", "C00000", "9C0006", wait),
+		card(f"READY TOO LONG (> {alert} days)", ready_too_long, "Int", "C55A11", "7F6000", wait),
+		card("TOTAL TERMINAL CHARGES (SAR)", terminal_total, "Currency", "BF8F00", "7F6000", wait),
+		card("TOTAL REPAIR COST (SAR)", repair_total, "Currency", "C55A11", "7F6000", wait),
 	]
 
 
@@ -691,8 +674,16 @@ def page_rows(rows, filters):
 	return shown, message
 
 
-def card(label, value, datatype, indicator):
-	return {"label": label, "value": value, "datatype": datatype, "indicator": indicator}
+def card(label, value, datatype, header, ink, section):
+	return {
+		"label": label,
+		"value": value,
+		"datatype": datatype,
+		"indicator": "Blue",
+		"header": header,
+		"ink": ink,
+		"section": section,
+	}
 
 
 def average(values):
